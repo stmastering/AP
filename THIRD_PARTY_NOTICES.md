@@ -11,15 +11,6 @@ AP is configured here as a personal research build. The license of the applicati
 - License: Apache-2.0
 - Use: face detection and dense facial landmarks.
 
-### MediaPipe Selfie Segmenter
-- File: `selfie_segmenter.tflite`
-- Source: https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite
-- SHA-256: `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b`
-- License: Apache-2.0 (Google model card)
-- Use: person/background segmentation.
-
-The MediaPipe weights and BiSeNet ONNX parser are downloaded and hash-verified during CI, then bundled in the application. No network connection is required after installation.
-
 ### BiSeNet Face Parsing — ResNet18 v2 ONNX
 - File: `resnet18_v2.onnx`
 - Source: https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18_v2.onnx

@@ -30,12 +30,6 @@ ASSETS = {
         "max_bytes": 30 * 1024 * 1024,
         "signature": b"PK",
     },
-    "selfie_segmentation": {
-        "filename": "selfie_segmenter.tflite",
-        "sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
-        "max_bytes": 4 * 1024 * 1024,
-        "signature": b"TFL3",
-    },
     "face_parsing": {
         "filename": "resnet18_v2.onnx",
         "sha256": "e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16",
@@ -133,5 +127,5 @@ def ensure_required_models(model_dir: Path | None = None) -> dict[str, Path]:
     with _MODEL_LOCK:
         return {
             asset_id: download_asset(asset_id, model_dir)
-            for asset_id in ("face_landmarker", "selfie_segmentation", "face_parsing")
+            for asset_id in ("face_landmarker", "face_parsing")
         }

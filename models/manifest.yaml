@@ -4,14 +4,13 @@ distribution_policy:
   installer_contains_model_weights: true
   included_model_weights:
     - face_landmarker.task
-    - selfie_segmenter.tflite
     - resnet18_v2.onnx
     - skin-smooth-512-gpu.tflite
     - skin-blemish-768-gpu.tflite
   install_location: "_internal/models/ inside the PyInstaller one-folder bundle"
   fallback_cache: "%APPDATA%/HumanPro/models"
   download_policy: "Only download a missing runtime asset; HTTPS and pinned SHA-256"
-  offline_policy: "All five runtime models work offline from the installed bundle"
+  offline_policy: "All four runtime models work offline from the installed bundle"
   runtime_pruning:
     excluded_optional_packages: [sounddevice]
     rationale: "Pillow and Matplotlib are required by the MediaPipe runtime in this packaged application; sounddevice is not imported by AP runtime entry points."
@@ -25,16 +24,6 @@ runtime_assets:
     license: Apache-2.0
     sha256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
     max_bytes: 31457280
-    bundled: true
-
-  - id: selfie_segmentation
-    file: selfie_segmenter.tflite
-    role: person_segmentation
-    runtime: ai-edge-litert
-    source: https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite
-    license: Apache-2.0 (Google MediaPipe model card)
-    sha256: 191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b
-    max_bytes: 4194304
     bundled: true
 
   - id: face_parsing
@@ -118,16 +107,6 @@ runtime_assets:
           shape: [1, 256, 256, 3]
           dtype: float32
     status: experimental_tensor_contract_verified_preprocessing_and_visual_quality_validation_required
-
-  - id: user_selfie_segmentation_mlkit
-    file: selfiesegmentation_mlkit-256x256-2021_01_19-v1215.f16.tflite
-    role: person_segmentation
-    source: user_supplied_models_bundled.zip
-    sha256: 8d13b7fae74af625c641226813616a2117bd6bca19eb3b75574621fc08557f27
-    tensor_contract:
-      inputs: [{name: input_1, shape: [1, 256, 256, 3], dtype: float32}]
-      outputs: [{name: activation_10, shape: [1, 256, 256, 1], dtype: float32}]
-    status: experimental_duplicate_of_current_person_segmentation_role
 
   - id: user_blazeface
     file: blazeface.tfl

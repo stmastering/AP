@@ -13,7 +13,6 @@ The public FaceApp product pages describe portrait retouching, skin tone and ble
 | Semantic skin parsing and texture restoration | M3/M4 | Requires a verified face-parsing model and a licensed restoration backend; not active yet |
 | Face detection | MVP | MediaPipe Face Landmarker bundle includes face detection |
 | Face contours/landmarks | MVP | MediaPipe Face Landmarker 478-point mesh |
-| Person/background mask | MVP | MediaPipe Selfie Segmenter through LiteRT; separate from face retouch |
 | Blemish/wrinkle cleanup | M3 | Mask-aware classical tools, then validated model |
 | Face geometry adjustments | M3 | Landmark-guided local warps with limits |
 | Eyes/teeth tools | M3 | Region masks and controlled color/contrast operations |

@@ -9,74 +9,6 @@ import numpy as np
 from humanpro.onnx_runtime import create_session, run_inference
 
 
-class LiteRTPersonSegmenter:
-    """Local person mask for optional body reshaping."""
-
-    def __init__(self, model_path: Path) -> None:
-        try:
-            from ai_edge_litert.interpreter import Interpreter
-        except ImportError as exc:
-            raise RuntimeError("LiteRT не установлен. Переустановите HumanPro.") from exc
-        self.interpreter = Interpreter(model_path=str(model_path), num_threads=4)
-        self.interpreter.allocate_tensors()
-        self.inputs = self.interpreter.get_input_details()
-        self.outputs = self.interpreter.get_output_details()
-        if len(self.inputs) != 1 or not self.outputs:
-            raise RuntimeError("Неожиданная структура модели сегментации человека")
-        shape = self.inputs[0]["shape"]
-        if len(shape) != 4 or shape[0] != 1 or shape[-1] != 3:
-            raise RuntimeError(f"Неподдерживаемая форма входа модели: {shape}")
-        self.input_height, self.input_width = int(shape[1]), int(shape[2])
-        probe = self.predict(np.zeros((64, 64, 3), dtype=np.uint8))
-        if probe.shape != (64, 64) or not np.isfinite(probe).all():
-            raise RuntimeError("Самопроверка сегментационной модели не пройдена")
-        self.self_test_passed = True
-
-    def predict(self, bgr: np.ndarray) -> np.ndarray:
-        resized = cv2.resize(
-            cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB),
-            (self.input_width, self.input_height), interpolation=cv2.INTER_AREA,
-        )
-        detail = self.inputs[0]
-        dtype = detail["dtype"]
-        if np.issubdtype(dtype, np.floating):
-            tensor = resized.astype(dtype) / 255.0
-        else:
-            scale, zero_point = detail.get("quantization", (0.0, 0))
-            if not scale:
-                raise RuntimeError("У входа модели отсутствуют параметры квантования")
-            tensor = np.clip(
-                np.round(resized.astype(np.float32) / (scale * 255.0) + zero_point),
-                np.iinfo(dtype).min, np.iinfo(dtype).max,
-            ).astype(dtype)
-        self.interpreter.set_tensor(detail["index"], tensor[None, ...])
-        self.interpreter.invoke()
-        mask = person_probability(self.interpreter.get_tensor(self.outputs[0]["index"]))
-        return cv2.resize(mask, (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_LINEAR)
-
-
-def person_probability(output: np.ndarray) -> np.ndarray:
-    tensor = np.asarray(output, dtype=np.float32)
-    if tensor.ndim == 4 and tensor.shape[0] == 1 and tensor.shape[-1] == 2:
-        logits = tensor[0]
-        logits -= np.max(logits, axis=-1, keepdims=True)
-        probabilities = np.exp(logits)
-        probabilities /= np.sum(probabilities, axis=-1, keepdims=True)
-        return np.clip(probabilities[..., 1], 0.0, 1.0)
-    if tensor.ndim == 4 and tensor.shape[0] == 1 and tensor.shape[1] == 2:
-        logits = np.moveaxis(tensor[0], 0, -1)
-        logits -= np.max(logits, axis=-1, keepdims=True)
-        probabilities = np.exp(logits)
-        probabilities /= np.sum(probabilities, axis=-1, keepdims=True)
-        return np.clip(probabilities[..., 1], 0.0, 1.0)
-    mask = np.squeeze(tensor)
-    if mask.ndim != 2:
-        raise RuntimeError(f"Неожиданная форма маски сегментации: {tensor.shape}")
-    if mask.min() < 0.0 or mask.max() > 1.0:
-        mask = 1.0 / (1.0 + np.exp(-np.clip(mask, -30, 30)))
-    return np.clip(mask, 0.0, 1.0)
-
-
 class BiSeNetFaceParser:
     """BiSeNet ResNet18 v2 semantic face parsing through ONNX Runtime CPU."""
 
@@ -413,7 +345,6 @@ class FaceMasker:
 def build_portrait_mask(
     bgr: np.ndarray,
     face_masker: FaceMasker,
-    segmenter: LiteRTPersonSegmenter | None = None,
 ) -> np.ndarray:
     # BiSeNet already separates face skin, nose, neck and ears from all
     # non-skin regions. Do not intersect it with the old oval/person mask:
