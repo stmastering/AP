@@ -211,6 +211,37 @@ class ZoomableImageLabel(QLabel):
         super().leaveEvent(event)
 
 
+class ImageLoadWorker(QThread):
+    """Decode and downsample a photo without blocking the GUI thread."""
+
+    loaded = Signal(int, str, object, object)
+    failed = Signal(int, str, str)
+
+    def __init__(self, path: Path, generation: int) -> None:
+        super().__init__()
+        self.path = path
+        self.generation = generation
+
+    def run(self) -> None:
+        try:
+            image = decode_image(self.path)
+            if image is None:
+                raise ValueError("Unsupported or unreadable image")
+            height, width = image.shape[:2]
+            scale = min(1.0, PREVIEW_MAX_EDGE / max(width, height))
+            preview = (
+                cv2.resize(
+                    image,
+                    (max(1, round(width * scale)), max(1, round(height * scale))),
+                    interpolation=cv2.INTER_AREA,
+                )
+                if scale < 1.0 else image
+            )
+            self.loaded.emit(self.generation, str(self.path), image, preview)
+        except (OSError, RuntimeError, ValueError, cv2.error) as exc:
+            self.failed.emit(self.generation, str(self.path), str(exc))
+
+
 class PreviewWorker(QThread):
     completed = Signal(int, object, object)
     failed = Signal(int, str)
@@ -500,6 +531,7 @@ class HumanProWindow(QMainWindow):
         self.preview_generation = 0
         self.export_worker: ExportWorker | None = None
         self.thumbnail_workers: list[ThumbnailWorker] = []
+        self.image_load_workers: list[ImageLoadWorker] = []
 
         self.setStyleSheet("""
             QMainWindow, QWidget { background:#17191D; color:#F1F2F4; }
@@ -1088,16 +1120,38 @@ class HumanProWindow(QMainWindow):
         super().dropEvent(event)
 
     def open_queued_photo(self, row: int) -> None:
-        if 0 <= row < len(self.batch_files):
-            path = self.batch_files[row]
-            try:
-                image = decode_image(path)
-            except (OSError, RuntimeError, ValueError, cv2.error):
-                image = None
-            if image is None:
-                self.status.setText(f"Не удалось открыть: {path.name}")
-                return
-            self._load_image_array(path, image)
+        if not (0 <= row < len(self.batch_files)):
+            return
+        path = self.batch_files[row]
+        self.preview_generation += 1
+        generation = self.preview_generation
+        self.status.setText(f"Загрузка фото… {path.name}")
+        worker = ImageLoadWorker(path, generation)
+        self.image_load_workers.append(worker)
+        worker.loaded.connect(self._image_load_ready)
+        worker.failed.connect(self._image_load_failed)
+        worker.finished.connect(self._cleanup_image_load_workers)
+        worker.start()
+
+    def _image_load_ready(
+        self, generation: int, filename: str,
+        image: np.ndarray, preview: np.ndarray,
+    ) -> None:
+        if generation != self.preview_generation:
+            return
+        path = Path(filename)
+        if self.image_path is not None:
+            self._save_current_photo_settings()
+        self._load_image_array(path, image, preview)
+
+    def _image_load_failed(self, generation: int, filename: str, message: str) -> None:
+        if generation == self.preview_generation:
+            self.status.setText(f"Не удалось открыть {Path(filename).name}: {message}")
+
+    def _cleanup_image_load_workers(self) -> None:
+        self.image_load_workers = [
+            worker for worker in self.image_load_workers if worker.isRunning()
+        ]
 
     def _preview_cache_key(self, path: Path) -> str:
         stat = path.stat()
@@ -1128,8 +1182,11 @@ class HumanProWindow(QMainWindow):
                 break
             self.preview_cache.pop(stale_key)
 
-    def _load_image_array(self, path: Path, image: np.ndarray) -> None:
-        self._save_current_photo_settings()
+    def _load_image_array(
+        self, path: Path, image: np.ndarray, preview: np.ndarray | None = None,
+    ) -> None:
+        if self.image_path is not None and self.image_path != path:
+            self._save_current_photo_settings()
         self.preview.zoom = 1.0
         self.preview.offset = QPointF(0.0, 0.0)
         self.preview.processed_border = False
@@ -1137,12 +1194,7 @@ class HumanProWindow(QMainWindow):
         self.image_path = path
         self.show_original = False
         height, width = image.shape[:2]
-        scale = min(1.0, PREVIEW_MAX_EDGE / max(width, height))
-        self.preview_original = (
-            cv2.resize(image, (round(width * scale), round(height * scale)),
-                       interpolation=cv2.INTER_AREA)
-            if scale < 1.0 else self.original
-        )
+        self.preview_original = preview if preview is not None else self.original
         self._show(self.preview_original)
         self.preview_mask = None
         self.preview_boxes = []
@@ -1832,6 +1884,9 @@ class HumanProWindow(QMainWindow):
             self.worker.wait()
         self._quiesce_preview_workers()
         for worker in self.thumbnail_workers:
+            if worker.isRunning():
+                worker.wait()
+        for worker in self.image_load_workers:
             if worker.isRunning():
                 worker.wait()
         if self.export_worker is not None and self.export_worker.isRunning():
