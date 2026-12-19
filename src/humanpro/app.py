@@ -1013,6 +1013,24 @@ class HumanProWindow(QMainWindow):
         self.apply_look_button.setEnabled(checked > 0 and bool(self.global_presets))
         self._update_run_state()
         self._highlight_queue_selection()
+        self._prioritize_selected_thumbnail()
+
+    def _prioritize_selected_thumbnail(self) -> None:
+        """Promote the selected photo in every active thumbnail worker queue."""
+        row = self.queue.currentRow()
+        if not (0 <= row < len(self.batch_files)):
+            return
+        path = self.batch_files[row]
+        for worker in self.thumbnail_workers:
+            if worker.isRunning():
+                worker.prioritize(path)
+        item = self.queue.item(row)
+        thumbnail = item.data(THUMBNAIL_ROLE) if item is not None else None
+        if isinstance(thumbnail, QPixmap) and not thumbnail.isNull():
+            return
+        for worker in self.thumbnail_workers:
+            if worker.isRunning():
+                worker.prioritize(path)
 
     def _white_balance_changed(self, *_: object) -> None:
         self._save_current_photo_settings()
