@@ -1296,7 +1296,7 @@ class HumanProWindow(QMainWindow):
             )
             photo_tone_settings[str(path.resolve())] = int(saved.get("temperature", 0))
             batch_photo_strengths.setdefault(
-                str(path.resolve()), int(saved.get("retouch_strength", 50))
+                str(path.resolve()), int(saved.get("retouch_strength", 65))
             )
         self.worker = BatchWorker(
             selected_files, self.output_dir, batch_photo_strengths,
@@ -1649,11 +1649,13 @@ class HumanProWindow(QMainWindow):
             self.ai_requested = False
             self.preview_ai = None
             self.ai_toggle.setProperty("applied", False)
-            self.ai_toggle.setText("Запустить AI-ретушь")
+            self.ai_toggle.setText("AI-ретушь включена автоматически")
             self.ai_toggle.setEnabled(bool(self.preview_boxes))
             self._cache_preview_state()
             self.render()
-        self.status.setText(f"Сброшены настройки: {len(targets)} фото • исходное изображение восстановлено")
+            if self.preview_mask is not None and np.any(self.preview_mask):
+                self._toggle_ai(True)
+        self.status.setText(f"Сброшены настройки: {len(targets)} фото • AI-ретушь запускается автоматически")
 
     def toggle_compare(self) -> None:
         if self.preview_original is None or self.preview_result is None:
