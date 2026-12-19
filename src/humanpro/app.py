@@ -556,11 +556,11 @@ class HumanProWindow(QMainWindow):
             self.output_dir = Path(str(saved_output_dir))
         self.photo_strengths: dict[str, int] = {}
         self.white_balance_temperature = 0
-        self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=50)
+        self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=65)
         self.strength.setRange(0, 100)
-        self.strength.setValue(50)
+        self.strength.setValue(65)
         self.strength.setTracking(False)
-        self.strength_percent = QLabel("50%")
+        self.strength_percent = QLabel("65%")
         self.strength_percent.setMinimumWidth(42)
         self.strength.valueChanged.connect(self._strength_changed)
         self.strength.valueChanged.connect(
@@ -569,9 +569,9 @@ class HumanProWindow(QMainWindow):
         self.strength.sliderMoved.connect(
             lambda value: self.strength_percent.setText(f"{value}%")
         )
-        self.ai_toggle = QPushButton("Запустить AI-ретушь")
+        self.ai_toggle = QPushButton("AI-ретушь включена автоматически")
         self.ai_toggle.setEnabled(False)
-        self.ai_toggle.setToolTip("Запустить нейросетевую ретушь только по нажатию")
+        self.ai_toggle.setToolTip("AI-ретушь автоматически применяется после анализа каждой фотографии")
         self.ai_toggle.setProperty("applied", False)
         self.ai_toggle.clicked.connect(self._run_ai_action)
         self.lut_strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
@@ -773,6 +773,7 @@ class HumanProWindow(QMainWindow):
         dialog = QMessageBox(self)
         dialog.setWindowTitle("О приложении")
         dialog.setTextFormat(Qt.TextFormat.RichText)
+        dialog.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         dialog.setText(
             "<h2>Auto-Portraits</h2>"
             "<h3>О приложении</h3>"
@@ -786,6 +787,9 @@ class HumanProWindow(QMainWindow):
             "<li>Пакетная обработка и экспорт.</li>"
             "</ul>"
             "<p>Обработка фотографий выполняется локально на компьютере.</p>"
+            "<h3>Разработчик</h3>"
+            '<p><a href="https://vk.ru/mono2mono">Александр Парамонов</a></p>'
+            '<p><a href="https://vk.ru/AP_AutoRetouch">Сообщество Auto-Portraits ВКонтакте</a></p>'
         )
         dialog.addButton("Вернуться к обработке", QMessageBox.ButtonRole.AcceptRole)
         dialog.exec()
@@ -872,7 +876,7 @@ class HumanProWindow(QMainWindow):
         self.preview.processed_border = False
         self.preview.set_image(QPixmap())
         self.ai_requested = False
-        self.ai_toggle.setText("Запустить AI-ретушь")
+        self.ai_toggle.setText("AI-ретушь включена автоматически")
         self.ai_toggle.setEnabled(False)
         self._set_compare_view(True)
         self.compare_button.setEnabled(False)
@@ -1105,7 +1109,7 @@ class HumanProWindow(QMainWindow):
         self.queue.set_photo_progress(str(path), -1)
         photo_settings = self._get_photo_settings(path)
         self.strength.blockSignals(True)
-        self.strength.setValue(int(photo_settings.get("retouch_strength", 50)))
+        self.strength.setValue(int(photo_settings.get("retouch_strength", 65)))
         self.strength.blockSignals(False)
         self.preset_combo.blockSignals(True)
         lut_index = self.preset_combo.findData(photo_settings.get("lut_id"))
@@ -1124,7 +1128,7 @@ class HumanProWindow(QMainWindow):
         self.ai_toggle.setProperty("applied", False)
         self.ai_toggle.style().unpolish(self.ai_toggle)
         self.ai_toggle.style().polish(self.ai_toggle)
-        self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "Запустить AI-ретушь")
+        self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "AI-ретушь включена автоматически")
         self.ai_toggle.setEnabled(False)
         self.render()
         self.show_mask = False
@@ -1152,11 +1156,13 @@ class HumanProWindow(QMainWindow):
             self.ai_toggle.setProperty("applied", self.ai_requested)
             self.ai_toggle.style().unpolish(self.ai_toggle)
             self.ai_toggle.style().polish(self.ai_toggle)
-            self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "Запустить AI-ретушь")
+            self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "AI-ретушь включена автоматически")
             self.compare_button.setEnabled(True)
             self.reset_button.setEnabled(True)
             self.render()
             self.status.setText(f"Обработка готова • {path.name}")
+            if self.preview_ai is None and np.any(self.preview_mask):
+                self._toggle_ai(True)
             return
 
         self.status.setText(
@@ -1194,12 +1200,13 @@ class HumanProWindow(QMainWindow):
         self.preview_boxes = boxes
         self._cache_preview_state()
         self.ai_toggle.setEnabled(bool(np.any(mask)))
-        self.ai_toggle.setText("Запустить AI-ретушь")
+        self.ai_toggle.setText("AI-ретушь включена автоматически")
         self.compare_button.setEnabled(True)
         self.reset_button.setEnabled(True)
         self.render()
         if np.any(mask):
-            self.status.setText("Лицо найдено • AI-ретушь можно запустить кнопкой")
+            self.status.setText("Лицо найдено • автоматически применяется AI-ретушь")
+            self._toggle_ai(True)
         else:
             self.status.setText("Лицо не обнаружено • LUT доступен независимо от ретуши")
 
@@ -1625,7 +1632,7 @@ class HumanProWindow(QMainWindow):
         self.settings.sync()
         if current is not None and any(path.resolve() == current for path in targets):
             self.strength.blockSignals(True)
-            self.strength.setValue(50)
+            self.strength.setValue(65)
             self.strength.blockSignals(False)
             self.lut_strength.blockSignals(True)
             self.lut_strength.setValue(0)
@@ -1633,7 +1640,7 @@ class HumanProWindow(QMainWindow):
             self.temperature_slider.blockSignals(True)
             self.temperature_slider.setValue(0)
             self.temperature_slider.blockSignals(False)
-            self.strength_percent.setText("50%")
+            self.strength_percent.setText("65%")
             self.lut_strength_percent.setText("0%")
             self.temperature_percent.setText("+0%")
             self.preset_combo.blockSignals(True)
