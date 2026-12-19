@@ -44,7 +44,6 @@ from humanpro.batch_grid import (
     collect_image_paths,
     thumbnail_tile_size,
 )
-from humanpro.body_warp import apply_body_warp
 from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
@@ -53,7 +52,6 @@ from humanpro.model_manager import download_asset
 from humanpro.onnx_runtime import runtime_diagnostics
 from humanpro.portrait_ai import (
     FaceMasker,
-    LiteRTPersonSegmenter,
     build_portrait_mask,
 )
 from humanpro.tone_engine import apply_white_balance, estimate_auto_temperature
@@ -61,29 +59,12 @@ from humanpro.tone_engine import apply_white_balance, estimate_auto_temperature
 PREVIEW_MAX_EDGE = 1536  # keep interactive preview memory bounded; exports remain full resolution
 
 
-def prepare_person_mask(image: np.ndarray, segmenter: LiteRTPersonSegmenter) -> np.ndarray:
-    probability = segmenter.predict(image)
-    mask = np.clip((probability - 0.18) / 0.62, 0.0, 1.0)
-    binary = np.uint8(mask > 0.08) * 255
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
-    feather = max(3, (min(image.shape[:2]) // 160) | 1)
-    return cv2.GaussianBlur(binary, (feather, feather), 0)
 RASTER_FILTER = "Photos (*.jpg *.jpeg *.tif *.tiff *.cr2 *.cr3 *.nef *.nrw *.raf)"
 
 
 
-def prepare_mask(image: np.ndarray, masker: FaceMasker,
-                 segmenter: LiteRTPersonSegmenter | None) -> np.ndarray:
-    # Keep the original resolution: FaceMasker performs its own full-frame
-    # scaling and overlapping-tile detection for small faces in group photos.
-    try:
-        return build_portrait_mask(image, masker, segmenter)
-    except (RuntimeError, ValueError, cv2.error):
-        if segmenter is None:
-            raise
-        # A broken optional person segmenter must not disable face retouch.
-        return build_portrait_mask(image, masker, None)
+def prepare_mask(image: np.ndarray, masker: FaceMasker) -> np.ndarray:
+    return build_portrait_mask(image, masker)
 
 
 class ResettableSlider(QSlider):
@@ -104,9 +85,7 @@ class ResettableSlider(QSlider):
 
 
 class ZoomableImageLabel(QLabel):
-    """Photo viewport with a fixed-height, width-adjustable reshape frame."""
-
-    body_frame_changed = Signal(float, float)
+    """Photo viewport with smooth zoom and drag-to-pan navigation."""
 
     def __init__(self) -> None:
         super().__init__("")
@@ -123,10 +102,6 @@ class ZoomableImageLabel(QLabel):
         self.last_mouse = QPointF()
         self.scaled_pixmap: QPixmap | None = None
         self.processed_border = False
-        self.body_edit_enabled = False
-        self.body_frame = [0.30, 0.12, 0.70, 0.92]
-        self.frame_drag: str | None = None
-        self.frame_initial = [0.30, 0.70]
 
     def set_image(self, pixmap: QPixmap) -> None:
         if pixmap.isNull():
@@ -135,7 +110,7 @@ class ZoomableImageLabel(QLabel):
             self.update()
             return
         self.source_pixmap = pixmap
-        self.setCursor(Qt.CursorShape.CrossCursor if self.body_edit_enabled else Qt.CursorShape.OpenHandCursor)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._refresh_scaled_pixmap()
         QTimer.singleShot(0, self._refresh_scaled_pixmap)
 
@@ -180,23 +155,6 @@ class ZoomableImageLabel(QLabel):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor("#39c96b"), 3))
             painter.drawRoundedRect(image_rect.adjusted(1.5, 1.5, -1.5, -1.5), 3, 3)
-        if self.body_edit_enabled:
-            left = image_rect.left() + self.body_frame[0] * image_rect.width()
-            right = image_rect.left() + self.body_frame[2] * image_rect.width()
-            top = image_rect.top() + self.body_frame[1] * image_rect.height()
-            bottom = image_rect.top() + self.body_frame[3] * image_rect.height()
-            pen = QPen(QColor("#e6e6e6"), 2)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(QRectF(left, top, right - left, bottom - top))
-            painter.setPen(QPen(QColor("#111111"), 1))
-            painter.setBrush(QColor("#f2f2f2"))
-            for x in (left, right):
-                painter.drawRoundedRect(QRectF(x - 5, (top + bottom) / 2 - 13, 10, 26), 3, 3)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor("#ffffff"), 1, Qt.PenStyle.DashLine))
-            painter.drawLine(left, top, left, bottom)
-            painter.drawLine(right, top, right, bottom)
 
     def wheelEvent(self, event: object) -> None:
         if self.source_pixmap is None:
@@ -217,23 +175,6 @@ class ZoomableImageLabel(QLabel):
         event.accept()
 
     def mousePressEvent(self, event: object) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.source_pixmap is not None and self.body_edit_enabled:
-            rect = self._image_rect()
-            if rect is not None and rect.contains(event.position()):
-                left = rect.left() + self.body_frame[0] * rect.width()
-                right = rect.left() + self.body_frame[2] * rect.width()
-                top = rect.top() + self.body_frame[1] * rect.height()
-                bottom = rect.top() + self.body_frame[3] * rect.height()
-                point = event.position()
-                if top <= point.y() <= bottom and abs(point.x() - left) <= 16:
-                    self.frame_drag = "left"
-                elif top <= point.y() <= bottom and abs(point.x() - right) <= 16:
-                    self.frame_drag = "right"
-                if self.frame_drag:
-                    self.frame_initial = [self.body_frame[0], self.body_frame[2]]
-                    self.last_mouse = QPointF(point)
-                    event.accept()
-                    return
         if event.button() == Qt.MouseButton.LeftButton and self.source_pixmap is not None:
             self.dragging = True
             self.last_mouse = QPointF(event.position())
@@ -243,20 +184,6 @@ class ZoomableImageLabel(QLabel):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: object) -> None:
-        if self.frame_drag:
-            rect = self._image_rect()
-            if rect is None:
-                return
-            delta = (event.position().x() - self.last_mouse.x()) / rect.width()
-            left, right = self.frame_initial
-            if self.frame_drag == "left":
-                left = float(np.clip(left + delta, 0.03, right - 0.08))
-            elif self.frame_drag == "right":
-                right = float(np.clip(right + delta, left + 0.08, 0.97))
-            self.body_frame[0], self.body_frame[2] = left, right
-            self.update()
-            event.accept()
-            return
         if self.dragging:
             current = QPointF(event.position())
             self.offset += current - self.last_mouse
@@ -267,27 +194,21 @@ class ZoomableImageLabel(QLabel):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: object) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.frame_drag:
-            self.frame_drag = None
-            self.body_frame_changed.emit(self.body_frame[0], self.body_frame[2])
-            event.accept()
-            return
         if event.button() == Qt.MouseButton.LeftButton and self.dragging:
             self.dragging = False
-            self.setCursor(Qt.CursorShape.CrossCursor if self.body_edit_enabled else Qt.CursorShape.OpenHandCursor)
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
             event.accept()
             return
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event: object) -> None:
-        if not self.dragging and not self.frame_drag:
+        if not self.dragging:
             self.unsetCursor()
         super().leaveEvent(event)
 
+
 class PreviewWorker(QThread):
     completed = Signal(int, object, object)
-    body_mask_ready = Signal(int, object)
-    body_mask_failed = Signal(int, str)
     failed = Signal(int, str)
 
     def __init__(self, image: np.ndarray, generation: int) -> None:
@@ -307,8 +228,6 @@ class PreviewWorker(QThread):
             )
             if self._cancel_requested:
                 return
-            # Body segmentation is an optional hidden feature. Do not load its
-            # second neural runtime for ordinary face-retouch previews.
             mask, boxes = masker.mask_and_boxes(self.image)
             if not self._cancel_requested:
                 self.completed.emit(self.generation, mask, boxes)
@@ -462,7 +381,6 @@ class ExportWorker(QThread):
 
     def __init__(
         self, image: np.ndarray, destination: Path, strength: int,
-        body_operations: list[dict[str, object]], lock_background: bool,
         preset_id: str | None = None, retouch_enabled: bool = False,
         lut_strength: int = 100,
         tone_settings: int = 0,
@@ -471,8 +389,6 @@ class ExportWorker(QThread):
         self.image = image
         self.destination = destination
         self.strength = strength
-        self.body_operations = body_operations
-        self.lock_background = lock_background
         self.preset_id = preset_id
         self.retouch_enabled = retouch_enabled
         self.lut_strength = lut_strength
@@ -480,7 +396,6 @@ class ExportWorker(QThread):
 
     def run(self) -> None:
         masker = None
-        segmenter = None
         try:
             result = self.image.copy()
             if self.retouch_enabled:
@@ -502,13 +417,6 @@ class ExportWorker(QThread):
                         self.progress.emit(30, "Лицо не найдено • ретушь пропущена")
                 except (OSError, ValueError, RuntimeError, cv2.error) as exc:
                     self.progress.emit(30, f"AI пропущен • {exc}")
-            if self.body_operations:
-                segmenter = LiteRTPersonSegmenter(download_asset("selfie_segmentation"))
-                person_mask = prepare_person_mask(self.image, segmenter)
-                result = apply_body_warp(
-                    result, person_mask, self.body_operations,
-                    lock_background=self.lock_background,
-                )
             if self.preset_id:
                 self.progress.emit(90, "Применение LUT")
                 result = apply_color_lut(result, self.preset_id, self.lut_strength)
@@ -527,8 +435,6 @@ class ExportWorker(QThread):
         finally:
             if masker is not None:
                 masker.close()
-            if segmenter is not None:
-                segmenter.close()
 
 
 def _application_icon() -> QIcon:
@@ -570,17 +476,15 @@ class HumanProWindow(QMainWindow):
         self.preview_result: np.ndarray | None = None
         self.preview_mask: np.ndarray | None = None
         self.preview_boxes: list[tuple[float, float, float, float]] = []
-        self.preview_person_mask: np.ndarray | None = None
         self.preview_smooth: np.ndarray | None = None
         self.preview_ai: np.ndarray | None = None
         self.ai_requested = False
         self.ai_enabled_paths: set[str] = set()
         self.ai_worker: ABPNPreviewWorker | None = None
         self.pending_ai_generation: int | None = None
-        self.preview_cache: dict[str, tuple[np.ndarray, np.ndarray | None, np.ndarray | None, list]] = {}
+        self.preview_cache: dict[str, tuple[np.ndarray, np.ndarray | None, list]] = {}
         self.preview_cache_limit = 1
         self.current_preview_cache_key: str | None = None
-        self.body_operations: list[dict[str, object]] = []
         self.image_path: Path | None = None
         self.show_original = False
         self.show_mask = False
@@ -615,7 +519,6 @@ class HumanProWindow(QMainWindow):
         """)
 
         self.preview = ZoomableImageLabel()
-        self.preview.body_frame_changed.connect(self._set_body_frame)
         self.status = QLabel("Добавьте фотографии")
         self.status.setStyleSheet("color:#b8c0ca;font-size:11px;padding:3px 4px;")
         self.queue_count = QLabel("Фотографий: 0")
@@ -638,31 +541,6 @@ class HumanProWindow(QMainWindow):
         self.queue.remove_requested.connect(self._remove_batch_photo)
         self.queue.model().rowsMoved.connect(self._sync_batch_order)
         self.queue.itemChanged.connect(self._selection_changed)
-        self.body_toggle = QCheckBox("Режим Reshape тела")
-        self.body_toggle.setEnabled(False)
-        self.body_toggle.toggled.connect(self._set_body_mode)
-        self.body_strength = QSlider(Qt.Orientation.Horizontal)
-        self.body_strength.setRange(1, 100)
-        self.body_strength.setValue(30)
-        self.body_strength_percent = QLabel("30%")
-        self.body_strength_percent.setMinimumWidth(42)
-        self.body_strength.valueChanged.connect(self.render)
-        self.body_strength.valueChanged.connect(
-            lambda value: self.body_strength_percent.setText(f"{value}%")
-        )
-        self.body_strength.sliderMoved.connect(
-            lambda value: self.body_strength_percent.setText(f"{value}%")
-        )
-        self.lock_background = QCheckBox("Lock Background • защита фона")
-        self.lock_background.setChecked(True)
-        self.body_undo_button = QPushButton("Отменить шаг")
-        self.body_clear_button = QPushButton("Сбросить Body")
-        self.body_undo_button.clicked.connect(self._undo_body)
-        self.body_clear_button.clicked.connect(self._clear_body)
-        self.body_undo_button.setEnabled(False)
-        self.body_clear_button.setEnabled(False)
-        self.body_strength.setEnabled(False)
-        self.lock_background.setEnabled(False)
         self.queue.currentRowChanged.connect(self.open_queued_photo)
         self.queue.currentRowChanged.connect(self._highlight_queue_selection)
 
@@ -839,12 +717,6 @@ class HumanProWindow(QMainWindow):
         edit_layout.addWidget(color_group)
         edit_layout.addStretch(1)
 
-        for control in (
-            self.body_toggle, self.body_strength, self.lock_background,
-            self.body_undo_button, self.body_clear_button,
-        ):
-            control.hide()
-
         # The splitter gives the preview and editing controls independent,
         # user-adjustable space instead of letting a fixed sidebar cover it.
         self.edit_scroll = QScrollArea()
@@ -919,47 +791,6 @@ class HumanProWindow(QMainWindow):
         dialog.addButton("Вернуться к обработке", QMessageBox.ButtonRole.AcceptRole)
         dialog.exec()
 
-    def _set_body_mode(self, enabled: bool) -> None:
-        self.preview.body_edit_enabled = enabled
-        self.preview.update()
-        self.preview.setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.OpenHandCursor)
-        self.body_strength.setEnabled(enabled)
-        self.lock_background.setEnabled(enabled)
-        self.body_undo_button.setEnabled(enabled and bool(self.body_operations))
-        self.body_clear_button.setEnabled(enabled and bool(self.body_operations))
-        if enabled and self.preview_person_mask is None:
-            self.status.setText("Для Body Reshape требуется дождаться сегментации человека.")
-        elif enabled:
-            self.status.setText("Body Reshape: потяните левую или правую ручку рамки — меняется только ширина")
-        self.render()
-
-    def _set_body_frame(self, left: float, right: float) -> None:
-        if self.preview_person_mask is None:
-            self.status.setText("Маска человека ещё не готова.")
-            return
-        self.body_operations = [{
-            "type": "width",
-            "frame": [float(left), 0.12, float(right), 0.92],
-            "strength": float(np.clip((float(right) - float(left) - 0.40) * 1.5 * self.body_strength.value() / 30.0, -0.65, 0.65)),
-        }]
-        self.body_undo_button.setEnabled(True)
-        self.body_clear_button.setEnabled(True)
-        self.render()
-        self.status.setText("Body Reshape • ширина рамки изменена")
-
-    def _undo_body(self) -> None:
-        if self.body_operations:
-            self.body_operations.pop()
-            self.body_undo_button.setEnabled(bool(self.body_operations))
-            self.body_clear_button.setEnabled(bool(self.body_operations))
-            self.render()
-
-    def _clear_body(self) -> None:
-        self.body_operations.clear()
-        self.body_undo_button.setEnabled(False)
-        self.body_clear_button.setEnabled(False)
-        self.render()
-
     def add_batch_files(self) -> None:
         filenames, _ = QFileDialog.getOpenFileNames(
             self, "Добавить фотографии в пакет", "", RASTER_FILTER
@@ -1032,11 +863,9 @@ class HumanProWindow(QMainWindow):
         self.lut_strength.setEnabled(False)
         self.preview_mask = None
         self.preview_boxes = []
-        self.preview_person_mask = None
         self.preview_smooth = None
         self.preview_ai = None
         self.image_path = None
-        self.body_operations.clear()
         self.show_original = False
         self.show_mask = False
         self.preview.zoom = 1.0
@@ -1050,10 +879,6 @@ class HumanProWindow(QMainWindow):
         self.compare_button.setEnabled(False)
         self.reset_button.setEnabled(False)
         self.export_button.setEnabled(False)
-        self.body_toggle.setChecked(False)
-        self.body_toggle.setEnabled(False)
-        self.body_undo_button.setEnabled(False)
-        self.body_clear_button.setEnabled(False)
         self.status.setText("Добавьте фотографию")
 
     def _thumbnail_ready(self, filename: str, image: QImage, width: int, height: int) -> None:
@@ -1236,7 +1061,6 @@ class HumanProWindow(QMainWindow):
         self.preview_cache[key] = (
             self.preview_mask,
             self.preview_ai,
-            self.preview_person_mask,
             list(self.preview_boxes),
         )
         while len(self.preview_cache) > self.preview_cache_limit:
@@ -1271,12 +1095,6 @@ class HumanProWindow(QMainWindow):
         self._show(self.preview_original)
         self.preview_mask = None
         self.preview_boxes = []
-        self.preview_person_mask = None
-        self.body_toggle.setChecked(False)
-        self.body_toggle.setEnabled(False)
-        self.body_operations = []
-        self.body_undo_button.setEnabled(False)
-        self.body_clear_button.setEnabled(False)
         self.preview_result = None
         self.preview_smooth = None
         self.preview_ai = None
@@ -1322,11 +1140,10 @@ class HumanProWindow(QMainWindow):
 
         cached = self.preview_cache.get(self.current_preview_cache_key)
         if cached is not None:
-            mask, ai_result, person_mask, boxes = cached
+            mask, ai_result, boxes = cached
             self.preview_mask = mask
             self.preview_ai = ai_result
             self.preview_boxes = list(boxes)
-            self.preview_person_mask = person_mask
             self.queue.set_photo_progress(
                 str(path), 100 if ai_result is not None else -1,
                 "Готово" if ai_result is not None else "",
@@ -1337,7 +1154,6 @@ class HumanProWindow(QMainWindow):
             self.ai_toggle.style().unpolish(self.ai_toggle)
             self.ai_toggle.style().polish(self.ai_toggle)
             self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "Запустить AI-ретушь")
-            self.body_toggle.setEnabled(self.preview_person_mask is not None)
             self.compare_button.setEnabled(True)
             self.reset_button.setEnabled(True)
             self.render()
@@ -1365,8 +1181,6 @@ class HumanProWindow(QMainWindow):
         self.preview_worker = worker
         self.preview_workers.append(worker)
         worker.completed.connect(self._preview_ready)
-        worker.body_mask_ready.connect(self._body_mask_ready)
-        worker.body_mask_failed.connect(self._body_mask_failed)
         worker.failed.connect(self._preview_failed)
         worker.finished.connect(self._cleanup_preview_workers)
         worker.start()
@@ -1379,11 +1193,9 @@ class HumanProWindow(QMainWindow):
             return
         self.preview_mask = mask
         self.preview_boxes = boxes
-        self.preview_person_mask = None
         self._cache_preview_state()
         self.ai_toggle.setEnabled(bool(np.any(mask)))
         self.ai_toggle.setText("Запустить AI-ретушь")
-        self.body_toggle.setEnabled(False)
         self.compare_button.setEnabled(True)
         self.reset_button.setEnabled(True)
         self.render()
@@ -1391,19 +1203,6 @@ class HumanProWindow(QMainWindow):
             self.status.setText("Лицо найдено • AI-ретушь можно запустить кнопкой")
         else:
             self.status.setText("Лицо не обнаружено • LUT доступен независимо от ретуши")
-
-    def _body_mask_ready(self, generation: int, person_mask: np.ndarray) -> None:
-        if generation != self.preview_generation:
-            return
-        self.preview_person_mask = person_mask
-        self._cache_preview_state()
-        self.body_toggle.setEnabled(True)
-        self.status.setText(f"Готово • {self.image_path.name if self.image_path else ''}")
-
-    def _body_mask_failed(self, generation: int, message: str) -> None:
-        if generation == self.preview_generation:
-            self.body_toggle.setEnabled(False)
-            self.status.setText(f"Ретушь лица готова • Body Reshape недоступен: {message}")
 
     def _preview_failed(self, generation: int, message: str) -> None:
         if generation == self.preview_generation:
@@ -1774,11 +1573,6 @@ class HumanProWindow(QMainWindow):
                 self.preview_original, self.preview_ai, self.preview_mask,
                 self.strength.value(),
             )
-        if self.body_operations and self.preview_person_mask is not None:
-            self.preview_result = apply_body_warp(
-                self.preview_result, self.preview_person_mask, self.body_operations,
-                lock_background=self.lock_background.isChecked(),
-            )
         self.preset_combo.setEnabled(True)
         preset_id = self.preset_combo.currentData()
         if preset_id:
@@ -1846,9 +1640,6 @@ class HumanProWindow(QMainWindow):
             self.preset_combo.blockSignals(True)
             self.preset_combo.setCurrentIndex(0)
             self.preset_combo.blockSignals(False)
-            self.body_operations.clear()
-            self.body_undo_button.setEnabled(False)
-            self.body_clear_button.setEnabled(False)
             self.ai_requested = False
             self.preview_ai = None
             self.ai_toggle.setProperty("applied", False)
@@ -1891,18 +1682,11 @@ class HumanProWindow(QMainWindow):
         self.strength.setEnabled(False)
         self.lut_strength.setEnabled(False)
         self.ai_toggle.setEnabled(False)
-        self.body_toggle.setEnabled(False)
-        self.body_strength.setEnabled(False)
-        self.lock_background.setEnabled(False)
-        self.body_undo_button.setEnabled(False)
-        self.body_clear_button.setEnabled(False)
         self.status.setText("Экспорт исходного разрешения в фоновом потоке…")
         self.export_worker = ExportWorker(
             self.original,
             Path(filename),
             self.strength.value(),
-            [dict(operation) for operation in self.body_operations],
-            self.lock_background.isChecked(),
             self.preset_combo.currentData(),
             str(self.image_path.resolve()) in self.ai_enabled_paths,
             self.lut_strength.value(),
@@ -1936,13 +1720,6 @@ class HumanProWindow(QMainWindow):
         self.ai_toggle.setEnabled(bool(self.preview_boxes))
         self.lut_strength.setEnabled(True)
         self._update_run_state()
-        body_available = self.preview_person_mask is not None
-        self.body_toggle.setEnabled(body_available)
-        body_enabled = body_available and self.body_toggle.isChecked()
-        self.body_strength.setEnabled(body_enabled)
-        self.lock_background.setEnabled(body_enabled)
-        self.body_undo_button.setEnabled(body_enabled and bool(self.body_operations))
-        self.body_clear_button.setEnabled(body_enabled and bool(self.body_operations))
 
     def _export_succeeded(self, message: str) -> None:
         self.status.setText(message)
