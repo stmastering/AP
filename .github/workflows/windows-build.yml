@@ -7,7 +7,7 @@ on:
   # Run on direct pushes only for the main branch. Feature branches are
   # validated by their pull_request event, avoiding duplicate builds.
   push:
-    branches: [main, feature/retouchformer-onnx-onefile, feature/retouchformer-onnx-runtime, feature/ai-retouch-clean-ui, feature/agx-color-engine, feature/cube-lut-engine, stable/selection-circles-base]
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
