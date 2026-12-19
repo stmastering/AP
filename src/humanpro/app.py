@@ -1191,18 +1191,9 @@ class HumanProWindow(QMainWindow):
             list(self.preview_boxes),
         )
         while len(self.preview_cache) > self.preview_cache_limit:
-            # Keep completed AI retouches for every photo during this session.
-            # Only evict lightweight analysis states that have no AI result.
-            stale_key = next(
-                (
-                    cache_key for cache_key, cached_state in self.preview_cache.items()
-                    if cached_state[1] is None
-                ),
-                None,
-            )
-            if stale_key is None:
-                break
-            self.preview_cache.pop(stale_key)
+            # Bound memory even when entries contain completed AI preview arrays.
+            oldest_key = next(iter(self.preview_cache))
+            self.preview_cache.pop(oldest_key)
 
     def _load_image_array(
         self, path: Path, image: np.ndarray, preview: np.ndarray | None = None,
@@ -1271,6 +1262,9 @@ class HumanProWindow(QMainWindow):
 
         cached = self.preview_cache.get(self.current_preview_cache_key)
         if cached is not None:
+            # Dict insertion order provides a small, dependency-free LRU cache.
+            self.preview_cache.pop(self.current_preview_cache_key)
+            self.preview_cache[self.current_preview_cache_key] = cached
             mask, ai_result, boxes = cached
             self.preview_mask = mask
             self.preview_ai = ai_result
