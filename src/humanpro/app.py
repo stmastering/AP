@@ -106,6 +106,9 @@ class ZoomableImageLabel(QLabel):
         self.last_mouse = QPointF()
         self.scaled_pixmap: QPixmap | None = None
         self.processed_border = False
+        self._smooth_timer = QTimer(self)
+        self._smooth_timer.setSingleShot(True)
+        self._smooth_timer.timeout.connect(self._refresh_scaled_pixmap)
 
     def set_image(self, pixmap: QPixmap) -> None:
         if pixmap.isNull():
@@ -130,7 +133,7 @@ class ZoomableImageLabel(QLabel):
         super().resizeEvent(event)
         self._refresh_scaled_pixmap()
 
-    def _refresh_scaled_pixmap(self) -> None:
+    def _refresh_scaled_pixmap(self, smooth: bool = True) -> None:
         source = self.source_pixmap
         if source is None or source.isNull() or self.width() <= 0 or self.height() <= 0:
             self.scaled_pixmap = None
@@ -141,9 +144,12 @@ class ZoomableImageLabel(QLabel):
         target = source.size()
         target.setWidth(max(1, round(source.width() * scale)))
         target.setHeight(max(1, round(source.height() * scale)))
+        transformation = (
+            Qt.TransformationMode.SmoothTransformation
+            if smooth else Qt.TransformationMode.FastTransformation
+        )
         self.scaled_pixmap = source.scaled(
-            target, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
+            target, Qt.AspectRatioMode.KeepAspectRatio, transformation,
         )
         self.update()
 
@@ -175,7 +181,10 @@ class ZoomableImageLabel(QLabel):
         image_point = (cursor - center - self.offset) / old_scale
         self.offset = cursor - center - image_point * new_scale
         self.zoom = new_zoom
-        self._refresh_scaled_pixmap()
+        # Keep wheel interaction responsive; refine interpolation after the
+        # user pauses zooming.
+        self._refresh_scaled_pixmap(smooth=False)
+        self._smooth_timer.start(140)
         event.accept()
 
     def mousePressEvent(self, event: object) -> None:
