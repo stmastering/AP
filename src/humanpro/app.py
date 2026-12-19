@@ -253,6 +253,36 @@ class ImageLoadWorker(QThread):
             self.failed.emit(self.generation, str(self.path), str(exc))
 
 
+class AdjacentPreviewWorker(QThread):
+    """Decode only bounded-size previews for nearby photos in the background."""
+
+    ready = Signal(str, object)
+
+    def __init__(self, paths: list[Path]) -> None:
+        super().__init__()
+        self.paths = paths
+
+    def run(self) -> None:
+        for path in self.paths:
+            try:
+                image = decode_image(path)
+                if image is None:
+                    continue
+                height, width = image.shape[:2]
+                scale = min(1.0, 960 / max(width, height))
+                preview = (
+                    cv2.resize(
+                        image,
+                        (max(1, round(width * scale)), max(1, round(height * scale))),
+                        interpolation=cv2.INTER_AREA,
+                    )
+                    if scale < 1.0 else image
+                )
+                self.ready.emit(str(path), np.ascontiguousarray(preview))
+            except (OSError, ValueError, RuntimeError, cv2.error):
+                continue
+
+
 class PreviewWorker(QThread):
     completed = Signal(int, object, object)
     failed = Signal(int, str)
@@ -555,6 +585,10 @@ class HumanProWindow(QMainWindow):
         self.thumbnail_workers: list[ThumbnailWorker] = []
         self.image_load_workers: list[ImageLoadWorker] = []
         self.pending_image_load: tuple[Path, int] | None = None
+        self.adjacent_preview_worker: AdjacentPreviewWorker | None = None
+        self.adjacent_preview_cache: dict[str, np.ndarray] = {}
+        self.adjacent_preview_cache_bytes = 0
+        self.adjacent_preview_cache_limit = 128 * 1024 * 1024
 
         self.setStyleSheet("""
             QMainWindow, QWidget { background:#17191D; color:#F1F2F4; }
@@ -1169,6 +1203,12 @@ class HumanProWindow(QMainWindow):
         if isinstance(thumbnail, QPixmap) and not thumbnail.isNull():
             # Give immediate visual feedback while the full-resolution decoder runs.
             self.preview.set_image(thumbnail)
+        try:
+            cached_preview = self.adjacent_preview_cache.get(self._preview_cache_key(path))
+        except OSError:
+            cached_preview = None
+        if cached_preview is not None:
+            self._show(cached_preview)
         self.preview_generation += 1
         generation = self.preview_generation
         self.status.setText(f"Загрузка фото… {path.name}")
@@ -1191,6 +1231,7 @@ class HumanProWindow(QMainWindow):
             return
         path = Path(filename)
         self._load_image_array(path, image, preview)
+        self._schedule_adjacent_previews(path)
 
     def _image_load_failed(self, generation: int, filename: str, message: str) -> None:
         if generation == self.preview_generation:
@@ -1205,6 +1246,55 @@ class HumanProWindow(QMainWindow):
             self.pending_image_load = None
             if generation == self.preview_generation:
                 self._start_image_load(path, generation)
+
+    def _schedule_adjacent_previews(self, current_path: Path) -> None:
+        if self.adjacent_preview_worker is not None and self.adjacent_preview_worker.isRunning():
+            return
+        try:
+            index = next(i for i, item in enumerate(self.batch_files)
+                         if item.resolve() == current_path.resolve())
+        except (StopIteration, OSError):
+            return
+        candidates = []
+        # Prefer the next photo, then the previous one; never decode the current photo again.
+        for offset in (1, -1):
+            neighbour = index + offset
+            if 0 <= neighbour < len(self.batch_files):
+                path = self.batch_files[neighbour]
+                try:
+                    key = self._preview_cache_key(path)
+                except OSError:
+                    continue
+                if key not in self.adjacent_preview_cache:
+                    candidates.append(path)
+        if not candidates:
+            return
+        worker = AdjacentPreviewWorker(candidates)
+        self.adjacent_preview_worker = worker
+        worker.ready.connect(self._adjacent_preview_ready)
+        worker.finished.connect(self._adjacent_preview_finished)
+        worker.start()
+
+    def _adjacent_preview_ready(self, filename: str, preview: np.ndarray) -> None:
+        path = Path(filename)
+        try:
+            key = self._preview_cache_key(path)
+        except OSError:
+            return
+        previous = self.adjacent_preview_cache.pop(key, None)
+        if previous is not None:
+            self.adjacent_preview_cache_bytes -= previous.nbytes
+        if preview.nbytes > self.adjacent_preview_cache_limit:
+            return
+        self.adjacent_preview_cache[key] = preview
+        self.adjacent_preview_cache_bytes += preview.nbytes
+        while self.adjacent_preview_cache_bytes > self.adjacent_preview_cache_limit:
+            oldest_key = next(iter(self.adjacent_preview_cache))
+            oldest = self.adjacent_preview_cache.pop(oldest_key)
+            self.adjacent_preview_cache_bytes -= oldest.nbytes
+
+    def _adjacent_preview_finished(self) -> None:
+        self.adjacent_preview_worker = None
 
     def _preview_cache_key(self, path: Path) -> str:
         stat = path.stat()
@@ -2050,6 +2140,8 @@ class HumanProWindow(QMainWindow):
         for worker in self.image_load_workers:
             if worker.isRunning():
                 worker.wait()
+        if self.adjacent_preview_worker is not None and self.adjacent_preview_worker.isRunning():
+            self.adjacent_preview_worker.wait()
         if self.export_worker is not None and self.export_worker.isRunning():
             self.export_worker.wait()
         if self.ai_worker is not None and self.ai_worker.isRunning():
