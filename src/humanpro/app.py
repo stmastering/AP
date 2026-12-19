@@ -1021,9 +1021,6 @@ class HumanProWindow(QMainWindow):
         if not (0 <= row < len(self.batch_files)):
             return
         path = self.batch_files[row]
-        for worker in self.thumbnail_workers:
-            if worker.isRunning():
-                worker.prioritize(path)
         item = self.queue.item(row)
         thumbnail = item.data(THUMBNAIL_ROLE) if item is not None else None
         if isinstance(thumbnail, QPixmap) and not thumbnail.isNull():
@@ -1155,6 +1152,9 @@ class HumanProWindow(QMainWindow):
         if not (0 <= row < len(self.batch_files)):
             return
         path = self.batch_files[row]
+        for worker in self.thumbnail_workers:
+            if worker.isRunning():
+                worker.prioritize(path)
         item = self.queue.item(row)
         thumbnail = item.data(THUMBNAIL_ROLE) if item is not None else None
         if isinstance(thumbnail, QPixmap) and not thumbnail.isNull():
