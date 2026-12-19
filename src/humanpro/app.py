@@ -518,7 +518,7 @@ class HumanProWindow(QMainWindow):
         self.ai_worker: ABPNPreviewWorker | None = None
         self.pending_ai_generation: int | None = None
         self.preview_cache: dict[str, tuple[np.ndarray, np.ndarray | None, list]] = {}
-        self.preview_cache_limit = 1
+        self.preview_cache_limit = 3
         self.current_preview_cache_key: str | None = None
         self.image_path: Path | None = None
         self.show_original = False
@@ -1124,6 +1124,11 @@ class HumanProWindow(QMainWindow):
         if not (0 <= row < len(self.batch_files)):
             return
         path = self.batch_files[row]
+        item = self.queue.item(row)
+        thumbnail = item.data(THUMBNAIL_ROLE) if item is not None else None
+        if isinstance(thumbnail, QPixmap) and not thumbnail.isNull():
+            # Give immediate visual feedback while the full-resolution decoder runs.
+            self.preview.set_image(thumbnail)
         self.preview_generation += 1
         generation = self.preview_generation
         self.status.setText(f"Загрузка фото… {path.name}")
