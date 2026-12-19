@@ -11,7 +11,6 @@ from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QThread, QTime
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
