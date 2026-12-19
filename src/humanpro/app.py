@@ -53,7 +53,7 @@ from humanpro.portrait_ai import (
     FaceMasker,
     build_portrait_mask,
 )
-from humanpro.tone_engine import apply_white_balance, estimate_auto_temperature
+from humanpro.tone_engine import (\n    apply_white_balance, estimate_auto_temperature,\n    apply_face_white_balance, estimate_face_auto_temperature,\n)
 
 PREVIEW_MAX_EDGE = 1536  # keep interactive preview memory bounded; exports remain full resolution
 
@@ -556,6 +556,25 @@ class HumanProWindow(QMainWindow):
             self.output_dir = Path(str(saved_output_dir))
         self.photo_strengths: dict[str, int] = {}
         self.white_balance_temperature = 0
+        self.face_wb_enabled = True
+        self.face_wb_strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=100)
+        self.face_wb_strength.setRange(0, 100)
+        self.face_wb_strength.setValue(100)
+        self.face_wb_strength.setTracking(False)
+        self.face_wb_percent = QLabel("100%")
+        self.face_wb_percent.setMinimumWidth(38)
+        self.face_wb_strength.valueChanged.connect(self._face_white_balance_changed)
+        self.face_wb_strength.valueChanged.connect(lambda value: self.face_wb_percent.setText(f"{value}%"))
+        self.face_wb_strength.sliderMoved.connect(lambda value: self.face_wb_percent.setText(f"{value}%"))
+        self.face_wb_button = QPushButton("Баланс белого • только лица")
+        self.face_wb_button.setCheckable(True)
+        self.face_wb_button.setChecked(True)
+        self.face_wb_button.clicked.connect(self._face_white_balance_toggled)
+        self.face_wb_auto = QPushButton("Авто")
+        self.face_wb_auto.setFixedSize(34, 22)
+        self.face_wb_auto.setStyleSheet("QPushButton { padding: 1px 3px; font-size: 9px; min-width: 0; }")
+        self.face_wb_auto.setToolTip("Автоматически подобрать баланс белого по лицу")
+        self.face_wb_auto.clicked.connect(self._auto_face_white_balance)
         self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=65)
         self.strength.setRange(0, 100)
         self.strength.setValue(65)
@@ -691,6 +710,14 @@ class HumanProWindow(QMainWindow):
         temperature_row.addWidget(self.temperature_percent)
         color_layout.addLayout(temperature_row)
         color_layout.addWidget(self.auto_wb_button)
+        color_layout.addWidget(self.face_wb_button)
+        color_layout.addWidget(QLabel("Баланс белого лиц"))
+        face_wb_row = QHBoxLayout()
+        face_wb_row.setSpacing(4)
+        face_wb_row.addWidget(self.face_wb_strength, 1)
+        face_wb_row.addWidget(self.face_wb_percent)
+        face_wb_row.addWidget(self.face_wb_auto)
+        color_layout.addLayout(face_wb_row)
         color_layout.addWidget(self.save_look_button)
         color_layout.addWidget(self.apply_look_button)
         retouch_group.setStyleSheet('QGroupBox { font-size: 17px; font-weight: 800; color: #c65a1e; border: 1px solid #49433f; border-radius: 12px; margin-top: 13px; padding: 14px 10px 10px 10px; } QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 7px; }')
@@ -943,6 +970,31 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self._schedule_render()
 
+    def _face_white_balance_changed(self, *_: object) -> None:
+        self._save_current_photo_settings()
+        self._schedule_render()
+
+    def _face_white_balance_toggled(self, enabled: bool) -> None:
+        self.face_wb_enabled = enabled
+        self.face_wb_strength.setEnabled(enabled)
+        self.face_wb_auto.setEnabled(enabled)
+        self._save_current_photo_settings()
+        self._schedule_render()
+
+    def _auto_face_white_balance(self) -> None:
+        if self.preview_original is None or self.preview_mask is None or not np.any(self.preview_mask):
+            self.status.setText("Автобаланс лиц доступен после обнаружения лица")
+            return
+        try:
+            value = estimate_face_auto_temperature(self.preview_original, self.preview_mask)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        self.temperature_slider.setValue(value)
+        self.face_wb_button.setChecked(True)
+        self._face_white_balance_toggled(True)
+        self.status.setText(f"Баланс белого лица подобран автоматически • {value:+d}")
+
     def _auto_white_balance(self) -> None:
         if self.preview_original is None:
             return
@@ -958,6 +1010,8 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self.global_presets[name] = {
             "temperature": self.temperature_slider.value(),
+            "face_wb_enabled": self.face_wb_enabled,
+            "face_wb_strength": self.face_wb_strength.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
         }
@@ -1124,6 +1178,16 @@ class HumanProWindow(QMainWindow):
         self.strength_percent.setText(f"{self.strength.value()}%")
         self.lut_strength_percent.setText(f"{self.lut_strength.value()}%")
         self.temperature_percent.setText(f"{self.temperature_slider.value():+d}%")
+        self.face_wb_enabled = bool(photo_settings.get("face_wb_enabled", True))
+        self.face_wb_button.blockSignals(True)
+        self.face_wb_button.setChecked(self.face_wb_enabled)
+        self.face_wb_button.blockSignals(False)
+        self.face_wb_strength.blockSignals(True)
+        self.face_wb_strength.setValue(int(photo_settings.get("face_wb_strength", 100)))
+        self.face_wb_strength.blockSignals(False)
+        self.face_wb_strength.setEnabled(self.face_wb_enabled)
+        self.face_wb_auto.setEnabled(self.face_wb_enabled)
+        self.face_wb_percent.setText(f"{self.face_wb_strength.value()}%")
         self.ai_requested = False
         self.ai_toggle.setProperty("applied", False)
         self.ai_toggle.style().unpolish(self.ai_toggle)
@@ -1589,6 +1653,11 @@ class HumanProWindow(QMainWindow):
             except (OSError, RuntimeError, ValueError) as exc:
                 self.status.setText(f"Ошибка применения LUT: {exc}")
         self.preview_result = apply_white_balance(self.preview_result, self.temperature_slider.value())
+        if self.face_wb_enabled and self.preview_mask is not None and np.any(self.preview_mask):
+            self.preview_result = apply_face_white_balance(
+                self.preview_result, self.temperature_slider.value(),
+                self.preview_mask, self.face_wb_strength.value(),
+            )
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
             self.status.setText("Лицо не обнаружено • LUT работает независимо от ретуши")
