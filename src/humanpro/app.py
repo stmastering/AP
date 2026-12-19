@@ -1574,6 +1574,7 @@ class HumanProWindow(QMainWindow):
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
             "temperature": self.temperature_slider.value(),
+            "face_temperature": self.face_wb_temperature.value(),
         })
         self.settings.sync()
 
