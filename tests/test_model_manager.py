@@ -10,7 +10,6 @@ from humanpro.model_manager import ASSETS, _is_valid, asset_path, download_asset
 
 def test_asset_paths_are_per_user_and_hashes_are_configured(tmp_path: Path) -> None:
     assert len(ASSETS["face_landmarker"]["sha256"]) == 64
-    assert len(ASSETS["face_landmarker"]["sha256"]) == 64
     assert len(ASSETS["face_parsing"]["sha256"]) == 64
     assert len(ASSETS["abpn_smooth"]["sha256"]) == 64
     assert len(ASSETS["abpn_blemish"]["sha256"]) == 64
