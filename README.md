@@ -8,8 +8,6 @@ AP is a local-first Windows portrait editor. Images are processed on the user's 
 - Face detection and 478-point facial landmarks through MediaPipe Face Landmarker.
 - Face-aware smoothing through an editable soft mask. Eyes, eyebrows and lips are excluded from the smoothing region.
 - Alibaba DAMO ABPN skin retouching: learned smoothing at 512×512 plus learned blemish detection at 768×768; results are composited only through the existing AP skin mask.
-- Person segmentation through LiteRT, used separately by Body Reshape; it is not a prerequisite for face retouch.
-- Body Reshape with a fixed-height frame and left/right width handles.
 - Input formats: JPEG, TIFF, and Canon/Nikon RAW (`.CR2`, `.CR3`, `.NEF`, `.NRW`); RAW developme, Fujifilm RAF (embedded camera JPEG preview)nt uses LibRaw via rawpy.
 - Batch grid with asynchronous thumbnails (including RAW), file drop from Explorer, internal drag-reordering and sequential export.
 - Portrait and landscape thumbnails keep their natural orientation.
@@ -18,8 +16,6 @@ AP is a local-first Windows portrait editor. Images are processed on the user's 
 ## Processing limits
 
 AP uses the Alibaba DAMO ABPN blend-layer generator for skin smoothing and its companion neural blemish detector. Detected blemishes are filled with OpenCV Telea inpainting because the public LiteRT conversion does not include DAMO's original inpainting network. The final result is restricted by the existing AP BiSeNet skin mask; eyes, brows, lips and background are not processed. This is a research integration, not a claim of equivalence to FaceApp.
-
-Body Reshape uses a classical OpenCV deformation field and a person mask. It is not a neural body-shape model. Complex backgrounds may show artifacts after strong deformation.
 
 ## ABPN retouch engine
 
@@ -32,12 +28,7 @@ The two model graphs run through LiteRT. The published package does not include 
 
 ## Runtime models
 
-The Windows package includes three pinned runtime model families:
-
-- `face_landmarker.task` — face detection and 478 facial landmarks.
-- `selfie_segmenter.tflite` — person/background segmentation through LiteRT.
-
-Face Landmarker is required for face retouch. Person segmentation is optional for face retouch and required only for Body Reshape. All downloaded models are verified against pinned SHA-256 hashes. The application uses bundled copies first and falls back to a verified per-user cache at `%APPDATA%\\HumanPro\\models`.
+The Windows package includes four pinned model assets: Face Landmarker for face detection and 478 landmarks, BiSeNet for semantic skin parsing, and two ABPN LiteRT models for skin smoothing and blemish detection. All model files are verified against pinned SHA-256 hashes and are used locally. Body Reshape and person segmentation are not part of AP.
 
 ## Supplied archive review
 
