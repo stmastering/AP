@@ -3,6 +3,7 @@ from __future__ import annotations
 # ruff: noqa: I001
 
 from pathlib import Path
+from threading import Lock
 
 from PySide6.QtCore import QRect, QSize, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap
@@ -63,12 +64,27 @@ class ThumbnailWorker(QThread):
     ) -> None:
         super().__init__()
         self.paths = list(paths)
+        self._paths_lock = Lock()
         if priority_path is not None:
-            priority = Path(priority_path)
-            self.paths.sort(key=lambda path: path != priority)
+            self.prioritize(priority_path)
+
+    def prioritize(self, path: Path) -> None:
+        """Move a not-yet-started thumbnail to the front of the worker queue."""
+        target = Path(path)
+        with self._paths_lock:
+            try:
+                index = self.paths.index(target)
+            except ValueError:
+                return
+            if index:
+                self.paths.insert(0, self.paths.pop(index))
 
     def run(self) -> None:
-        for path in self.paths:
+        while True:
+            with self._paths_lock:
+                if not self.paths:
+                    break
+                path = self.paths.pop(0)
             try:
                 if path.suffix.lower() in RAW_SUFFIXES:
                     bgr = decode_image(path)
