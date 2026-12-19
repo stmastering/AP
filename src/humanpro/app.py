@@ -532,6 +532,7 @@ class HumanProWindow(QMainWindow):
         self.export_worker: ExportWorker | None = None
         self.thumbnail_workers: list[ThumbnailWorker] = []
         self.image_load_workers: list[ImageLoadWorker] = []
+        self.pending_image_load: tuple[Path, int] | None = None
 
         self.setStyleSheet("""
             QMainWindow, QWidget { background:#17191D; color:#F1F2F4; }
@@ -1126,6 +1127,10 @@ class HumanProWindow(QMainWindow):
         self.preview_generation += 1
         generation = self.preview_generation
         self.status.setText(f"Загрузка фото… {path.name}")
+        self.pending_image_load = (path, generation)
+        self._cleanup_image_load_workers()
+
+    def _start_image_load(self, path: Path, generation: int) -> None:
         worker = ImageLoadWorker(path, generation)
         self.image_load_workers.append(worker)
         worker.loaded.connect(self._image_load_ready)
@@ -1140,8 +1145,6 @@ class HumanProWindow(QMainWindow):
         if generation != self.preview_generation:
             return
         path = Path(filename)
-        if self.image_path is not None:
-            self._save_current_photo_settings()
         self._load_image_array(path, image, preview)
 
     def _image_load_failed(self, generation: int, filename: str, message: str) -> None:
@@ -1152,6 +1155,11 @@ class HumanProWindow(QMainWindow):
         self.image_load_workers = [
             worker for worker in self.image_load_workers if worker.isRunning()
         ]
+        if not self.image_load_workers and self.pending_image_load is not None:
+            path, generation = self.pending_image_load
+            self.pending_image_load = None
+            if generation == self.preview_generation:
+                self._start_image_load(path, generation)
 
     def _preview_cache_key(self, path: Path) -> str:
         stat = path.stat()
