@@ -4,8 +4,6 @@ import hashlib
 import os
 import sys
 from pathlib import Path
-import shutil
-import tempfile
 
 import cv2
 import numpy as np
@@ -1308,6 +1306,33 @@ class HumanProWindow(QMainWindow):
         self.preview_generation += 1
         generation = self.preview_generation
 
+        cached = self.preview_cache.get(self.current_preview_cache_key)
+        if cached is not None:
+            # Dict insertion order provides a small, dependency-free LRU cache.
+            self.preview_cache.pop(self.current_preview_cache_key)
+            self.preview_cache[self.current_preview_cache_key] = cached
+            mask, ai_result, boxes = cached
+            self.preview_mask = mask
+            self.preview_ai = ai_result
+            self.preview_boxes = list(boxes)
+            self.queue.set_photo_progress(
+                str(path), 100 if ai_result is not None else -1,
+                "Готово" if ai_result is not None else "",
+            )
+            self.ai_requested = self.preview_ai is not None
+            self.ai_toggle.setEnabled(bool(np.any(self.preview_mask)))
+            self.ai_toggle.setProperty("applied", self.ai_requested)
+            self.ai_toggle.style().unpolish(self.ai_toggle)
+            self.ai_toggle.style().polish(self.ai_toggle)
+            self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "AI-ретушь включена автоматически")
+            self.compare_button.setEnabled(True)
+            self.reset_button.setEnabled(True)
+            self.render()
+            self.status.setText(f"Обработка готова • {path.name}")
+            if self.preview_ai is None and np.any(self.preview_mask):
+                self._toggle_ai(True)
+            return
+
         disk_cached = self.session_cache.load(self.current_preview_cache_key)
         if disk_cached is not None:
             disk_mask, disk_ai, disk_boxes = disk_cached
@@ -1337,33 +1362,6 @@ class HumanProWindow(QMainWindow):
                     str(path), 100 if disk_ai is not None else -1,
                     "Готово" if disk_ai is not None else "",
                 )
-            return
-
-        cached = self.preview_cache.get(self.current_preview_cache_key)
-        if cached is not None:
-            # Dict insertion order provides a small, dependency-free LRU cache.
-            self.preview_cache.pop(self.current_preview_cache_key)
-            self.preview_cache[self.current_preview_cache_key] = cached
-            mask, ai_result, boxes = cached
-            self.preview_mask = mask
-            self.preview_ai = ai_result
-            self.preview_boxes = list(boxes)
-            self.queue.set_photo_progress(
-                str(path), 100 if ai_result is not None else -1,
-                "Готово" if ai_result is not None else "",
-            )
-            self.ai_requested = self.preview_ai is not None
-            self.ai_toggle.setEnabled(bool(np.any(self.preview_mask)))
-            self.ai_toggle.setProperty("applied", self.ai_requested)
-            self.ai_toggle.style().unpolish(self.ai_toggle)
-            self.ai_toggle.style().polish(self.ai_toggle)
-            self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "AI-ретушь включена автоматически")
-            self.compare_button.setEnabled(True)
-            self.reset_button.setEnabled(True)
-            self.render()
-            self.status.setText(f"Обработка готова • {path.name}")
-            if self.preview_ai is None and np.any(self.preview_mask):
-                self._toggle_ai(True)
             return
 
         self.status.setText(
