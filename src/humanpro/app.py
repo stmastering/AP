@@ -523,6 +523,12 @@ class HumanProWindow(QMainWindow):
         self.preview_result: np.ndarray | None = None
         self._render_base_cache: np.ndarray | None = None
         self._render_base_cache_key: tuple[int, int, int, int] | None = None
+        self._render_lut_cache: np.ndarray | None = None
+        self._render_lut_cache_key: tuple[object, ...] | None = None
+        self._render_wb_cache: np.ndarray | None = None
+        self._render_wb_cache_key: tuple[object, ...] | None = None
+        self._render_face_wb_cache: np.ndarray | None = None
+        self._render_face_wb_cache_key: tuple[object, ...] | None = None
         self._displayed_image: np.ndarray | None = None
         self._displayed_pixmap: QPixmap | None = None
         self.preview_mask: np.ndarray | None = None
@@ -1258,6 +1264,12 @@ class HumanProWindow(QMainWindow):
         self.preview_result = None
         self._render_base_cache = None
         self._render_base_cache_key = None
+        self._render_lut_cache = None
+        self._render_lut_cache_key = None
+        self._render_wb_cache = None
+        self._render_wb_cache_key = None
+        self._render_face_wb_cache = None
+        self._render_face_wb_cache_key = None
         self.preview_smooth = None
         self.preview_ai = None
         self.preview.processed_border = False
@@ -1783,13 +1795,10 @@ class HumanProWindow(QMainWindow):
     def render(self, *_: object) -> None:
         if self.preview_original is None:
             return
-        # Cache the expensive AI blend separately from color adjustments. LUT
-        # and white-balance changes therefore don't repeat the mask compositing.
+        # Stage 1: expensive AI compositing. Color controls never invalidate it.
         base_key = (
-            id(self.preview_original),
-            id(self.preview_ai),
-            id(self.preview_mask),
-            self.strength.value(),
+            id(self.preview_original), id(self.preview_ai),
+            id(self.preview_mask), self.strength.value(),
         )
         if self._render_base_cache is None or self._render_base_cache_key != base_key:
             if self.preview_mask is not None and self.preview_ai is not None:
@@ -1801,24 +1810,51 @@ class HumanProWindow(QMainWindow):
                 base = self.preview_original
             self._render_base_cache = base
             self._render_base_cache_key = base_key
-        self.preview_result = self._render_base_cache.copy()
-        self.preset_combo.setEnabled(True)
+            self._render_lut_cache_key = None
+            self._render_wb_cache_key = None
+            self._render_face_wb_cache_key = None
+
+        # Stage 2: LUT. Temperature and face-temperature changes reuse this.
         preset_id = self.preset_combo.currentData()
-        if preset_id:
+        lut_key = (base_key, preset_id, self.lut_strength.value())
+        if self._render_lut_cache is None or self._render_lut_cache_key != lut_key:
             try:
-                self.preview_result = apply_color_lut(
-                    self.preview_result, preset_id, self.lut_strength.value()
+                self._render_lut_cache = (
+                    apply_color_lut(
+                        self._render_base_cache, preset_id, self.lut_strength.value()
+                    ) if preset_id else self._render_base_cache
                 )
+                self._render_lut_cache_key = lut_key
+                self._render_wb_cache_key = None
+                self._render_face_wb_cache_key = None
             except (OSError, RuntimeError, ValueError) as exc:
                 self.status.setText(f"Ошибка применения LUT: {exc}")
-        self.preview_result = apply_white_balance(
-            self.preview_result, self.temperature_slider.value()
-        )
-        if self.preview_mask is not None and np.any(self.preview_mask):
-            self.preview_result = apply_face_white_balance(
-                self.preview_result, self.face_wb_temperature.value(),
-                self.preview_mask, 100,
+                self._render_lut_cache = self._render_base_cache
+                self._render_lut_cache_key = lut_key
+
+        # Stage 3: global white balance. Face white balance is independent.
+        wb_key = (lut_key, self.temperature_slider.value())
+        if self._render_wb_cache is None or self._render_wb_cache_key != wb_key:
+            self._render_wb_cache = apply_white_balance(
+                self._render_lut_cache, self.temperature_slider.value()
             )
+            self._render_wb_cache_key = wb_key
+            self._render_face_wb_cache_key = None
+
+        # Stage 4: optional face-only white balance.
+        face_key = (wb_key, id(self.preview_mask), self.face_wb_temperature.value())
+        if self._render_face_wb_cache is None or self._render_face_wb_cache_key != face_key:
+            if self.preview_mask is not None and np.any(self.preview_mask):
+                self._render_face_wb_cache = apply_face_white_balance(
+                    self._render_wb_cache, self.face_wb_temperature.value(),
+                    self.preview_mask, 100,
+                )
+            else:
+                self._render_face_wb_cache = self._render_wb_cache
+            self._render_face_wb_cache_key = face_key
+
+        self.preview_result = self._render_face_wb_cache
+        self.preset_combo.setEnabled(True)
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
             self.status.setText("Лицо не обнаружено • LUT работает независимо от ретуши")
