@@ -247,7 +247,7 @@ class ImageLoadWorker(QThread):
                 if scale < 1.0 else image
             )
             self.loaded.emit(self.generation, str(self.path), image, preview)
-        except Exception as exc:
+        except (OSError, ValueError, RuntimeError, cv2.error) as exc:
             self.failed.emit(self.generation, str(self.path), str(exc))
 
 
