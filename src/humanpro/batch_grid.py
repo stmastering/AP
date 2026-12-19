@@ -58,9 +58,14 @@ def thumbnail_tile_size(width: int, height: int) -> QSize:
 class ThumbnailWorker(QThread):
     thumbnail_ready = Signal(str, object, int, int)
 
-    def __init__(self, paths: list[Path]) -> None:
+    def __init__(
+        self, paths: list[Path], priority_path: Path | None = None,
+    ) -> None:
         super().__init__()
-        self.paths = paths
+        self.paths = list(paths)
+        if priority_path is not None:
+            priority = Path(priority_path)
+            self.paths.sort(key=lambda path: path != priority)
 
     def run(self) -> None:
         for path in self.paths:
