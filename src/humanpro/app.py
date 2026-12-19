@@ -520,7 +520,7 @@ class HumanProWindow(QMainWindow):
         self.preview_result: np.ndarray | None = None
         self._render_base_cache: np.ndarray | None = None
         self._render_base_cache_key: tuple[int, int, int, int] | None = None
-        self._displayed_image_id: int | None = None
+        self._displayed_image: np.ndarray | None = None
         self._displayed_pixmap: QPixmap | None = None
         self.preview_mask: np.ndarray | None = None
         self.preview_boxes: list[tuple[float, float, float, float]] = []
@@ -1743,8 +1743,7 @@ class HumanProWindow(QMainWindow):
             self.status.setText("Лицо не обнаружено • LUT работает независимо от ретуши")
 
     def _show(self, image: np.ndarray) -> None:
-        image_id = id(image)
-        if image_id == self._displayed_image_id and self._displayed_pixmap is not None:
+        if image is self._displayed_image and self._displayed_pixmap is not None:
             return
         rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         h, w, _ = rgb.shape
@@ -1752,7 +1751,7 @@ class HumanProWindow(QMainWindow):
             rgb.data, w, h, int(rgb.strides[0]), QImage.Format.Format_RGB888
         ).copy()
         pixmap = QPixmap.fromImage(qimage)
-        self._displayed_image_id = image_id
+        self._displayed_image = image
         self._displayed_pixmap = pixmap
         self.preview.set_image(pixmap)
 
