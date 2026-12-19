@@ -28,7 +28,7 @@ The two model graphs run through LiteRT. The published package does not include 
 
 ## Runtime models
 
-The Windows package includes four pinned model assets: Face Landmarker for face detection and 478 landmarks, BiSeNet for semantic skin parsing, and two ABPN LiteRT models for skin smoothing and blemish detection. All model files are verified against pinned SHA-256 hashes and are used locally. Body Reshape and person segmentation are not part of AP.
+The Windows package includes four pinned model assets: Face Landmarker for face detection and 478 landmarks, BiSeNet for semantic skin parsing, and two ABPN LiteRT models for skin smoothing and blemish detection. All model files are verified against pinned SHA-256 hashes and are used locally.
 
 ## Supplied archive review
 
