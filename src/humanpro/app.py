@@ -238,7 +238,7 @@ class ImageLoadWorker(QThread):
                 if scale < 1.0 else image
             )
             self.loaded.emit(self.generation, str(self.path), image, preview)
-        except (OSError, RuntimeError, ValueError, cv2.error) as exc:
+        except Exception as exc:
             self.failed.emit(self.generation, str(self.path), str(exc))
 
 
@@ -891,7 +891,7 @@ class HumanProWindow(QMainWindow):
         self._selection_changed()
         if added:
             self.queue.setCurrentRow(first_new_row)
-            worker = ThumbnailWorker(added)
+            worker = ThumbnailWorker(added, priority_path=self.batch_files[first_new_row])
             worker.thumbnail_ready.connect(self._thumbnail_ready)
             worker.finished.connect(self._cleanup_thumbnail_workers)
             self.thumbnail_workers.append(worker)
@@ -1174,7 +1174,7 @@ class HumanProWindow(QMainWindow):
         key = self.current_preview_cache_key
         if key is None or self.preview_mask is None:
             return
-        # Keep only one previous photo's state. Copy-free references avoid
+        # Keep a small working set of recent photo states. Copy-free references avoid
         # doubling peak RAM; the cache eviction above releases stale buffers.
         self.preview_cache[key] = (
             self.preview_mask,
