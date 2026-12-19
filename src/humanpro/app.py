@@ -106,6 +106,9 @@ class ZoomableImageLabel(QLabel):
         self.last_mouse = QPointF()
         self.scaled_pixmap: QPixmap | None = None
         self.processed_border = False
+        self._smooth_timer = QTimer(self)
+        self._smooth_timer.setSingleShot(True)
+        self._smooth_timer.timeout.connect(self._refresh_scaled_pixmap)
 
     def set_image(self, pixmap: QPixmap) -> None:
         if pixmap.isNull():
@@ -130,7 +133,7 @@ class ZoomableImageLabel(QLabel):
         super().resizeEvent(event)
         self._refresh_scaled_pixmap()
 
-    def _refresh_scaled_pixmap(self) -> None:
+    def _refresh_scaled_pixmap(self, smooth: bool = True) -> None:
         source = self.source_pixmap
         if source is None or source.isNull() or self.width() <= 0 or self.height() <= 0:
             self.scaled_pixmap = None
@@ -141,9 +144,12 @@ class ZoomableImageLabel(QLabel):
         target = source.size()
         target.setWidth(max(1, round(source.width() * scale)))
         target.setHeight(max(1, round(source.height() * scale)))
+        transformation = (
+            Qt.TransformationMode.SmoothTransformation
+            if smooth else Qt.TransformationMode.FastTransformation
+        )
         self.scaled_pixmap = source.scaled(
-            target, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
+            target, Qt.AspectRatioMode.KeepAspectRatio, transformation,
         )
         self.update()
 
@@ -175,7 +181,10 @@ class ZoomableImageLabel(QLabel):
         image_point = (cursor - center - self.offset) / old_scale
         self.offset = cursor - center - image_point * new_scale
         self.zoom = new_zoom
-        self._refresh_scaled_pixmap()
+        # Keep wheel interaction responsive; refine interpolation after the
+        # user pauses zooming.
+        self._refresh_scaled_pixmap(smooth=False)
+        self._smooth_timer.start(140)
         event.accept()
 
     def mousePressEvent(self, event: object) -> None:
@@ -209,6 +218,37 @@ class ZoomableImageLabel(QLabel):
         if not self.dragging:
             self.unsetCursor()
         super().leaveEvent(event)
+
+
+class ImageLoadWorker(QThread):
+    """Decode and downsample a photo without blocking the GUI thread."""
+
+    loaded = Signal(int, str, object, object)
+    failed = Signal(int, str, str)
+
+    def __init__(self, path: Path, generation: int) -> None:
+        super().__init__()
+        self.path = path
+        self.generation = generation
+
+    def run(self) -> None:
+        try:
+            image = decode_image(self.path)
+            if image is None:
+                raise ValueError("Unsupported or unreadable image")
+            height, width = image.shape[:2]
+            scale = min(1.0, PREVIEW_MAX_EDGE / max(width, height))
+            preview = (
+                cv2.resize(
+                    image,
+                    (max(1, round(width * scale)), max(1, round(height * scale))),
+                    interpolation=cv2.INTER_AREA,
+                )
+                if scale < 1.0 else image
+            )
+            self.loaded.emit(self.generation, str(self.path), image, preview)
+        except (OSError, ValueError, RuntimeError, cv2.error) as exc:
+            self.failed.emit(self.generation, str(self.path), str(exc))
 
 
 class PreviewWorker(QThread):
@@ -478,6 +518,10 @@ class HumanProWindow(QMainWindow):
         self.original: np.ndarray | None = None
         self.preview_original: np.ndarray | None = None
         self.preview_result: np.ndarray | None = None
+        self._render_base_cache: np.ndarray | None = None
+        self._render_base_cache_key: tuple[int, int, int, int] | None = None
+        self._displayed_image: np.ndarray | None = None
+        self._displayed_pixmap: QPixmap | None = None
         self.preview_mask: np.ndarray | None = None
         self.preview_boxes: list[tuple[float, float, float, float]] = []
         self.preview_smooth: np.ndarray | None = None
@@ -487,7 +531,7 @@ class HumanProWindow(QMainWindow):
         self.ai_worker: ABPNPreviewWorker | None = None
         self.pending_ai_generation: int | None = None
         self.preview_cache: dict[str, tuple[np.ndarray, np.ndarray | None, list]] = {}
-        self.preview_cache_limit = 1
+        self.preview_cache_limit = 3
         self.current_preview_cache_key: str | None = None
         self.image_path: Path | None = None
         self.show_original = False
@@ -500,6 +544,8 @@ class HumanProWindow(QMainWindow):
         self.preview_generation = 0
         self.export_worker: ExportWorker | None = None
         self.thumbnail_workers: list[ThumbnailWorker] = []
+        self.image_load_workers: list[ImageLoadWorker] = []
+        self.pending_image_load: tuple[Path, int] | None = None
 
         self.setStyleSheet("""
             QMainWindow, QWidget { background:#17191D; color:#F1F2F4; }
@@ -858,7 +904,7 @@ class HumanProWindow(QMainWindow):
         self._selection_changed()
         if added:
             self.queue.setCurrentRow(first_new_row)
-            worker = ThumbnailWorker(added)
+            worker = ThumbnailWorker(added, priority_path=self.batch_files[first_new_row])
             worker.thumbnail_ready.connect(self._thumbnail_ready)
             worker.finished.connect(self._cleanup_thumbnail_workers)
             self.thumbnail_workers.append(worker)
@@ -1088,16 +1134,50 @@ class HumanProWindow(QMainWindow):
         super().dropEvent(event)
 
     def open_queued_photo(self, row: int) -> None:
-        if 0 <= row < len(self.batch_files):
-            path = self.batch_files[row]
-            try:
-                image = decode_image(path)
-            except (OSError, RuntimeError, ValueError, cv2.error):
-                image = None
-            if image is None:
-                self.status.setText(f"Не удалось открыть: {path.name}")
-                return
-            self._load_image_array(path, image)
+        if not (0 <= row < len(self.batch_files)):
+            return
+        path = self.batch_files[row]
+        item = self.queue.item(row)
+        thumbnail = item.data(THUMBNAIL_ROLE) if item is not None else None
+        if isinstance(thumbnail, QPixmap) and not thumbnail.isNull():
+            # Give immediate visual feedback while the full-resolution decoder runs.
+            self.preview.set_image(thumbnail)
+        self.preview_generation += 1
+        generation = self.preview_generation
+        self.status.setText(f"Загрузка фото… {path.name}")
+        self.pending_image_load = (path, generation)
+        self._cleanup_image_load_workers()
+
+    def _start_image_load(self, path: Path, generation: int) -> None:
+        worker = ImageLoadWorker(path, generation)
+        self.image_load_workers.append(worker)
+        worker.loaded.connect(self._image_load_ready)
+        worker.failed.connect(self._image_load_failed)
+        worker.finished.connect(self._cleanup_image_load_workers)
+        worker.start()
+
+    def _image_load_ready(
+        self, generation: int, filename: str,
+        image: np.ndarray, preview: np.ndarray,
+    ) -> None:
+        if generation != self.preview_generation:
+            return
+        path = Path(filename)
+        self._load_image_array(path, image, preview)
+
+    def _image_load_failed(self, generation: int, filename: str, message: str) -> None:
+        if generation == self.preview_generation:
+            self.status.setText(f"Не удалось открыть {Path(filename).name}: {message}")
+
+    def _cleanup_image_load_workers(self) -> None:
+        self.image_load_workers = [
+            worker for worker in self.image_load_workers if worker.isRunning()
+        ]
+        if not self.image_load_workers and self.pending_image_load is not None:
+            path, generation = self.pending_image_load
+            self.pending_image_load = None
+            if generation == self.preview_generation:
+                self._start_image_load(path, generation)
 
     def _preview_cache_key(self, path: Path) -> str:
         stat = path.stat()
@@ -1107,7 +1187,7 @@ class HumanProWindow(QMainWindow):
         key = self.current_preview_cache_key
         if key is None or self.preview_mask is None:
             return
-        # Keep only one previous photo's state. Copy-free references avoid
+        # Keep a small working set of recent photo states. Copy-free references avoid
         # doubling peak RAM; the cache eviction above releases stale buffers.
         self.preview_cache[key] = (
             self.preview_mask,
@@ -1115,21 +1195,15 @@ class HumanProWindow(QMainWindow):
             list(self.preview_boxes),
         )
         while len(self.preview_cache) > self.preview_cache_limit:
-            # Keep completed AI retouches for every photo during this session.
-            # Only evict lightweight analysis states that have no AI result.
-            stale_key = next(
-                (
-                    cache_key for cache_key, cached_state in self.preview_cache.items()
-                    if cached_state[1] is None
-                ),
-                None,
-            )
-            if stale_key is None:
-                break
-            self.preview_cache.pop(stale_key)
+            # Bound memory even when entries contain completed AI preview arrays.
+            oldest_key = next(iter(self.preview_cache))
+            self.preview_cache.pop(oldest_key)
 
-    def _load_image_array(self, path: Path, image: np.ndarray) -> None:
-        self._save_current_photo_settings()
+    def _load_image_array(
+        self, path: Path, image: np.ndarray, preview: np.ndarray | None = None,
+    ) -> None:
+        if self.image_path is not None and self.image_path != path:
+            self._save_current_photo_settings()
         self.preview.zoom = 1.0
         self.preview.offset = QPointF(0.0, 0.0)
         self.preview.processed_border = False
@@ -1137,16 +1211,13 @@ class HumanProWindow(QMainWindow):
         self.image_path = path
         self.show_original = False
         height, width = image.shape[:2]
-        scale = min(1.0, PREVIEW_MAX_EDGE / max(width, height))
-        self.preview_original = (
-            cv2.resize(image, (round(width * scale), round(height * scale)),
-                       interpolation=cv2.INTER_AREA)
-            if scale < 1.0 else self.original
-        )
+        self.preview_original = preview if preview is not None else self.original
         self._show(self.preview_original)
         self.preview_mask = None
         self.preview_boxes = []
         self.preview_result = None
+        self._render_base_cache = None
+        self._render_base_cache_key = None
         self.preview_smooth = None
         self.preview_ai = None
         self.preview.processed_border = False
@@ -1197,6 +1268,9 @@ class HumanProWindow(QMainWindow):
 
         cached = self.preview_cache.get(self.current_preview_cache_key)
         if cached is not None:
+            # Dict insertion order provides a small, dependency-free LRU cache.
+            self.preview_cache.pop(self.current_preview_cache_key)
+            self.preview_cache[self.current_preview_cache_key] = cached
             mask, ai_result, boxes = cached
             self.preview_mask = mask
             self.preview_ai = ai_result
@@ -1628,12 +1702,25 @@ class HumanProWindow(QMainWindow):
     def render(self, *_: object) -> None:
         if self.preview_original is None:
             return
-        self.preview_result = self.preview_original.copy()
-        if self.preview_mask is not None and self.preview_ai is not None:
-            self.preview_result = blend_masked_preview(
-                self.preview_original, self.preview_ai, self.preview_mask,
-                self.strength.value(),
-            )
+        # Cache the expensive AI blend separately from color adjustments. LUT
+        # and white-balance changes therefore don't repeat the mask compositing.
+        base_key = (
+            id(self.preview_original),
+            id(self.preview_ai),
+            id(self.preview_mask),
+            self.strength.value(),
+        )
+        if self._render_base_cache is None or self._render_base_cache_key != base_key:
+            if self.preview_mask is not None and self.preview_ai is not None:
+                base = blend_masked_preview(
+                    self.preview_original, self.preview_ai, self.preview_mask,
+                    self.strength.value(),
+                )
+            else:
+                base = self.preview_original
+            self._render_base_cache = base
+            self._render_base_cache_key = base_key
+        self.preview_result = self._render_base_cache.copy()
         self.preset_combo.setEnabled(True)
         preset_id = self.preset_combo.currentData()
         if preset_id:
@@ -1643,7 +1730,9 @@ class HumanProWindow(QMainWindow):
                 )
             except (OSError, RuntimeError, ValueError) as exc:
                 self.status.setText(f"Ошибка применения LUT: {exc}")
-        self.preview_result = apply_white_balance(self.preview_result, self.temperature_slider.value())
+        self.preview_result = apply_white_balance(
+            self.preview_result, self.temperature_slider.value()
+        )
         if self.preview_mask is not None and np.any(self.preview_mask):
             self.preview_result = apply_face_white_balance(
                 self.preview_result, self.face_wb_temperature.value(),
@@ -1654,10 +1743,17 @@ class HumanProWindow(QMainWindow):
             self.status.setText("Лицо не обнаружено • LUT работает независимо от ретуши")
 
     def _show(self, image: np.ndarray) -> None:
+        if image is self._displayed_image and self._displayed_pixmap is not None:
+            return
         rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         h, w, _ = rgb.shape
-        qimage = QImage(rgb.data, w, h, int(rgb.strides[0]), QImage.Format.Format_RGB888).copy()
-        self.preview.set_image(QPixmap.fromImage(qimage))
+        qimage = QImage(
+            rgb.data, w, h, int(rgb.strides[0]), QImage.Format.Format_RGB888
+        ).copy()
+        pixmap = QPixmap.fromImage(qimage)
+        self._displayed_image = image
+        self._displayed_pixmap = pixmap
+        self.preview.set_image(pixmap)
 
     def resizeEvent(self, event: object) -> None:
         super().resizeEvent(event)
@@ -1832,6 +1928,9 @@ class HumanProWindow(QMainWindow):
             self.worker.wait()
         self._quiesce_preview_workers()
         for worker in self.thumbnail_workers:
+            if worker.isRunning():
+                worker.wait()
+        for worker in self.image_load_workers:
             if worker.isRunning():
                 worker.wait()
         if self.export_worker is not None and self.export_worker.isRunning():
