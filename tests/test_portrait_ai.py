@@ -9,7 +9,6 @@ from humanpro.portrait_ai import (
     FaceMasker,
     build_portrait_mask,
     exclude_lip_contours,
-    person_probability,
     skin_alpha_from_labels,
 )
 
@@ -27,14 +26,6 @@ def test_parsed_skin_mask_is_not_clipped_by_person_or_face_oval():
     assert result[0, 0] == 255  # forehead/upper skin is no longer clipped by an oval
 
 
-def test_two_class_logits_return_person_probability():
-    logits = np.array([[[[0.0, 2.0], [2.0, 0.0]]]], dtype=np.float32)
-    result = person_probability(logits)
-    assert result.shape == (1, 2)
-    assert result[0, 0] == pytest.approx(0.880797, rel=1e-5)
-    assert result[0, 1] == pytest.approx(0.119203, rel=1e-5)
-
-
 def test_face_landmarker_runtime_detects_no_face_in_blank_frame():
     model = Path("build_models/face_landmarker.task")
     if not model.is_file():
@@ -47,20 +38,6 @@ def test_face_landmarker_runtime_detects_no_face_in_blank_frame():
     assert mask.shape == (64, 64)
     assert mask.dtype == np.uint8
     assert not np.any(mask)
-
-
-def test_litert_person_segmenter_runtime_smoke():
-    from humanpro.portrait_ai import LiteRTPersonSegmenter
-
-    model = Path("build_models/selfie_segmenter.tflite")
-    if not model.is_file():
-        pytest.skip("CI runtime model not staged")
-    segmenter = LiteRTPersonSegmenter(model)
-    result = segmenter.predict(np.zeros((64, 64, 3), dtype=np.uint8))
-    assert result.shape == (64, 64)
-    assert np.isfinite(result).all()
-    assert result.min() >= 0.0
-    assert result.max() <= 1.0
 
 
 def test_face_mask_lip_guard_clears_feathered_upper_lip_region():
