@@ -518,6 +518,8 @@ class HumanProWindow(QMainWindow):
         self.original: np.ndarray | None = None
         self.preview_original: np.ndarray | None = None
         self.preview_result: np.ndarray | None = None
+        self._render_base_cache: np.ndarray | None = None
+        self._render_base_cache_key: tuple[int, int, int, int] | None = None
         self.preview_mask: np.ndarray | None = None
         self.preview_boxes: list[tuple[float, float, float, float]] = []
         self.preview_smooth: np.ndarray | None = None
@@ -1212,6 +1214,8 @@ class HumanProWindow(QMainWindow):
         self.preview_mask = None
         self.preview_boxes = []
         self.preview_result = None
+        self._render_base_cache = None
+        self._render_base_cache_key = None
         self.preview_smooth = None
         self.preview_ai = None
         self.preview.processed_border = False
@@ -1696,12 +1700,25 @@ class HumanProWindow(QMainWindow):
     def render(self, *_: object) -> None:
         if self.preview_original is None:
             return
-        self.preview_result = self.preview_original.copy()
-        if self.preview_mask is not None and self.preview_ai is not None:
-            self.preview_result = blend_masked_preview(
-                self.preview_original, self.preview_ai, self.preview_mask,
-                self.strength.value(),
-            )
+        # Cache the expensive AI blend separately from color adjustments. LUT
+        # and white-balance changes therefore don't repeat the mask compositing.
+        base_key = (
+            id(self.preview_original),
+            id(self.preview_ai),
+            id(self.preview_mask),
+            self.strength.value(),
+        )
+        if self._render_base_cache is None or self._render_base_cache_key != base_key:
+            if self.preview_mask is not None and self.preview_ai is not None:
+                base = blend_masked_preview(
+                    self.preview_original, self.preview_ai, self.preview_mask,
+                    self.strength.value(),
+                )
+            else:
+                base = self.preview_original
+            self._render_base_cache = base
+            self._render_base_cache_key = base_key
+        self.preview_result = self._render_base_cache.copy()
         self.preset_combo.setEnabled(True)
         preset_id = self.preset_combo.currentData()
         if preset_id:
@@ -1711,7 +1728,9 @@ class HumanProWindow(QMainWindow):
                 )
             except (OSError, RuntimeError, ValueError) as exc:
                 self.status.setText(f"Ошибка применения LUT: {exc}")
-        self.preview_result = apply_white_balance(self.preview_result, self.temperature_slider.value())
+        self.preview_result = apply_white_balance(
+            self.preview_result, self.temperature_slider.value()
+        )
         if self.preview_mask is not None and np.any(self.preview_mask):
             self.preview_result = apply_face_white_balance(
                 self.preview_result, self.face_wb_temperature.value(),
