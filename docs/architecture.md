@@ -58,7 +58,7 @@ Record app version, model/runtime versions, model hashes, seed, device and proce
 - Eye, eyebrow and lip landmark regions are removed from the smoothing mask. The mask is resized to source resolution for full-resolution export.
 - Body Reshape and person segmentation are excluded from the product; the LiteRT runtime remains required for ABPN skin retouch.
 - The current effect is OpenCV bilateral smoothing blended through a geometric face-oval mask. It is not semantic skin parsing or neural inpainting.
-- Both model assets are bundled in the Windows package and verified against pinned SHA-256 hashes. Source runs can download missing assets into `%APPDATA%\\AP\\models`.
+- The active runtime model assets are bundled in the Windows package and verified against pinned SHA-256 hashes. Source runs can download missing assets into `%APPDATA%\\AP\\models`.
 - Separate BlazeFace/FSSD detector files are not needed while Face Landmarker is used: its task bundle already performs face detection and returns dense landmarks. A separate `contours.tfl` is likewise redundant for the current geometry adapter. The supplied archive does not include a verified semantic skin parser. `retouch.tflite` remains disabled until its model card, license and tensor contract are verified.
 - Mouse wheel scales the preview from 10% to 800%; left-drag pans the image.
 
