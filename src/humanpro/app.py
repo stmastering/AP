@@ -4,6 +4,8 @@ import hashlib
 import os
 import sys
 from pathlib import Path
+import shutil
+import tempfile
 
 import cv2
 import numpy as np
@@ -49,6 +51,7 @@ from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
 from humanpro.model_manager import download_asset
 from humanpro.onnx_runtime import runtime_diagnostics
+from humanpro.session_cache import SessionPreviewCache
 from humanpro.portrait_ai import (
     FaceMasker,
     build_portrait_mask,
@@ -510,6 +513,7 @@ class HumanProWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Auto-Portraits")
+        self.session_cache = SessionPreviewCache()
         self.setWindowIcon(_application_icon())
         self.tray_icon: QSystemTrayIcon | None = None
         self._setup_tray_icon()
@@ -1304,6 +1308,37 @@ class HumanProWindow(QMainWindow):
         self.preview_generation += 1
         generation = self.preview_generation
 
+        disk_cached = self.session_cache.load(self.current_preview_cache_key)
+        if disk_cached is not None:
+            disk_mask, disk_ai, disk_boxes = disk_cached
+            self.preview_mask = disk_mask
+            self.preview_ai = disk_ai
+            self.preview_boxes = disk_boxes
+            self.preview_cache[self.current_preview_cache_key] = (
+                disk_mask, disk_ai, list(disk_boxes),
+            )
+            self.ai_requested = disk_ai is not None
+            self.ai_toggle.setEnabled(bool(np.any(disk_mask)))
+            self.ai_toggle.setProperty("applied", self.ai_requested)
+            self.ai_toggle.style().unpolish(self.ai_toggle)
+            self.ai_toggle.style().polish(self.ai_toggle)
+            self.ai_toggle.setText(
+                "AI-ретушь готова" if self.ai_requested
+                else "AI-ретушь включена автоматически"
+            )
+            self.compare_button.setEnabled(True)
+            self.reset_button.setEnabled(True)
+            self.render()
+            self.status.setText(f"Кэш сессии • {path.name}")
+            if disk_ai is None and np.any(disk_mask):
+                self._toggle_ai(True)
+            else:
+                self.queue.set_photo_progress(
+                    str(path), 100 if disk_ai is not None else -1,
+                    "Готово" if disk_ai is not None else "",
+                )
+            return
+
         cached = self.preview_cache.get(self.current_preview_cache_key)
         if cached is not None:
             # Dict insertion order provides a small, dependency-free LRU cache.
@@ -1365,6 +1400,11 @@ class HumanProWindow(QMainWindow):
         self.preview_mask = mask
         self.preview_boxes = boxes
         self._cache_preview_state()
+        if self.current_preview_cache_key is not None:
+            self.session_cache.save(
+                self.current_preview_cache_key, self.preview_mask, None,
+                self.preview_boxes,
+            )
         self.ai_toggle.setEnabled(bool(np.any(mask)))
         self.ai_toggle.setText("AI-ретушь включена автоматически")
         self.compare_button.setEnabled(True)
@@ -1631,6 +1671,11 @@ class HumanProWindow(QMainWindow):
         if self.image_path is not None:
             self.queue.set_photo_progress(str(self.image_path), 100, "Готово")
         self._cache_preview_state()
+        if self.current_preview_cache_key is not None:
+            self.session_cache.save(
+                self.current_preview_cache_key, self.preview_mask,
+                self.preview_ai, self.preview_boxes,
+            )
         self.preview.processed_border = True
         self.preview.update()
         self.render()
@@ -1975,6 +2020,7 @@ class HumanProWindow(QMainWindow):
             self.export_worker.wait()
         if self.ai_worker is not None and self.ai_worker.isRunning():
             self.ai_worker.wait()
+        self.session_cache.close()
         event.accept()
 
 
