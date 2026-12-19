@@ -61,6 +61,7 @@ from humanpro.tone_engine import (
 )
 
 PREVIEW_MAX_EDGE = 1536  # keep interactive preview memory bounded; exports remain full resolution
+PREVIEW_CACHE_MAX_BYTES = 512 * 1024 * 1024
 
 
 RASTER_FILTER = "Photos (*.jpg *.jpeg *.tif *.tiff *.cr2 *.cr3 *.nef *.nrw *.raf)"
@@ -1201,21 +1202,40 @@ class HumanProWindow(QMainWindow):
         stat = path.stat()
         return f"{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}"
 
+    @staticmethod
+    def _preview_cache_entry_bytes(
+        entry: tuple[np.ndarray, np.ndarray | None, list],
+    ) -> int:
+        mask, ai_result, _boxes = entry
+        return mask.nbytes + (ai_result.nbytes if ai_result is not None else 0)
+
     def _cache_preview_state(self) -> None:
         key = self.current_preview_cache_key
         if key is None or self.preview_mask is None:
             return
-        # Keep a small working set of recent photo states. Copy-free references avoid
-        # doubling peak RAM; the cache eviction above releases stale buffers.
-        self.preview_cache[key] = (
+        entry = (
             self.preview_mask,
             self.preview_ai,
             list(self.preview_boxes),
         )
-        while len(self.preview_cache) > self.preview_cache_limit:
-            # Bound memory even when entries contain completed AI preview arrays.
+        entry_bytes = self._preview_cache_entry_bytes(entry)
+        # Oversized single entries stay active for the current photo but are not
+        # retained after switching away; this keeps the cache within its RAM budget.
+        self.preview_cache.pop(key, None)
+        if entry_bytes > PREVIEW_CACHE_MAX_BYTES:
+            return
+        self.preview_cache[key] = entry
+        cache_bytes = sum(
+            self._preview_cache_entry_bytes(cached)
+            for cached in self.preview_cache.values()
+        )
+        while (
+            len(self.preview_cache) > self.preview_cache_limit
+            or cache_bytes > PREVIEW_CACHE_MAX_BYTES
+        ):
             oldest_key = next(iter(self.preview_cache))
-            self.preview_cache.pop(oldest_key)
+            oldest_entry = self.preview_cache.pop(oldest_key)
+            cache_bytes -= self._preview_cache_entry_bytes(oldest_entry)
 
     def _load_image_array(
         self, path: Path, image: np.ndarray, preview: np.ndarray | None = None,
