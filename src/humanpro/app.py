@@ -565,7 +565,7 @@ class HumanProWindow(QMainWindow):
         self.face_wb_temperature = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
         self.face_wb_temperature.setRange(-100, 100)
         self.face_wb_temperature.setValue(0)
-        self.face_wb_strength.setTracking(False)
+        self.face_wb_temperature.setTracking(False)
         self.face_wb_percent = QLabel("+0")
         self.face_wb_percent.setMinimumWidth(38)
         self.face_wb_temperature.valueChanged.connect(self._face_white_balance_changed)
