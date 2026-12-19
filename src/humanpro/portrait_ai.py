@@ -292,6 +292,38 @@ class FaceMasker:
     def mask(self, bgr: np.ndarray) -> np.ndarray:
         return self._mask_from_faces(bgr, self._detect_face_landmarks(bgr))
 
+    def white_balance_mask(self, bgr: np.ndarray) -> np.ndarray:
+        """Build a soft whole-face oval mask from MediaPipe Face Landmarker only."""
+        height, width = bgr.shape[:2]
+        result = np.zeros((height, width), dtype=np.uint8)
+        # MediaPipe Face Mesh oval, including forehead, temples, cheeks and chin.
+        oval_indices = (
+            10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+            397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+            172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+        )
+        for landmarks in self._detect_face_landmarks(bgr):
+            points = np.array(
+                [(round(landmarks[i].x * width), round(landmarks[i].y * height))
+                 for i in oval_indices],
+                dtype=np.int32,
+            )
+            hull = cv2.convexHull(points)
+            face = np.zeros((height, width), dtype=np.uint8)
+            cv2.fillConvexPoly(face, hull, 255)
+            # Slightly expand the contour toward temples/ears without relying
+            # on the BiSeNet skin parser; feather only the outer boundary.
+            radius = max(1, round(min(width, height) * 0.002))
+            kernel_size = radius * 2 + 1
+            kernel = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (kernel_size, kernel_size)
+            )
+            face = cv2.dilate(face, kernel)
+            feather = max(1.0, min(width, height) * 0.003)
+            face = cv2.GaussianBlur(face, (0, 0), sigmaX=feather)
+            result = np.maximum(result, face)
+        return result
+
     def _mask_from_faces(self, bgr: np.ndarray, faces: list) -> np.ndarray:
         height, width = bgr.shape[:2]
         if not faces:

@@ -53,7 +53,12 @@ from humanpro.portrait_ai import (
     FaceMasker,
     build_portrait_mask,
 )
-from humanpro.tone_engine import apply_white_balance, estimate_auto_temperature
+from humanpro.tone_engine import (
+    apply_white_balance,
+    estimate_auto_temperature,
+    apply_face_white_balance,
+    estimate_face_auto_temperature,
+)
 
 PREVIEW_MAX_EDGE = 1536  # keep interactive preview memory bounded; exports remain full resolution
 
@@ -556,11 +561,25 @@ class HumanProWindow(QMainWindow):
             self.output_dir = Path(str(saved_output_dir))
         self.photo_strengths: dict[str, int] = {}
         self.white_balance_temperature = 0
-        self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=50)
+        self.face_wb_temperature = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.face_wb_temperature.setRange(-100, 100)
+        self.face_wb_temperature.setValue(0)
+        self.face_wb_temperature.setTracking(False)
+        self.face_wb_percent = QLabel("+0")
+        self.face_wb_percent.setMinimumWidth(38)
+        self.face_wb_temperature.valueChanged.connect(self._face_white_balance_changed)
+        self.face_wb_temperature.valueChanged.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
+        self.face_wb_temperature.sliderMoved.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
+        self.face_wb_auto = QPushButton("Авто")
+        self.face_wb_auto.setFixedSize(34, 22)
+        self.face_wb_auto.setStyleSheet("QPushButton { padding: 1px 3px; font-size: 9px; min-width: 0; }")
+        self.face_wb_auto.setToolTip("Автоматически подобрать баланс белого по лицу")
+        self.face_wb_auto.clicked.connect(self._auto_face_white_balance)
+        self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=65)
         self.strength.setRange(0, 100)
-        self.strength.setValue(50)
+        self.strength.setValue(65)
         self.strength.setTracking(False)
-        self.strength_percent = QLabel("50%")
+        self.strength_percent = QLabel("65%")
         self.strength_percent.setMinimumWidth(42)
         self.strength.valueChanged.connect(self._strength_changed)
         self.strength.valueChanged.connect(
@@ -569,9 +588,9 @@ class HumanProWindow(QMainWindow):
         self.strength.sliderMoved.connect(
             lambda value: self.strength_percent.setText(f"{value}%")
         )
-        self.ai_toggle = QPushButton("Запустить AI-ретушь")
+        self.ai_toggle = QPushButton("AI-ретушь включена автоматически")
         self.ai_toggle.setEnabled(False)
-        self.ai_toggle.setToolTip("Запустить нейросетевую ретушь только по нажатию")
+        self.ai_toggle.setToolTip("AI-ретушь автоматически применяется после анализа каждой фотографии")
         self.ai_toggle.setProperty("applied", False)
         self.ai_toggle.clicked.connect(self._run_ai_action)
         self.lut_strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
@@ -607,7 +626,10 @@ class HumanProWindow(QMainWindow):
         self.temperature_slider.sliderMoved.connect(
             lambda value: self.temperature_percent.setText(f"{value:+d}%")
         )
-        self.auto_wb_button = QPushButton("Авто баланс белого")
+        self.auto_wb_button = QPushButton("Авто")
+        self.auto_wb_button.setFixedSize(34, 22)
+        self.auto_wb_button.setStyleSheet("QPushButton { padding: 1px 3px; font-size: 9px; min-width: 0; }")
+        self.auto_wb_button.setToolTip("Автоматически подобрать баланс белого фотографии")
         self.auto_wb_button.clicked.connect(self._auto_white_balance)
         self.save_look_button = QPushButton("Сохранить общий пресет…")
         self.save_look_button.clicked.connect(self._save_global_preset)
@@ -689,8 +711,15 @@ class HumanProWindow(QMainWindow):
         temperature_row = QHBoxLayout()
         temperature_row.addWidget(self.temperature_slider, 1)
         temperature_row.addWidget(self.temperature_percent)
+        temperature_row.addWidget(self.auto_wb_button)
         color_layout.addLayout(temperature_row)
-        color_layout.addWidget(self.auto_wb_button)
+        color_layout.addWidget(QLabel("Баланс белого лиц"))
+        face_wb_row = QHBoxLayout()
+        face_wb_row.setSpacing(4)
+        face_wb_row.addWidget(self.face_wb_temperature, 1)
+        face_wb_row.addWidget(self.face_wb_percent)
+        face_wb_row.addWidget(self.face_wb_auto)
+        color_layout.addLayout(face_wb_row)
         color_layout.addWidget(self.save_look_button)
         color_layout.addWidget(self.apply_look_button)
         retouch_group.setStyleSheet('QGroupBox { font-size: 17px; font-weight: 800; color: #c65a1e; border: 1px solid #49433f; border-radius: 12px; margin-top: 13px; padding: 14px 10px 10px 10px; } QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 7px; }')
@@ -773,6 +802,7 @@ class HumanProWindow(QMainWindow):
         dialog = QMessageBox(self)
         dialog.setWindowTitle("О приложении")
         dialog.setTextFormat(Qt.TextFormat.RichText)
+        dialog.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         dialog.setText(
             "<h2>Auto-Portraits</h2>"
             "<h3>О приложении</h3>"
@@ -786,6 +816,9 @@ class HumanProWindow(QMainWindow):
             "<li>Пакетная обработка и экспорт.</li>"
             "</ul>"
             "<p>Обработка фотографий выполняется локально на компьютере.</p>"
+            "<h3>Разработчик</h3>"
+            '<p><a href="https://vk.ru/mono2mono">Александр Парамонов</a></p>'
+            '<p><a href="https://vk.ru/AP_AutoRetouch">Сообщество Auto-Portraits ВКонтакте</a></p>'
         )
         dialog.addButton("Вернуться к обработке", QMessageBox.ButtonRole.AcceptRole)
         dialog.exec()
@@ -872,7 +905,7 @@ class HumanProWindow(QMainWindow):
         self.preview.processed_border = False
         self.preview.set_image(QPixmap())
         self.ai_requested = False
-        self.ai_toggle.setText("Запустить AI-ретушь")
+        self.ai_toggle.setText("AI-ретушь включена автоматически")
         self.ai_toggle.setEnabled(False)
         self._set_compare_view(True)
         self.compare_button.setEnabled(False)
@@ -939,6 +972,24 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self._schedule_render()
 
+    def _face_white_balance_changed(self, *_: object) -> None:
+        self._save_current_photo_settings()
+        self._schedule_render()
+
+    def _auto_face_white_balance(self) -> None:
+        if self.preview_original is None or self.preview_mask is None or not np.any(self.preview_mask):
+            self.status.setText("Автобаланс лиц доступен после обнаружения лица")
+            return
+        try:
+            value = estimate_face_auto_temperature(self.preview_original, self.preview_mask)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        self.face_wb_temperature.setValue(value)
+        self._save_current_photo_settings()
+        self._schedule_render()
+        self.status.setText(f"Баланс белого лица подобран автоматически • {value:+d}")
+
     def _auto_white_balance(self) -> None:
         if self.preview_original is None:
             return
@@ -954,6 +1005,7 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self.global_presets[name] = {
             "temperature": self.temperature_slider.value(),
+            "face_temperature": self.face_wb_temperature.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
         }
@@ -1105,7 +1157,7 @@ class HumanProWindow(QMainWindow):
         self.queue.set_photo_progress(str(path), -1)
         photo_settings = self._get_photo_settings(path)
         self.strength.blockSignals(True)
-        self.strength.setValue(int(photo_settings.get("retouch_strength", 50)))
+        self.strength.setValue(int(photo_settings.get("retouch_strength", 65)))
         self.strength.blockSignals(False)
         self.preset_combo.blockSignals(True)
         lut_index = self.preset_combo.findData(photo_settings.get("lut_id"))
@@ -1120,11 +1172,17 @@ class HumanProWindow(QMainWindow):
         self.strength_percent.setText(f"{self.strength.value()}%")
         self.lut_strength_percent.setText(f"{self.lut_strength.value()}%")
         self.temperature_percent.setText(f"{self.temperature_slider.value():+d}%")
+        self.face_wb_temperature.blockSignals(True)
+        self.face_wb_temperature.setValue(int(photo_settings.get("face_temperature", 0)))
+        self.face_wb_temperature.blockSignals(False)
+        self.face_wb_temperature.setEnabled(True)
+        self.face_wb_auto.setEnabled(True)
+        self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
         self.ai_requested = False
         self.ai_toggle.setProperty("applied", False)
         self.ai_toggle.style().unpolish(self.ai_toggle)
         self.ai_toggle.style().polish(self.ai_toggle)
-        self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "Запустить AI-ретушь")
+        self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "AI-ретушь включена автоматически")
         self.ai_toggle.setEnabled(False)
         self.render()
         self.show_mask = False
@@ -1152,11 +1210,13 @@ class HumanProWindow(QMainWindow):
             self.ai_toggle.setProperty("applied", self.ai_requested)
             self.ai_toggle.style().unpolish(self.ai_toggle)
             self.ai_toggle.style().polish(self.ai_toggle)
-            self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "Запустить AI-ретушь")
+            self.ai_toggle.setText("AI-ретушь готова" if self.ai_requested else "AI-ретушь включена автоматически")
             self.compare_button.setEnabled(True)
             self.reset_button.setEnabled(True)
             self.render()
             self.status.setText(f"Обработка готова • {path.name}")
+            if self.preview_ai is None and np.any(self.preview_mask):
+                self._toggle_ai(True)
             return
 
         self.status.setText(
@@ -1194,12 +1254,13 @@ class HumanProWindow(QMainWindow):
         self.preview_boxes = boxes
         self._cache_preview_state()
         self.ai_toggle.setEnabled(bool(np.any(mask)))
-        self.ai_toggle.setText("Запустить AI-ретушь")
+        self.ai_toggle.setText("AI-ретушь включена автоматически")
         self.compare_button.setEnabled(True)
         self.reset_button.setEnabled(True)
         self.render()
         if np.any(mask):
-            self.status.setText("Лицо найдено • AI-ретушь можно запустить кнопкой")
+            self.status.setText("Лицо найдено • автоматически применяется AI-ретушь")
+            self._toggle_ai(True)
         else:
             self.status.setText("Лицо не обнаружено • LUT доступен независимо от ретуши")
 
@@ -1289,7 +1350,7 @@ class HumanProWindow(QMainWindow):
             )
             photo_tone_settings[str(path.resolve())] = int(saved.get("temperature", 0))
             batch_photo_strengths.setdefault(
-                str(path.resolve()), int(saved.get("retouch_strength", 50))
+                str(path.resolve()), int(saved.get("retouch_strength", 65))
             )
         self.worker = BatchWorker(
             selected_files, self.output_dir, batch_photo_strengths,
@@ -1513,6 +1574,7 @@ class HumanProWindow(QMainWindow):
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
             "temperature": self.temperature_slider.value(),
+            "face_temperature": self.face_wb_temperature.value(),
         })
         self.settings.sync()
 
@@ -1582,6 +1644,11 @@ class HumanProWindow(QMainWindow):
             except (OSError, RuntimeError, ValueError) as exc:
                 self.status.setText(f"Ошибка применения LUT: {exc}")
         self.preview_result = apply_white_balance(self.preview_result, self.temperature_slider.value())
+        if self.preview_mask is not None and np.any(self.preview_mask):
+            self.preview_result = apply_face_white_balance(
+                self.preview_result, self.face_wb_temperature.value(),
+                self.preview_mask, 100,
+            )
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
             self.status.setText("Лицо не обнаружено • LUT работает независимо от ретуши")
@@ -1625,7 +1692,7 @@ class HumanProWindow(QMainWindow):
         self.settings.sync()
         if current is not None and any(path.resolve() == current for path in targets):
             self.strength.blockSignals(True)
-            self.strength.setValue(50)
+            self.strength.setValue(65)
             self.strength.blockSignals(False)
             self.lut_strength.blockSignals(True)
             self.lut_strength.setValue(0)
@@ -1633,7 +1700,7 @@ class HumanProWindow(QMainWindow):
             self.temperature_slider.blockSignals(True)
             self.temperature_slider.setValue(0)
             self.temperature_slider.blockSignals(False)
-            self.strength_percent.setText("50%")
+            self.strength_percent.setText("65%")
             self.lut_strength_percent.setText("0%")
             self.temperature_percent.setText("+0%")
             self.preset_combo.blockSignals(True)
@@ -1642,11 +1709,13 @@ class HumanProWindow(QMainWindow):
             self.ai_requested = False
             self.preview_ai = None
             self.ai_toggle.setProperty("applied", False)
-            self.ai_toggle.setText("Запустить AI-ретушь")
+            self.ai_toggle.setText("AI-ретушь включена автоматически")
             self.ai_toggle.setEnabled(bool(self.preview_boxes))
             self._cache_preview_state()
             self.render()
-        self.status.setText(f"Сброшены настройки: {len(targets)} фото • исходное изображение восстановлено")
+            if self.preview_mask is not None and np.any(self.preview_mask):
+                self._toggle_ai(True)
+        self.status.setText(f"Сброшены настройки: {len(targets)} фото • AI-ретушь запускается автоматически")
 
     def toggle_compare(self) -> None:
         if self.preview_original is None or self.preview_result is None:

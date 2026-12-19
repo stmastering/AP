@@ -105,3 +105,29 @@ def apply_white_balance(image: np.ndarray, temperature: int = 0) -> np.ndarray:
     linear = np.clip(linear, 0.0, 1.0)
     srgb = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * np.power(linear, 1 / 2.4) - 0.055)
     return np.rint(np.clip(srgb, 0.0, 1.0) * 255).astype(np.uint8)[..., ::-1].copy()
+
+
+
+def apply_face_white_balance(image: np.ndarray, temperature: int, mask: np.ndarray, strength: int = 100) -> np.ndarray:
+    """Apply a warm/cool white-balance correction only through a soft face mask."""
+    if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError("Face white balance expects an 8-bit BGR image")
+    if mask.dtype != np.uint8 or mask.shape != image.shape[:2]:
+        raise ValueError("Face mask must be a uint8 array matching image dimensions")
+    amount = float(np.clip(strength, 0, 100)) / 100.0
+    if amount <= 0.0 or not np.any(mask) or int(np.clip(temperature, -100, 100)) == 0:
+        return image.copy()
+    corrected = apply_white_balance(image, temperature)
+    alpha = (mask.astype(np.float32) / 255.0 * amount)[..., None]
+    blended = image.astype(np.float32) * (1.0 - alpha) + corrected.astype(np.float32) * alpha
+    return np.clip(np.rint(blended), 0, 255).astype(np.uint8)
+
+
+def estimate_face_auto_temperature(image: np.ndarray, mask: np.ndarray) -> int:
+    """Estimate neutralising temperature using only sufficiently confident face pixels."""
+    if mask.dtype != np.uint8 or mask.shape != image.shape[:2]:
+        raise ValueError("Face mask must be a uint8 array matching image dimensions")
+    pixels = image[mask >= 96]
+    if pixels.shape[0] < 32:
+        raise ValueError("Not enough face pixels for automatic white balance")
+    return estimate_auto_temperature(pixels.reshape(-1, 1, 3))

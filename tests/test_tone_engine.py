@@ -57,3 +57,23 @@ def test_auto_white_balance_returns_neutral_for_gray():
 
     image = np.full((40, 40, 3), 128, dtype=np.uint8)
     assert estimate_auto_temperature(image) == 0
+
+
+
+def test_face_white_balance_leaves_background_unchanged():
+    from humanpro.tone_engine import apply_face_white_balance
+
+    image = np.full((20, 20, 3), (90, 110, 150), dtype=np.uint8)
+    mask = np.zeros((20, 20), dtype=np.uint8)
+    mask[5:15, 5:15] = 255
+    result = apply_face_white_balance(image, -80, mask)
+    np.testing.assert_array_equal(result[:5], image[:5])
+    assert np.any(result[5:15, 5:15] != image[5:15, 5:15])
+
+
+def test_face_white_balance_zero_strength_is_identity():
+    from humanpro.tone_engine import apply_face_white_balance
+
+    image = np.full((12, 12, 3), 120, dtype=np.uint8)
+    mask = np.full((12, 12), 255, dtype=np.uint8)
+    np.testing.assert_array_equal(apply_face_white_balance(image, 80, mask, 0), image)
