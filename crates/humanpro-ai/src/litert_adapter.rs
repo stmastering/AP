@@ -307,39 +307,47 @@ fn resize_rgb_linear(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> 
     out
 }
 
-fn cubic_weight(x: f32) -> f32 {
-    let x = x.abs();
+fn cubic_coefficients(frac: f32) -> [i32; 4] {
+    // OpenCV INTER_CUBIC uses A=-0.75 and 11-bit fixed-point coefficients
+    // for 8-bit images. Quantizing the coefficients before both separable
+    // passes avoids the ±1 drift from floating-point accumulation.
     let a = -0.75f32;
-    if x <= 1.0 { (a + 2.0) * x.powi(3) - (a + 3.0) * x.powi(2) + 1.0 }
-    else if x < 2.0 { a * x.powi(3) - 5.0*a*x.powi(2) + 8.0*a*x - 4.0*a }
-    else { 0.0 }
+    let one_minus = 1.0 - frac;
+    let c0 = ((a * (frac + 1.0) - 5.0 * a) * (frac + 1.0) + 8.0 * a)
+        * (frac + 1.0)
+        - 4.0 * a;
+    let c1 = ((a + 2.0) * frac - (a + 3.0)) * frac * frac + 1.0;
+    let c2 = ((a + 2.0) * one_minus - (a + 3.0)) * one_minus * one_minus + 1.0;
+    let c3 = 1.0 - c0 - c1 - c2;
+    [c0, c1, c2, c3].map(|value| (value * 2048.0).round_ties_even() as i32)
 }
 
 fn resize_rgb_cubic(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
     let mut out = vec![0u8; dw * dh * 3];
-    let sx = sw as f32 / dw as f32;
-    let sy = sh as f32 / dh as f32;
     for y in 0..dh {
-        let fy = (y as f32 + 0.5) * sy - 0.5;
+        let fy = ((y as f64 + 0.5) * (sh as f64 / dh as f64) - 0.5) as f32;
         let by = fy.floor() as isize;
+        let beta = cubic_coefficients(fy - by as f32);
         for x in 0..dw {
-            let fx = (x as f32 + 0.5) * sx - 0.5;
+            let fx = ((x as f64 + 0.5) * (sw as f64 / dw as f64) - 0.5) as f32;
             let bx = fx.floor() as isize;
-            let mut sums = [0.0f32; 3];
-            let mut total = 0.0f32;
-            for ky in -1..=2 {
-                let iy = (by + ky).clamp(0, sh as isize - 1) as usize;
-                let wy = cubic_weight(fy - (by + ky) as f32);
-                for kx in -1..=2 {
-                    let ix = (bx + kx).clamp(0, sw as isize - 1) as usize;
-                    let weight = wy * cubic_weight(fx - (bx + kx) as f32);
+            let alpha = cubic_coefficients(fx - bx as f32);
+            let mut horizontal = [[0i32; 3]; 4];
+            for ky in 0..4 {
+                let iy = (by + ky as isize - 1).clamp(0, sh as isize - 1) as usize;
+                for kx in 0..4 {
+                    let ix = (bx + kx as isize - 1).clamp(0, sw as isize - 1) as usize;
                     let index = (iy * sw + ix) * 3;
-                    for c in 0..3 { sums[c] += src[index + c] as f32 * weight; }
-                    total += weight;
+                    for channel in 0..3 {
+                        horizontal[ky][channel] += i32::from(src[index + channel]) * alpha[kx];
+                    }
                 }
             }
-            let dst = (y * dw + x) * 3;
-            for c in 0..3 { out[dst + c] = (sums[c] / total.max(1e-8)).round_ties_even().clamp(0.0,255.0) as u8; }
+            let index = (y * dw + x) * 3;
+            for channel in 0..3 {
+                let value = (0..4).map(|ky| horizontal[ky][channel] * beta[ky]).sum::<i32>();
+                out[index + channel] = ((value + (1 << 21)) >> 22).clamp(0, 255) as u8;
+            }
         }
     }
     out
