@@ -55,6 +55,8 @@ from humanpro.portrait_ai import (
     build_portrait_mask,
 )
 from humanpro.tone_engine import (
+    apply_tone_adjustments,
+    estimate_auto_tone,
     apply_white_balance,
     estimate_auto_temperature,
     apply_face_white_balance,
@@ -324,7 +326,7 @@ class BatchWorker(QThread):
         lut_strength: int = 100,
         lut_mode: str = "normal",
         photo_lut_settings: dict[str, tuple[str | None, int, str]] | None = None,
-        photo_tone_settings: dict[str, int] | None = None,
+        photo_tone_settings: dict[str, tuple[int, int, int, int, int]] | None = None,
     ) -> None:
         super().__init__()
         self.files = files
@@ -389,9 +391,10 @@ class BatchWorker(QThread):
                     if lut_id:
                         self.photo_progress.emit(str(source_path), 92, "Применение LUT")
                         result = apply_color_lut(result, lut_id, lut_amount, photo_mode)
-                    temperature = self.photo_tone_settings.get(
-                        str(source_path.resolve()), 0
+                    temperature, exposure, highlights, shadows, contrast = self.photo_tone_settings.get(
+                        str(source_path.resolve()), (0, 0, 0, 0, 0)
                     )
+                    result = apply_tone_adjustments(result, exposure, highlights, shadows, contrast)
                     result = apply_white_balance(result, temperature)
                     destination = self.output_dir / f"{source_path.stem}_AP.jpg"
                     success, encoded_output = cv2.imencode(
@@ -701,6 +704,22 @@ class HumanProWindow(QMainWindow):
             lambda value: self.lut_strength_percent.setText(f"{value}%")
         )
         self.preset_combo = QComboBox()
+        self.exposure_slider = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.exposure_slider.setRange(-50, 50)
+        self.exposure_slider.setTracking(False)
+        self.exposure_value = QLabel('0.0 EV')
+        self.highlights_slider = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.shadows_slider = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.contrast_slider = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        for tone_slider in (self.highlights_slider, self.shadows_slider, self.contrast_slider):
+            tone_slider.setRange(-100, 100)
+            tone_slider.setTracking(False)
+        self.auto_tone_button = QPushButton('Auto Tone')
+        self.auto_tone_button.setEnabled(False)
+        self.auto_tone_button.clicked.connect(self._auto_tone)
+        for tone_slider in (self.exposure_slider, self.highlights_slider, self.shadows_slider, self.contrast_slider):
+            tone_slider.valueChanged.connect(self._tone_changed)
+        self.exposure_slider.valueChanged.connect(lambda value: self.exposure_value.setText(f'{value / 10:+.1f} EV'))
         self.lut_mode_combo = QComboBox()
         for mode_id, mode_label in (("normal", "Normal"), ("soft_light", "Soft Light"), ("color", "Color"), ("luminosity", "Luminosity")):
             self.lut_mode_combo.addItem(mode_label, mode_id)
@@ -798,6 +817,16 @@ class HumanProWindow(QMainWindow):
         retouch_layout.addLayout(strength_row)
         color_group = QGroupBox("Цвет")
         color_layout = QVBoxLayout(color_group)
+        tone_group = QGroupBox('Exposure')
+        tone_layout = QVBoxLayout(tone_group)
+        tone_layout.addWidget(self.auto_tone_button)
+        for tone_label, tone_slider, tone_value in (('Exposure', self.exposure_slider, self.exposure_value), ('Highlights', self.highlights_slider, None), ('Shadows', self.shadows_slider, None), ('Contrast', self.contrast_slider, None)):
+            tone_layout.addWidget(QLabel(tone_label))
+            tone_row = QHBoxLayout()
+            tone_row.addWidget(tone_slider, 1)
+            if tone_value is not None:
+                tone_row.addWidget(tone_value)
+            tone_layout.addLayout(tone_row)
         color_layout.addWidget(QLabel("Цветовой LUT"))
         color_layout.addWidget(self.preset_combo)
         color_layout.addWidget(QLabel("Сила LUT"))
@@ -832,6 +861,8 @@ class HumanProWindow(QMainWindow):
         edit_layout.setContentsMargins(8, 0, 0, 0)
         edit_layout.setSpacing(0)
         edit_layout.addWidget(retouch_group)
+        edit_layout.addSpacing(8)
+        edit_layout.addWidget(tone_group)
         edit_layout.addSpacing(8)
         compare_row = QHBoxLayout()
         compare_row.setSpacing(5)
@@ -1866,6 +1897,18 @@ class HumanProWindow(QMainWindow):
             self.photo_strengths[str(self.image_path.resolve())] = value
         self._save_current_photo_settings()
         self._schedule_render()
+
+    def _tone_changed(self, *_: object) -> None:
+        self._save_current_photo_settings()
+        self._schedule_render()
+
+    def _auto_tone(self) -> None:
+        if self.preview_original is None:
+            return
+        values = estimate_auto_tone(self.preview_original)
+        for slider, value in zip((self.exposure_slider, self.highlights_slider, self.shadows_slider, self.contrast_slider), values):
+            slider.setValue(value)
+        self.status.setText('Auto Tone применён • настройки рассчитаны для этой фотографии')
 
     def _lut_strength_changed(self, value: int) -> None:
         self._save_current_photo_settings()
