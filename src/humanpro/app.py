@@ -466,6 +466,7 @@ class ExportWorker(QThread):
         lut_strength: int = 100,
         tone_settings: int = 0,
         lut_mode: str = "normal",
+        tone_adjustments: tuple[int, int, int, int] = (0, 0, 0, 0),
     ) -> None:
         super().__init__()
         self.image = image
@@ -476,6 +477,7 @@ class ExportWorker(QThread):
         self.lut_strength = lut_strength
         self.tone_settings = tone_settings
         self.lut_mode = lut_mode
+        self.tone_adjustments = tone_adjustments
 
     def run(self) -> None:
         masker = None
@@ -503,6 +505,7 @@ class ExportWorker(QThread):
             if self.preset_id:
                 self.progress.emit(90, "Применение LUT")
                 result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
+            result = apply_tone_adjustments(result, *self.tone_adjustments)
             result = apply_white_balance(result, self.tone_settings)
             self.progress.emit(95, "Сохранение файла")
             extension = self.destination.suffix.lower() or ".jpg"
@@ -1151,6 +1154,10 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self.global_presets[name] = {
             "temperature": self.temperature_slider.value(),
+            "exposure": self.exposure_slider.value(),
+            "highlights": self.highlights_slider.value(),
+            "shadows": self.shadows_slider.value(),
+            "contrast": self.contrast_slider.value(),
             "face_temperature": self.face_wb_temperature.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
@@ -1435,6 +1442,14 @@ class HumanProWindow(QMainWindow):
         self.temperature_slider.blockSignals(True)
         self.temperature_slider.setValue(int(photo_settings.get("temperature", 0)))
         self.temperature_slider.blockSignals(False)
+        for key, slider in (
+            ("exposure", self.exposure_slider), ("highlights", self.highlights_slider),
+            ("shadows", self.shadows_slider), ("contrast", self.contrast_slider),
+        ):
+            slider.blockSignals(True)
+            slider.setValue(int(photo_settings.get(key, 0)))
+            slider.blockSignals(False)
+        self.exposure_value.setText(f"{self.exposure_slider.value() / 10:+.1f} EV")
         self.strength_percent.setText(f"{self.strength.value()}%")
         self.lut_strength_percent.setText(f"{self.lut_strength.value()}%")
         self.temperature_percent.setText(f"{self.temperature_slider.value():+d}%")
@@ -1992,11 +2007,16 @@ class HumanProWindow(QMainWindow):
                 self._render_lut_cache = self._render_base_cache
                 self._render_lut_cache_key = lut_key
 
-        # Stage 3: global white balance. Face white balance is independent.
-        wb_key = (lut_key, self.temperature_slider.value())
+        # Stage 3: tone controls, then global white balance.
+        tone_values = (
+            self.exposure_slider.value(), self.highlights_slider.value(),
+            self.shadows_slider.value(), self.contrast_slider.value(),
+        )
+        wb_key = (lut_key, tone_values, self.temperature_slider.value())
         if self._render_wb_cache is None or self._render_wb_cache_key != wb_key:
+            toned = apply_tone_adjustments(self._render_lut_cache, *tone_values)
             self._render_wb_cache = apply_white_balance(
-                self._render_lut_cache, self.temperature_slider.value()
+                toned, self.temperature_slider.value()
             )
             self._render_wb_cache_key = wb_key
             self._render_face_wb_cache_key = None
@@ -2076,6 +2096,11 @@ class HumanProWindow(QMainWindow):
             self.temperature_slider.blockSignals(True)
             self.temperature_slider.setValue(0)
             self.temperature_slider.blockSignals(False)
+            for tone_slider in (self.exposure_slider, self.highlights_slider, self.shadows_slider, self.contrast_slider):
+                tone_slider.blockSignals(True)
+                tone_slider.setValue(0)
+                tone_slider.blockSignals(False)
+            self.exposure_value.setText("0.0 EV")
             self.strength_percent.setText("65%")
             self.lut_strength_percent.setText("0%")
             self.temperature_percent.setText("+0%")
@@ -2136,6 +2161,7 @@ class HumanProWindow(QMainWindow):
             self.lut_strength.value(),
             self.temperature_slider.value(),
             self.lut_mode_combo.currentData() or "normal",
+            (self.exposure_slider.value(), self.highlights_slider.value(), self.shadows_slider.value(), self.contrast_slider.value()),
         )
         self.export_progress.setValue(0)
         self.export_progress.setFormat("%p% • подготовка")
@@ -2165,6 +2191,7 @@ class HumanProWindow(QMainWindow):
         self.ai_toggle.setEnabled(bool(self.preview_boxes))
         self.lut_strength.setEnabled(True)
         self.lut_mode_combo.setEnabled(self.original is not None)
+        self.auto_tone_button.setEnabled(self.original is not None)
         self._update_run_state()
 
     def _export_succeeded(self, message: str) -> None:
