@@ -31,7 +31,8 @@ runtime_assets:
     license: MIT code; non-commercial research weights (CelebAMask-HQ)
     sha256: e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16
     max_bytes: 62914560
-    bundled: true
+    bundled: false
+    download_on_first_launch: true
     classes:
       skin: 1
       nose: 10
@@ -48,7 +49,8 @@ runtime_assets:
     license: Apache-2.0
     sha256: c50b14b594f5136bccbf35ff11ea20c075f681ad4d088ecbc24466cdab52b043
     max_bytes: 60000000
-    bundled: true
+    bundled: false
+    download_on_first_launch: true
 
   - id: abpn_blemish
     file: skin-blemish-768-gpu.tflite
@@ -58,7 +60,8 @@ runtime_assets:
     license: Apache-2.0
     sha256: 8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5
     max_bytes: 80000000
-    bundled: true
+    bundled: false
+    download_on_first_launch: true
 
   - id: blazeface
     file: blazeface.tfl
