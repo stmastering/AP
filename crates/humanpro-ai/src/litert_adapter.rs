@@ -163,7 +163,10 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                     .clamp(0.0, 1.0);
                 smoothed512[i] = (value * 255.0).round() as u8;
             }
-            let mut smoothed_rgb = resize_rgb_cubic(&smoothed512, 512, 512, side, side);
+            let smoothed_rgb = resize_rgb_cubic(&smoothed512, 512, 512, side, side);
+            let mut smoothed_bgr: Vec<u8> = smoothed_rgb.chunks_exact(3)
+                .flat_map(|p| [p[2], p[1], p[0]])
+                .collect();
             let blemish_input_rgb = resize_rgb_area(&crop_rgb, side, side, 768, 768);
             let blemish_input = normalize_rgb(&blemish_input_rgb);
             let blemish_output = models.blemish.run(&blemish_input)?;
@@ -175,15 +178,16 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                 binary[i] = if probability[i] > 0.35 { 1.0 } else { 0.0 };
             }
             if binary.iter().any(|&v| v > 0.0) {
-                smoothed_rgb = telea_fill(&smoothed_rgb, &binary, side)?;
+                let base_bgr = smoothed_bgr.clone();
+                let repaired_bgr = telea_fill(&base_bgr, &binary, side)?;
                 let soft = gaussian_blur(&soft, side, side, 1.0);
                 for i in 0..soft.len() {
                     let alpha = soft[i] * amount;
                     for c in 0..3 {
                         let index = i * 3 + c;
-                        let repaired = smoothed_rgb[index] as f32;
-                        let base = resize_rgb_cubic(&smoothed512, 512, 512, side, side)[index] as f32;
-                        smoothed_rgb[index] = (base * (1.0 - alpha) + repaired * alpha)
+                        let base = base_bgr[index] as f32;
+                        let repaired = repaired_bgr[index] as f32;
+                        smoothed_bgr[index] = (base * (1.0 - alpha) + repaired * alpha)
                             .round().clamp(0.0, 255.0) as u8;
                     }
                 }
@@ -194,23 +198,19 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
             let dx1 = x1.min(width as i32).max(0) as usize;
             let dy1 = y1.min(height as i32).max(0) as usize;
             if dx1 <= dx0 || dy1 <= dy0 { continue; }
-            let pad_left = dx0 - x0.max(0) as usize;
-            let pad_top = dy0 - y0.max(0) as usize;
             let src_x0 = dx0 as i32 - x0;
             let src_y0 = dy0 as i32 - y0;
             let region_width = dx1 - dx0;
             let region_height = dy1 - dy0;
             let alpha_region = crop_mask_region(face_mask, width as usize, dx0, dy0, region_width, region_height);
             let alpha = gaussian_blur(&alpha_region, region_width, region_height, 1.2);
-            let _ = (pad_left, pad_top);
             for y in 0..region_height {
                 for x in 0..region_width {
                     let image_index = ((dy0 + y) * width as usize + dx0 + x) * 3;
                     let crop_index = ((src_y0 as usize + y) * side + src_x0 as usize + x) * 3;
                     let a = (alpha[y * region_width + x] * amount / 255.0).clamp(0.0, 1.0);
                     for c in 0..3 {
-                        // Model crops are RGB; output document pixels are BGR.
-                        let generated = smoothed_rgb[crop_index + (2 - c)] as f32;
+                        let generated = smoothed_bgr[crop_index + c] as f32;
                         let original = result[image_index + c] as f32;
                         result[image_index + c] = (original * (1.0 - a) + generated * a)
                             .round().clamp(0.0, 255.0) as u8;
