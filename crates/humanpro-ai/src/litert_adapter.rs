@@ -211,12 +211,15 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                 for x in 0..region_width {
                     let image_index = ((dy0 + y) * width as usize + dx0 + x) * 3;
                     let crop_index = ((src_y0 as usize + y) * side + src_x0 as usize + x) * 3;
-                    let a = (alpha[y * region_width + x] * amount / 255.0).clamp(0.0, 1.0);
+                    let a = (alpha[y * region_width + x] * amount).clamp(0.0, 1.0);
                     for c in 0..3 {
                         let generated = smoothed_bgr[crop_index + c] as f32;
                         let original = result[image_index + c] as f32;
-                        result[image_index + c] = (original * (1.0 - a) + generated * a)
-                            .round_ties_even().clamp(0.0, 255.0) as u8;
+                        result[image_index + c] = composite_channel(
+                            original as u8,
+                            generated as u8,
+                            a,
+                        );
                     }
                 }
             }
@@ -241,6 +244,12 @@ fn crop_replicate_bgr_to_rgb(
         }
     }
     out
+}
+
+fn composite_channel(original: u8, generated: u8, alpha: f32) -> u8 {
+    (original as f32 * (1.0 - alpha) + generated as f32 * alpha)
+        .round_ties_even()
+        .clamp(0.0, 255.0) as u8
 }
 
 fn normalize_rgb(rgb: &[u8]) -> Vec<f32> {
@@ -436,7 +445,7 @@ fn crop_mask_region(
     let mut out = vec![0.0f32; width * height];
     for row in 0..height {
         let src = (y + row) * image_width + x;
-        for col in 0..width { out[row * width + col] = mask[src + col] as f32; }
+        for col in 0..width { out[row * width + col] = mask[src + col] as f32 / 255.0; }
     }
     out
 }
@@ -681,6 +690,43 @@ mod tests {
     }
 
     #[test]
+    fn face_mask_feather_and_composite_match_opencv_golden_fixture() {
+        let mask = [0u8, 0, 255, 0, 255, 255, 255, 0, 0];
+        let alpha_region = crop_mask_region(&mask, 3, 0, 0, 3, 3);
+        assert_eq!(alpha_region, [
+            0.0, 0.0, 1.0,
+            0.0, 1.0, 1.0,
+            1.0, 0.0, 0.0,
+        ]);
+        let alpha = gaussian_blur(&alpha_region, 3, 3, 1.2);
+        let original = [
+            10,20,30, 40,50,60, 70,80,90,
+            100,110,120, 130,140,150, 160,170,180,
+            190,200,210, 220,230,240, 250,245,235,
+        ];
+        let generated = [
+            200,190,180, 170,160,150, 140,130,120,
+            110,100,90, 80,70,60, 50,40,30,
+            20,30,40, 50,60,70, 80,90,100,
+        ];
+        let amount = 0.75;
+        let mut actual = original;
+        for pixel in 0..9 {
+            let a = alpha[pixel] * amount;
+            for channel in 0..3 {
+                let index = pixel * 3 + channel;
+                actual[index] = composite_channel(original[index], generated[index], a);
+            }
+        }
+        let expected = [
+            73,76,80, 89,91,94, 99,101,103,
+            103,107,110, 111,114,116, 115,117,119,
+            130,140,150, 156,166,176, 183,184,182,
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn gaussian_blur_matches_opencv_sigma_1_auto_kernel_and_reflect101() {
         let source = [0.0f32, 0.1, 0.4, 0.2, 0.8, 0.3, 0.9, 0.5, 1.0];
         let expected = [
@@ -689,6 +735,19 @@ mod tests {
             0.544_490_6, 0.56492865, 0.583_047_7,
         ];
         let actual = gaussian_blur(&source, 3, 3, 1.0);
+        let max_difference = actual.iter().zip(expected).map(|(&a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max_difference <= 1e-6, "GaussianBlur differs from OpenCV by {max_difference}");
+    }
+
+    #[test]
+    fn gaussian_blur_matches_opencv_sigma_1_2_auto_kernel() {
+        let source = [0.0f32, 0.1, 0.4, 0.2, 0.8, 0.3, 0.9, 0.5, 1.0];
+        let expected = [
+            0.415_423_5_f32, 0.432_661_8, 0.449_354_8,
+            0.466_411_5, 0.481_434_8, 0.496_005_6,
+            0.517_073_5, 0.529_919_1, 0.542_413_5,
+        ];
+        let actual = gaussian_blur(&source, 3, 3, 1.2);
         let max_difference = actual.iter().zip(expected).map(|(&a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         assert!(max_difference <= 1e-6, "GaussianBlur differs from OpenCV by {max_difference}");
     }

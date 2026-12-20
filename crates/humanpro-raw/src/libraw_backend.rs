@@ -121,11 +121,15 @@ mod tests {
         let thumbnail = extract_thumbnail_with_info(path)
             .expect("LibRaw should extract the Nikon NEF preview");
         assert!(matches!(thumbnail.format, ImageFormat::Jpeg));
+        let expected = decode_bytes(&thumbnail.data)
+            .expect("embedded JPEG preview should decode")
+            .pixels;
         let decoded = LibRawDecoder
             .decode(path, RawOutputProfile::Srgb)
             .expect("RAW loader should use the embedded JPEG preview");
-        assert_eq!(decoded.width, u32::from(thumbnail.width));
-        assert_eq!(decoded.height, u32::from(thumbnail.height));
+        assert_eq!(decoded.width, expected.width);
+        assert_eq!(decoded.height, expected.height);
+        assert_eq!(decoded.data, expected.data);
         assert_eq!(decoded.channels, 3);
     }
 
