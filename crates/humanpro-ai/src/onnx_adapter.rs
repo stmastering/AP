@@ -16,10 +16,28 @@ pub struct OnnxBiSeNetParser {
 
 impl OnnxBiSeNetParser {
     pub fn load(model_path: impl AsRef<Path>) -> Result<Self, AiError> {
-        let session = Session::builder()
-            .and_then(|builder| builder.with_intra_threads(4))
-            .and_then(|builder| builder.commit_from_file(model_path))
-            .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX: {e}")))?;
+        Self::load_inner(model_path)
+    }
+
+    /// Initialize ONNX Runtime from the DLL shipped beside the application.
+    /// Must be called before any other ONNX Runtime API is used in the process.
+    pub fn load_with_runtime(
+        model_path: impl AsRef<Path>,
+        runtime_dll: impl AsRef<Path>,
+    ) -> Result<Self, AiError> {
+        let environment = ort::init_from(runtime_dll)
+            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime DLL: {e}")))?;
+        let _ = environment.commit();
+        Self::load_inner(model_path)
+    }
+
+    fn load_inner(model_path: impl AsRef<Path>) -> Result<Self, AiError> {
+        let builder = Session::builder()
+            .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX session: {e}")))?;
+        let builder = builder.with_intra_threads(4)
+            .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX thread config: {e}")))?;
+        let session = builder.commit_from_file(model_path)
+            .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX model: {e}")))?;
         if session.inputs.len() != 1 || session.outputs.is_empty() {
             return Err(AiError::ModelUnavailable("BiSeNet must expose one input and at least one output".into()));
         }

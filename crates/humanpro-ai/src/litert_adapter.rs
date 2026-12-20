@@ -1,5 +1,5 @@
 //! Native LiteRT execution for the two bundled ABPN TFLite models.
-use crate::{AiError, FaceBox, RetouchEngine, RetouchRequest};
+use crate::{AiError, RetouchEngine, RetouchRequest};
 use inpaint::telea_inpaint;
 use litert::{
     CompilationOptions, CompiledModel, ElementType, Environment, Model, TensorBuffer, TensorShape,

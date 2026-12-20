@@ -83,8 +83,6 @@ impl PortraitAiPipeline {
             let pixel_bounds = bounds.to_pixels(width, height);
             boxes.push(pixel_bounds);
             let crop = segmentation_crop(pixel_bounds);
-            let crop_width = (crop.x1 - crop.x0) as u32;
-            let crop_height = (crop.y1 - crop.y0) as u32;
             let crop_rgb = crop_replicate(rgb, width, height, crop);
             let crop_mask = build_face_skin_mask(
                 self.parser.as_ref(), &crop_rgb, landmarks,
