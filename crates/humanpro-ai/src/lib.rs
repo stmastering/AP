@@ -10,7 +10,7 @@ pub mod mediapipe_adapter;
 pub mod onnx_adapter;
 #[cfg(feature = "litert-runtime")]
 pub mod litert_adapter;
-pub use face::{deduplicate_faces, detection_plan, map_tile_landmarks, segmentation_crop, tile_starts, DetectionPass, FaceBox, FaceCropRect, FaceLandmarks, NormalizedPoint, FACE_DEDUP_IOU, FACE_TILE_OVERLAP, FACE_TILE_SIZE, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE};
+pub use face::{deduplicate_faces, detection_plan, map_tile_landmarks, segmentation_crop, tile_starts, DetectionPass, FaceBox, FaceCropRect, FaceLandmarks, NormalizedPoint, TileTransform, FACE_DEDUP_IOU, FACE_TILE_OVERLAP, FACE_TILE_SIZE, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE};
 pub use mask::{build_skin_mask, rasterize_polygon, resize_label_map_nearest, LabelMap, MaskError, BISENET_EAR_CLASSES, BISENET_PROTECTED_CLASSES, BISENET_SKIN_CLASSES};
 pub use retouch::{AbpnModelContract, RetouchError, RetouchEngine, BLEMISH_INPUT_SIZE, SMOOTH_INPUT_SIZE};
 use std::path::Path;
@@ -30,21 +30,28 @@ pub trait FaceLandmarker: Send + Sync {
 pub trait FaceParser: Send + Sync {
     fn parse(&self, rgb: &[u8], width: u32, height: u32) -> Result<LabelMap, AiError>;
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FaceMaskContext {
+    pub image_width: u32,
+    pub image_height: u32,
+    pub crop: FaceCropRect,
+}
+
 /// Build a crop-sized soft skin mask with landmark-derived eye, brow and lip protection.
 pub fn build_face_skin_mask(
     parser: &dyn FaceParser,
     crop_rgb: &[u8],
-    crop_width: u32,
-    crop_height: u32,
     landmarks: &FaceLandmarks,
-    image_width: u32,
-    image_height: u32,
-    crop: FaceCropRect,
+    context: FaceMaskContext,
 ) -> Result<Vec<u8>, AiError> {
+    let crop_width = (context.crop.x1 - context.crop.x0) as u32;
+    let crop_height = (context.crop.y1 - context.crop.y0) as u32;
     let labels_512 = parser.parse(crop_rgb, crop_width, crop_height)?;
     let labels = resize_label_map_nearest(&labels_512, crop_width, crop_height)?;
     let mut protected = vec![0u8; crop_width as usize * crop_height as usize];
-    for polygon in landmarks.protected_feature_polygons(image_width, image_height, crop) {
+    for polygon in landmarks.protected_feature_polygons(
+        context.image_width, context.image_height, context.crop,
+    ) {
         let contour = rasterize_polygon(crop_width, crop_height, &polygon)?;
         for (dst, src) in protected.iter_mut().zip(contour) {
             if src > 0 { *dst = 255; }

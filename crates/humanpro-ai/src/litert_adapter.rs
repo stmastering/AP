@@ -12,9 +12,10 @@ const BLEMISH_INPUT_SHAPE: [i32; 4] = [1, 768, 768, 3];
 const BLEMISH_OUTPUT_SHAPE: [i32; 4] = [1, 768, 768, 1];
 
 struct ModelStage {
-    compiled: CompiledModel,
+    // Buffers drop before CompiledModel/Environment; LiteRT requires the environment alive.
     inputs: Vec<TensorBuffer>,
     outputs: Vec<TensorBuffer>,
+    compiled: CompiledModel,
     input_len: usize,
     output_len: usize,
 }
@@ -54,9 +55,9 @@ impl ModelStage {
         let compiled = CompiledModel::new(env, model, &options)
             .map_err(|e| AiError::ModelUnavailable(format!("LiteRT model compilation: {e}")))?;
         Ok(Self {
-            compiled,
             inputs: vec![input],
             outputs: vec![output],
+            compiled,
             input_len,
             output_len,
         })
@@ -123,7 +124,9 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
     ) -> Result<Vec<u8>, AiError> {
         let pixels = (width as usize).checked_mul(height as usize)
             .ok_or_else(|| AiError::Inference("image dimensions overflow".into()))?;
-        if width == 0 || height == 0 || bgr.len() != pixels * 3 {
+        let expected_bytes = pixels.checked_mul(3)
+            .ok_or_else(|| AiError::Inference("image byte count overflow".into()))?;
+        if width == 0 || height == 0 || bgr.len() != expected_bytes {
             return Err(AiError::Inference("ABPN expects packed BGR8 input".into()));
         }
         if face_mask.len() != pixels {

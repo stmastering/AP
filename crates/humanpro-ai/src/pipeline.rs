@@ -1,7 +1,7 @@
 //! End-to-end orchestration for face detection, BiSeNet skin masks and ABPN retouch.
 use crate::{
     build_face_skin_mask, composite_face_mask, deduplicate_faces, detection_plan,
-    map_tile_landmarks, segmentation_crop, AiError, DetectionPass, FaceBox,
+    map_tile_landmarks, segmentation_crop, AiError, DetectionPass, FaceBox, FaceMaskContext, TileTransform,
     FaceLandmarker, FaceLandmarks, FaceParser, RetouchEngine,
     FACE_DEDUP_IOU, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE,
 };
@@ -59,10 +59,10 @@ impl PortraitAiPipeline {
                         enlarged.as_raw(), enlarged_width, enlarged_height,
                     )?;
                     for face in found {
-                        candidates.push(map_tile_landmarks(
-                            &face.points, x, y, tile_width, tile_height,
-                            SMALL_FACE_UPSCALE, frame_width, frame_height,
-                        )?);
+                        candidates.push(map_tile_landmarks(&face.points, TileTransform {
+                            tile_x: x, tile_y: y, tile_width, tile_height,
+                            source_scale: SMALL_FACE_UPSCALE, frame_width, frame_height,
+                        })?);
                     }
                 }
             }
@@ -87,8 +87,8 @@ impl PortraitAiPipeline {
             let crop_height = (crop.y1 - crop.y0) as u32;
             let crop_rgb = crop_replicate(rgb, width, height, crop);
             let crop_mask = build_face_skin_mask(
-                self.parser.as_ref(), &crop_rgb, crop_width, crop_height,
-                landmarks, width, height, crop,
+                self.parser.as_ref(), &crop_rgb, landmarks,
+                FaceMaskContext { image_width: width, image_height: height, crop },
             )?;
             composite_face_mask(&mut canvas, width, height, crop, &crop_mask)?;
         }

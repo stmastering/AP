@@ -108,7 +108,13 @@ impl FaceLandmarks {
     }
     pub fn is_mediapipe_face(&self)->bool { self.points.len()>466 }
 }
-pub fn map_tile_landmarks(points:&[NormalizedPoint],tile_x:u32,tile_y:u32,tile_width:u32,tile_height:u32,source_scale:f32,frame_width:u32,frame_height:u32)->Result<FaceLandmarks,AiError>{
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileTransform {
+    pub tile_x:u32, pub tile_y:u32, pub tile_width:u32, pub tile_height:u32,
+    pub source_scale:f32, pub frame_width:u32, pub frame_height:u32,
+}
+pub fn map_tile_landmarks(points:&[NormalizedPoint], transform:TileTransform)->Result<FaceLandmarks,AiError>{
+    let TileTransform{tile_x,tile_y,tile_width,tile_height,source_scale,frame_width,frame_height}=transform;
     if source_scale<=0.0||!source_scale.is_finite()||frame_width==0||frame_height==0 {
         return Err(AiError::Inference("invalid tile coordinate transform".into()));
     }
@@ -120,6 +126,7 @@ pub fn map_tile_landmarks(points:&[NormalizedPoint],tile_x:u32,tile_y:u32,tile_w
 }
 /// Greedy largest-face-first de-duplication, matching the Python FaceMasker.
 pub fn deduplicate_faces(faces:Vec<FaceLandmarks>,iou_threshold:f32,limit:usize)->Vec<FaceLandmarks>{
+    if limit == 0 { return Vec::new(); }
     let threshold=iou_threshold.clamp(0.0,1.0);
     let mut candidates:Vec<_>=faces.into_iter().filter_map(|f|f.bounds().map(|b|(f,b))).collect();
     candidates.sort_by(|a,b|b.1.area().total_cmp(&a.1.area()));
@@ -137,6 +144,11 @@ mod tests{
   let mut points=vec![NormalizedPoint{x,y,z:None};478];
   points[1]=NormalizedPoint{x:x+w,y:y+h,z:None}; FaceLandmarks{points}
  }
+ #[test] fn detector_plan_covers_small_recovery_and_tiles(){
+  assert_eq!(detection_plan(600,600),vec![DetectionPass::FullFrame,DetectionPass::SmallFaceRecovery]);
+  assert!(detection_plan(1400,900).iter().any(|p|matches!(p,DetectionPass::Tile{..})));
+ }
+ #[test] fn zero_face_limit_returns_no_detections(){assert!(deduplicate_faces(vec![face(0.1,0.1,0.2,0.2)],0.35,0).is_empty());}
  #[test] fn bounds_and_iou_are_normalized(){
   let a=face(0.1,0.1,0.4,0.4);let b=face(0.2,0.2,0.4,0.4);
   assert!(a.bounds().unwrap().iou(b.bounds().unwrap())>0.3);
