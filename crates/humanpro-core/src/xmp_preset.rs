@@ -20,7 +20,11 @@ pub enum PresetImportError {
 }
 
 fn setting<'a>(doc: &'a roxmltree::Document<'a>, name: &str) -> Option<&'a str> {
-    doc.descendants().find_map(|node| node.attribute(name))
+    doc.descendants().find_map(|node| {
+        node.attributes()
+            .find(|attribute| attribute.name() == name)
+            .map(|attribute| attribute.value())
+    })
 }
 
 fn number(doc: &roxmltree::Document<'_>, name: &'static str) -> Result<Option<f32>, PresetImportError> {
