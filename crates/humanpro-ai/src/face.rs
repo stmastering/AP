@@ -1,4 +1,35 @@
 use super::AiError;
+pub const MAX_FACE_COUNT: usize = 50;
+pub const FACE_DEDUP_IOU: f32 = 0.35;
+pub const FACE_TILE_SIZE: u32 = 768;
+pub const FACE_TILE_OVERLAP: f32 = 0.25;
+pub const SMALL_FACE_UPSCALE: f32 = 2.0;
+pub const MAX_DETECTION_FRAME_DIMENSION: u32 = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectionPass { FullFrame, SmallFaceRecovery, Tile { x:u32, y:u32, width:u32, height:u32 } }
+
+pub fn tile_starts(length:u32,tile:u32,overlap:f32)->Vec<u32>{
+ if length==0||tile==0{return Vec::new();} if length<=tile{return vec![0];}
+ let step=((tile as f32*(1.0-overlap.clamp(0.0,0.95))).round()as u32).max(1);
+ let mut starts=Vec::new();let mut pos=0u32;
+ while pos.saturating_add(tile)<length{starts.push(pos);pos=pos.saturating_add(step);}
+ let last=length-tile;if starts.last().copied()!=Some(last){starts.push(last);}starts
+}
+
+pub fn detection_plan(width:u32,height:u32)->Vec<DetectionPass>{
+ if width==0||height==0{return Vec::new();}
+ let mut plan=vec![DetectionPass::FullFrame];
+ if width<=FACE_TILE_SIZE&&height<=FACE_TILE_SIZE{plan.push(DetectionPass::SmallFaceRecovery);}
+ for y in tile_starts(height,FACE_TILE_SIZE,FACE_TILE_OVERLAP){
+  for x in tile_starts(width,FACE_TILE_SIZE,FACE_TILE_OVERLAP){
+   let tw=FACE_TILE_SIZE.min(width-x);let th=FACE_TILE_SIZE.min(height-y);
+   if tw==width&&th==height{continue;}
+   plan.push(DetectionPass::Tile{x,y,width:tw,height:th});
+  }
+ }
+ plan
+}
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NormalizedPoint { pub x: f32, pub y: f32, pub z: Option<f32> }
 #[derive(Debug, Clone, PartialEq)]
