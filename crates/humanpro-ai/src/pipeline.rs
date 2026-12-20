@@ -5,7 +5,7 @@ use crate::{
     FaceLandmarker, FaceLandmarks, FaceParser, RetouchEngine,
     FACE_DEDUP_IOU, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE,
 };
-use image::{imageops::{self, FilterType}, RgbImage};
+use image::{imageops, RgbImage};
 
 pub struct PortraitAiPipeline {
     landmarker: Box<dyn FaceLandmarker>,
@@ -32,7 +32,7 @@ impl PortraitAiPipeline {
             let scale = MAX_DETECTION_FRAME_DIMENSION as f32 / max_dim as f32;
             let w = (width as f32 * scale).round().max(1.0) as u32;
             let h = (height as f32 * scale).round().max(1.0) as u32;
-            (resize_image(&frame, w, h), w, h)
+            (resize_image_area(&frame, w, h), w, h)
         } else {
             (frame, width, height)
         };
@@ -47,14 +47,14 @@ impl PortraitAiPipeline {
                 DetectionPass::SmallFaceRecovery => {
                     let w = frame_width.saturating_mul(SMALL_FACE_UPSCALE as u32);
                     let h = frame_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
-                    let enlarged = resize_image(&frame, w, h);
+                    let enlarged = resize_image_cubic(&frame, w, h);
                     candidates.extend(self.landmarker.detect(enlarged.as_raw(), w, h)?);
                 }
                 DetectionPass::Tile { x, y, width: tile_width, height: tile_height } => {
                     let tile = imageops::crop_imm(&frame, x, y, tile_width, tile_height).to_image();
                     let enlarged_width = tile_width.saturating_mul(SMALL_FACE_UPSCALE as u32);
                     let enlarged_height = tile_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
-                    let enlarged = resize_image(&tile, enlarged_width, enlarged_height);
+                    let enlarged = resize_image_cubic(&tile, enlarged_width, enlarged_height);
                     let found = self.landmarker.detect(
                         enlarged.as_raw(), enlarged_width, enlarged_height,
                     )?;
@@ -119,8 +119,84 @@ fn rgb_image(rgb: &[u8], width: u32, height: u32) -> Result<RgbImage, AiError> {
         .ok_or_else(|| AiError::Inference("could not construct RGB image".into()))
 }
 
-fn resize_image(image: &RgbImage, width: u32, height: u32) -> RgbImage {
-    imageops::resize(image, width, height, FilterType::CatmullRom)
+fn resize_image_cubic(image: &RgbImage, width: u32, height: u32) -> RgbImage {
+    let source = image.as_raw();
+    let (sw, sh) = (image.width() as usize, image.height() as usize);
+    let (dw, dh) = (width as usize, height as usize);
+    let mut output = vec![0u8; dw * dh * 3];
+    let sx = sw as f32 / dw as f32;
+    let sy = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let fy = (y as f32 + 0.5) * sy - 0.5;
+        let by = fy.floor() as isize;
+        for x in 0..dw {
+            let fx = (x as f32 + 0.5) * sx - 0.5;
+            let bx = fx.floor() as isize;
+            let mut sums = [0.0f32; 3];
+            let mut total = 0.0f32;
+            for ky in -1..=2 {
+                let iy = (by + ky).clamp(0, sh as isize - 1) as usize;
+                let wy = cubic_weight(fy - (by + ky) as f32);
+                for kx in -1..=2 {
+                    let ix = (bx + kx).clamp(0, sw as isize - 1) as usize;
+                    let weight = wy * cubic_weight(fx - (bx + kx) as f32);
+                    let index = (iy * sw + ix) * 3;
+                    for channel in 0..3 { sums[channel] += source[index + channel] as f32 * weight; }
+                    total += weight;
+                }
+            }
+            let index = (y * dw + x) * 3;
+            for channel in 0..3 {
+                output[index + channel] = (sums[channel] / total.max(1e-8))
+                    .round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    RgbImage::from_raw(width, height, output).expect("resized RGB dimensions are valid")
+}
+
+fn resize_image_area(image: &RgbImage, width: u32, height: u32) -> RgbImage {
+    let (sw, sh) = (image.width() as usize, image.height() as usize);
+    let (dw, dh) = (width as usize, height as usize);
+    if sw <= dw && sh <= dh { return resize_image_cubic(image, width, height); }
+    let sx = sw as f32 / dw as f32;
+    let sy = sh as f32 / dh as f32;
+    let source = image.as_raw();
+    let mut output = vec![0u8; dw * dh * 3];
+    for y in 0..dh {
+        let y0 = y as f32 * sy;
+        let y1 = (y + 1) as f32 * sy;
+        for x in 0..dw {
+            let x0 = x as f32 * sx;
+            let x1 = (x + 1) as f32 * sx;
+            let mut sums = [0.0f32; 3];
+            let mut total = 0.0f32;
+            for iy in y0.floor() as usize..(y1.ceil() as usize).min(sh) {
+                let wy = (y1.min((iy + 1) as f32) - y0.max(iy as f32)).max(0.0);
+                for ix in x0.floor() as usize..(x1.ceil() as usize).min(sw) {
+                    let wx = (x1.min((ix + 1) as f32) - x0.max(ix as f32)).max(0.0);
+                    let weight = wx * wy;
+                    let index = (iy * sw + ix) * 3;
+                    for channel in 0..3 { sums[channel] += source[index + channel] as f32 * weight; }
+                    total += weight;
+                }
+            }
+            let index = (y * dw + x) * 3;
+            for channel in 0..3 {
+                output[index + channel] = (sums[channel] / total.max(1e-8))
+                    .round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    RgbImage::from_raw(width, height, output).expect("resized RGB dimensions are valid")
+}
+
+fn cubic_weight(value: f32) -> f32 {
+    let x = value.abs();
+    let a = -0.75f32;
+    if x <= 1.0 { (a + 2.0) * x.powi(3) - (a + 3.0) * x.powi(2) + 1.0 }
+    else if x < 2.0 { a * x.powi(3) - 5.0*a*x.powi(2) + 8.0*a*x - 4.0*a }
+    else { 0.0 }
 }
 
 fn crop_replicate(rgb: &[u8], width: u32, height: u32, crop: crate::FaceCropRect) -> Vec<u8> {
@@ -164,6 +240,15 @@ mod tests {
             _boxes: &[FaceBox], _strength: f32) -> Result<Vec<u8>, AiError> {
             Ok(bgr.to_vec())
         }
+    }
+
+    #[test]
+    fn detector_resamplers_preserve_constant_rgb() {
+        let image = RgbImage::from_pixel(32, 24, image::Rgb([17, 91, 203]));
+        let small = resize_image_area(&image, 16, 12);
+        let large = resize_image_cubic(&small, 64, 48);
+        assert!(small.pixels().all(|p| p.0 == [17, 91, 203]));
+        assert!(large.pixels().all(|p| p.0 == [17, 91, 203]));
     }
 
     #[test]
