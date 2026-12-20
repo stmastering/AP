@@ -14,7 +14,14 @@ impl MediaPipeFaceLandmarker {
         let presence = Confidence::new(0.18)
             .map_err(|e| AiError::Inference(e.to_string()))?;
         let faces = NonZeroU32::new(50).expect("50 is non-zero");
-        let landmarker = MpFaceLandmarker::builder(ModelSource::path(model_path.as_ref().to_path_buf()))
+        // Read via Rust's Unicode-aware filesystem API, then pass model bytes to
+        // MediaPipe. This avoids native Windows path conversion issues.
+        let model_bytes = std::fs::read(model_path.as_ref())
+            .map_err(|e| AiError::ModelUnavailable(format!("Face Landmarker model: {e}")))?;
+        if model_bytes.is_empty() {
+            return Err(AiError::ModelUnavailable("Face Landmarker model is empty".into()));
+        }
+        let landmarker = MpFaceLandmarker::builder(ModelSource::bytes(model_bytes))
             .num_faces(faces)
             .min_face_detection_confidence(detection)
             .min_face_presence_confidence(presence)
