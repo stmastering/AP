@@ -4,9 +4,9 @@
 
 ## Скачать для Windows
 
-**[Открыть сборки Windows для ветки stable](https://github.com/stmastering/AP/actions/workflows/windows-build.yml?query=branch%3Astable)**
+**[Открыть сборки Windows для ветки stable](https://github.com/stmastering/AP/actions/runs/50676178878)**
 
-1. Откройте последнюю успешную сборку **Windows build** со статусом зелёной галочки.
+1. Откройте сборку **Windows build #75** со статусом зелёной галочки (она собрана из того же исходного коммита приложения, который закреплён в stable).
 2. Внизу страницы, в разделе **Artifacts**, скачайте **Auto-Portraits-Windows-Installer**.
 3. Распакуйте скачанный ZIP-архив и запустите **Auto-Portraits-Setup.exe**.
 
