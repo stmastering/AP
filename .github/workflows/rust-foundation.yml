@@ -63,8 +63,13 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-      - name: Build Windows release executable
-        run: cargo build --release -p humanpro-app --all-features
+      - name: Build self-contained Windows release executable
+        shell: pwsh
+        run: |
+          # Statically link the MSVC C runtime so users do not need to install
+          # the Visual C++ Redistributable just to start the preview.
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
       - name: Package Windows preview
         shell: pwsh
         run: |
@@ -73,14 +78,30 @@ jobs:
           $bundle = Join-Path $env:RUNNER_TEMP 'HumanPro-Windows-preview'
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
+          # Bundle any non-system DLLs emitted beside the release executable.
+          $releaseDir = Split-Path $exe -Parent
+          Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object {
+            Copy-Item $_.FullName $bundle
+          }
           @'
-          HumanPro Windows preview
+          HumanPro Windows preview (x64)
 
-          Run HumanPro.exe on Windows 10/11 x64.
-          This is an early Rust foundation build. Current UI includes
-          Lightroom XMP preset import and Develop controls; image loading
-          and the full portrait-retouch workflow are not yet integrated.
+          Start HumanPro.exe. No Rust toolchain is required.
+          This preview is built with the MSVC C runtime statically linked.
+          Keep all files in this folder together.
+
+          This is an early Rust foundation build. It includes Lightroom XMP
+          preset import and Develop controls. Full photo loading, rendering,
+          and the complete portrait-retouch workflow are not integrated yet.
+
+          If Windows displays an error, please send the exact message and
+          your Windows version (10 or 11, 64-bit).
           '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
+          @'
+          @echo off
+          cd /d "%~dp0"
+          start "" "%~dp0HumanPro.exe"
+          '@ | Set-Content -Encoding ascii (Join-Path $bundle 'Start-HumanPro.bat')
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview
         uses: actions/upload-artifact@v4
