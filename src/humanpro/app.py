@@ -1122,6 +1122,7 @@ class HumanProWindow(QMainWindow):
             "face_temperature": self.face_wb_temperature.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
+            "lut_mode": self.lut_mode_combo.currentData() or "normal",
         }
         self.settings.setValue("global_presets", self.global_presets)
         self.settings.sync()
@@ -1147,6 +1148,7 @@ class HumanProWindow(QMainWindow):
                 "temperature": int(preset.get("temperature", 0)),
                 "lut_id": preset.get("lut_id"),
                 "lut_strength": int(preset.get("lut_strength", 0)),
+                "lut_mode": str(preset.get("lut_mode", "normal")),
             })
             self.settings.setValue(self._photo_settings_key(path), saved)
         self.settings.sync()
@@ -1167,6 +1169,10 @@ class HumanProWindow(QMainWindow):
                 self.lut_strength.blockSignals(True)
                 self.lut_strength.setValue(int(preset.get("lut_strength", 0)))
                 self.lut_strength.blockSignals(False)
+                self.lut_mode_combo.blockSignals(True)
+                mode_index = self.lut_mode_combo.findData(preset.get("lut_mode", "normal"))
+                self.lut_mode_combo.setCurrentIndex(max(0, mode_index))
+                self.lut_mode_combo.blockSignals(False)
                 self.render()
 
     def _highlight_queue_selection(self, *_: object) -> None:
@@ -1389,6 +1395,10 @@ class HumanProWindow(QMainWindow):
         self.lut_strength.blockSignals(True)
         self.lut_strength.setValue(int(photo_settings.get("lut_strength", 0)))
         self.lut_strength.blockSignals(False)
+        self.lut_mode_combo.blockSignals(True)
+        mode_index = self.lut_mode_combo.findData(photo_settings.get("lut_mode", "normal"))
+        self.lut_mode_combo.setCurrentIndex(max(0, mode_index))
+        self.lut_mode_combo.blockSignals(False)
         self.temperature_slider.blockSignals(True)
         self.temperature_slider.setValue(int(photo_settings.get("temperature", 0)))
         self.temperature_slider.blockSignals(False)
