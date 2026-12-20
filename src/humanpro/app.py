@@ -577,6 +577,10 @@ class HumanProWindow(QMainWindow):
         self.preview_cache_limit = 3
         self.current_preview_cache_key: str | None = None
         self.image_path: Path | None = None
+        self._undo_stack: list[tuple[str, list[tuple[Path, dict[str, object]]]]] = []
+        self._last_saved_settings: dict[str, object] | None = None
+        self._restoring_undo = False
+        self._copied_settings: dict[str, object] | None = None
         self.show_original = False
         self.show_mask = False
         self.batch_files: list[Path] = []
@@ -616,12 +620,26 @@ class HumanProWindow(QMainWindow):
         """)
 
         self.preview = ZoomableImageLabel()
-        self.status = QLabel("Добавьте фотографии")
+        self.status = QLabel("")
+        self.status.hide()
         self.status.setStyleSheet("color:#b8c0ca;font-size:11px;padding:3px 4px;")
         self.queue_count = QLabel("Фотографий: 0")
         self.queue_count.setStyleSheet("color:#b8a18a;font-size:11px;font-weight:600;padding:3px 4px;")
         self.toggle_checks_button = QPushButton("Отметить всё")
         compact_button_style = "QPushButton{padding:3px 8px;min-height:16px;font-size:10px;border-radius:5px;}"
+        self.copy_settings_button = QPushButton("Скопировать настройки")
+        self.paste_settings_button = QPushButton("Вставить настройки")
+        self.copy_settings_button.setStyleSheet(compact_button_style)
+        self.paste_settings_button.setStyleSheet(compact_button_style)
+        self.copy_settings_button.clicked.connect(self._copy_settings)
+        self.paste_settings_button.clicked.connect(self._paste_settings)
+        self.paste_settings_button.setEnabled(False)
+        for shortcut, callback in (("Ctrl+C", self._copy_settings), ("Ctrl+V", self._paste_settings), ("Ctrl+Z", self._undo_last_action)):
+            action = QAction(self)
+            action.setShortcut(shortcut)
+            action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+            action.triggered.connect(callback)
+            self.addAction(action)
         self.toggle_checks_button.setStyleSheet(compact_button_style)
         self.toggle_checks_button.clicked.connect(self._toggle_all_photo_checks)
         self.preview_frame = QWidget()
@@ -881,7 +899,9 @@ class HumanProWindow(QMainWindow):
         status_row.setContentsMargins(2, 0, 2, 0)
         status_row.setSpacing(6)
         status_row.addWidget(self.queue_count)
-        status_row.addWidget(self.status, 1)
+        status_row.addStretch(1)
+        status_row.addWidget(self.copy_settings_button)
+        status_row.addWidget(self.paste_settings_button)
         status_row.addWidget(self.toggle_checks_button)
         layout.addLayout(status_row)
         self.export_progress = QProgressBar()
@@ -1001,6 +1021,7 @@ class HumanProWindow(QMainWindow):
         self.preview_smooth = None
         self.preview_ai = None
         self.image_path = None
+        self._last_saved_settings = None
         self.show_original = False
         self.show_mask = False
         self.preview.zoom = 1.0
@@ -1014,7 +1035,7 @@ class HumanProWindow(QMainWindow):
         self.compare_button.setEnabled(False)
         self.reset_button.setEnabled(False)
         self.export_button.setEnabled(False)
-        self.status.setText("Добавьте фотографию")
+        self.status.clear()
 
     def _thumbnail_ready(self, filename: str, image: QImage, width: int, height: int) -> None:
         for index in range(self.queue.count()):
@@ -1122,6 +1143,10 @@ class HumanProWindow(QMainWindow):
         if not accepted or name not in self.global_presets:
             return
         preset = self.global_presets[name]
+        preset_targets = self._checked_photo_paths()
+        self._push_undo("Применение пресета", [
+            (path, self._get_photo_settings(path)) for path in preset_targets
+        ])
         for row in range(self.queue.count()):
             item = self.queue.item(row)
             if item.checkState() != Qt.CheckState.Checked:
@@ -1400,6 +1425,7 @@ class HumanProWindow(QMainWindow):
         self.face_wb_temperature.blockSignals(False)
         self.face_wb_temperature.setEnabled(True)
         self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
+        self._last_saved_settings = self._settings_from_controls()
         self.ai_requested = False
         self.ai_toggle.setProperty("applied", False)
         self.ai_toggle.style().unpolish(self.ai_toggle)
@@ -1439,7 +1465,7 @@ class HumanProWindow(QMainWindow):
             self.compare_button.setEnabled(True)
             self.reset_button.setEnabled(True)
             self.render()
-            self.status.setText(f"Обработка готова • {path.name}")
+            self.status.clear()
             if self.preview_ai is None and np.any(self.preview_mask):
                 self._toggle_ai(True)
             return
@@ -1465,7 +1491,7 @@ class HumanProWindow(QMainWindow):
             self.compare_button.setEnabled(True)
             self.reset_button.setEnabled(True)
             self.render()
-            self.status.setText(f"Кэш сессии • {path.name}")
+            self.status.clear()
             if disk_ai is None and np.any(disk_mask):
                 self._toggle_ai(True)
             else:
@@ -1520,10 +1546,10 @@ class HumanProWindow(QMainWindow):
         self.reset_button.setEnabled(True)
         self.render()
         if np.any(mask):
-            self.status.setText("Лицо найдено • автоматически применяется AI-ретушь")
+            self.status.clear()
             self._toggle_ai(True)
         else:
-            self.status.setText("Лицо не обнаружено • LUT доступен независимо от ретуши")
+            self.status.clear()
 
     def _preview_failed(self, generation: int, message: str) -> None:
         if generation == self.preview_generation:
@@ -1835,12 +1861,8 @@ class HumanProWindow(QMainWindow):
         value = self.settings.value(self._photo_settings_key(path), {})
         return dict(value) if isinstance(value, dict) else {}
 
-    def _save_current_photo_settings(self) -> None:
-        if self.image_path is None:
-            return
-        path_key = str(self.image_path.resolve())
-        self.photo_strengths[path_key] = self.strength.value()
-        self.settings.setValue(self._photo_settings_key(self.image_path), {
+    def _settings_from_controls(self) -> dict[str, object]:
+        return {
             "retouch_strength": self.strength.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
@@ -1848,8 +1870,92 @@ class HumanProWindow(QMainWindow):
             "temperature": self.temperature_slider.value(),
             "tint": self.tint_slider.value(),
             "face_temperature": self.face_wb_temperature.value(),
-        })
+        }
+
+    def _push_undo(self, label: str, snapshots: list[tuple[Path, dict[str, object]]]) -> None:
+        if snapshots and not self._restoring_undo:
+            self._undo_stack.append((label, snapshots))
+            del self._undo_stack[:-50]
+
+    def _save_current_photo_settings(self) -> None:
+        if self.image_path is None:
+            return
+        path_key = str(self.image_path.resolve())
+        current = self._settings_from_controls()
+        previous = self._last_saved_settings
+        if previous is not None and current != previous and not self._restoring_undo:
+            self._push_undo("Изменение настроек", [(self.image_path, dict(previous))])
+        self.photo_strengths[path_key] = self.strength.value()
+        self.settings.setValue(self._photo_settings_key(self.image_path), current)
         self.settings.sync()
+        self._last_saved_settings = dict(current)
+
+    def _copy_settings(self) -> None:
+        if self.image_path is None:
+            return
+        self._save_current_photo_settings()
+        self._copied_settings = self._settings_from_controls()
+        self.paste_settings_button.setEnabled(True)
+
+    def _apply_settings_to_controls(self, saved: dict[str, object]) -> None:
+        for widget, key, default in (
+            (self.strength, "retouch_strength", 65),
+            (self.lut_strength, "lut_strength", 0),
+            (self.temperature_slider, "temperature", 0),
+            (self.tint_slider, "tint", 0),
+            (self.face_wb_temperature, "face_temperature", 0),
+        ):
+            widget.blockSignals(True)
+            widget.setValue(int(saved.get(key, default)))
+            widget.blockSignals(False)
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(saved.get("lut_id"))))
+        self.preset_combo.blockSignals(False)
+        self.lut_mode_combo.blockSignals(True)
+        self.lut_mode_combo.setCurrentIndex(max(0, self.lut_mode_combo.findData(saved.get("lut_mode", "normal"))))
+        self.lut_mode_combo.blockSignals(False)
+        self.strength_percent.setText(f"{self.strength.value()}%")
+        self.lut_strength_percent.setText(f"{self.lut_strength.value()}%")
+        self.temperature_percent.setText(f"{self.temperature_slider.value():+d}")
+        self.tint_percent.setText(f"{self.tint_slider.value():+d}")
+        self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
+
+    def _paste_settings(self) -> None:
+        if self._copied_settings is None:
+            return
+        targets = self._checked_photo_paths() or ([self.image_path] if self.image_path is not None else [])
+        if not targets:
+            return
+        snapshots = [(path, self._get_photo_settings(path)) for path in targets]
+        self._push_undo("Вставка настроек", snapshots)
+        for path in targets:
+            saved = self._get_photo_settings(path)
+            saved.update(self._copied_settings)
+            self.settings.setValue(self._photo_settings_key(path), saved)
+        self.settings.sync()
+        if self.image_path is not None and any(p.resolve() == self.image_path.resolve() for p in targets):
+            self._apply_settings_to_controls(self._copied_settings)
+            self._last_saved_settings = dict(self._copied_settings)
+            self._schedule_render()
+
+    def _undo_last_action(self) -> None:
+        if not self._undo_stack:
+            return
+        _label, snapshots = self._undo_stack.pop()
+        self._restoring_undo = True
+        try:
+            for path, saved in snapshots:
+                self.settings.setValue(self._photo_settings_key(path), saved)
+            self.settings.sync()
+            if self.image_path is not None:
+                current = next((saved for path, saved in snapshots if path.resolve() == self.image_path.resolve()), None)
+                if current is not None:
+                    self._apply_settings_to_controls(current)
+                    self._last_saved_settings = dict(current)
+                    self._schedule_render()
+        finally:
+            self._restoring_undo = False
+
 
     def _strength_changed(self, value: int) -> None:
         if self.image_path is not None:
@@ -2003,6 +2109,9 @@ class HumanProWindow(QMainWindow):
         if not targets:
             return
         current = self.image_path.resolve() if self.image_path is not None else None
+        self._push_undo("Сброс настроек", [
+            (path, self._get_photo_settings(path)) for path in targets
+        ])
         for path in targets:
             resolved = path.resolve()
             self.settings.remove(self._photo_settings_key(path))
@@ -2042,7 +2151,7 @@ class HumanProWindow(QMainWindow):
             self.render()
             if self.preview_mask is not None and np.any(self.preview_mask):
                 self._toggle_ai(True)
-        self.status.setText(f"Сброшены настройки: {len(targets)} фото • AI-ретушь запускается автоматически")
+        self.status.clear()
 
     def toggle_compare(self) -> None:
         if self.preview_original is None or self.preview_result is None:
