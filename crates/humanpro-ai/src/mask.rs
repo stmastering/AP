@@ -77,7 +77,36 @@ pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u
   }
   if inside {mask[y as usize*width as usize+x as usize]=255;}
  }}
+ // OpenCV fillPoly rasterizes polygon edges with LINE_8 in addition to
+ // filling scanline interiors. Point-in-polygon alone misses sloped-edge
+ // pixels (notably on shallow triangles), changing facial protection.
+ for edge in 0..points.len() {
+  let a=points[edge];
+  let b=points[(edge+1)%points.len()];
+  draw_line_8(&mut mask,width,height,a,b);
+ }
  Ok(mask)
+}
+
+/// Draw an inclusive 8-connected integer segment, matching OpenCV LINE_8
+/// edge coverage for the integer landmark contours used by fillPoly.
+fn draw_line_8(mask:&mut [u8],width:u32,height:u32,start:(i32,i32),end:(i32,i32)){
+ let (mut x,mut y)=(start.0 as i64,start.1 as i64);
+ let (x1,y1)=(end.0 as i64,end.1 as i64);
+ let dx=(x1-x).abs();
+ let dy=(y1-y).abs();
+ let sx=if x<x1{1}else{-1};
+ let sy=if y<y1{1}else{-1};
+ let mut error=dx-dy;
+ loop {
+  if x>=0&&y>=0&&x<width as i64&&y<height as i64 {
+   mask[y as usize*width as usize+x as usize]=255;
+  }
+  if x==x1&&y==y1 {break;}
+  let twice=2*error;
+  if twice > -dy {error-=dy;x+=sx;}
+  if twice < dx {error+=dx;y+=sy;}
+ }
 }
 
 pub fn build_skin_mask(labels:&LabelMap,extra_protected:Option<&[u8]>,guard_radius:u32,feather_sigma:f32)->Result<Vec<u8>,MaskError>{
@@ -137,6 +166,23 @@ fn gaussian_blur(src:&[f32],width:u32,height:u32,sigma:f32)->Result<Vec<f32>,Mas
 #[cfg(test)]
 mod tests{
  use super::*;
+ 
+ #[test]
+ fn polygon_edges_match_opencv_fill_poly_line_coverage(){
+  // Golden masks generated with cv2.fillPoly(..., LINE_8).
+  let triangle=[(1,1),(5,2),(3,5)];
+  let actual=rasterize_polygon(7,7,&triangle).unwrap();
+  let expected=[
+   0,0,0,0,0,0,0,
+   0,255,255,255,0,0,0,
+   0,255,255,255,255,255,0,
+   0,0,255,255,255,0,0,
+   0,0,255,255,255,0,0,
+   0,0,0,255,0,0,0,
+   0,0,0,0,0,0,0,
+  ];
+  assert_eq!(actual,expected);
+ }
  #[test]fn ellipse_dilation_matches_morph_ellipse_support(){
   let mut source=vec![0u8;25];source[12]=255;
   let dilated=dilate_binary(&source,5,5,2).unwrap();
