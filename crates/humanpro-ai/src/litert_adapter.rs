@@ -684,9 +684,9 @@ mod tests {
     fn gaussian_blur_matches_opencv_sigma_1_auto_kernel_and_reflect101() {
         let source = [0.0f32, 0.1, 0.4, 0.2, 0.8, 0.3, 0.9, 0.5, 1.0];
         let expected = [
-            0.36357859f32, 0.39820534, 0.42758003,
-            0.45552224, 0.48291129, 0.50617307,
-            0.54449058, 0.56492865, 0.58304769,
+            0.363_578_6_f32, 0.39820534, 0.42758003,
+            0.45552224, 0.482_911_3, 0.506_173_1,
+            0.544_490_6, 0.56492865, 0.583_047_7,
         ];
         let actual = gaussian_blur(&source, 3, 3, 1.0);
         let max_difference = actual.iter().zip(expected).map(|(&a, b)| (a - b).abs()).fold(0.0f32, f32::max);

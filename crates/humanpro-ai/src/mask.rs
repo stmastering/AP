@@ -237,7 +237,7 @@ mod tests{
  #[test]
  fn gaussian_blur_matches_opencv_sigma_2_2_kernel_and_reflect101(){
   let source=[0.0f32,0.1,0.4,0.2,0.8,0.3,0.9,0.5,1.0];
-  let expected=[0.48028952f32,0.48051289,0.48073903,0.48102593,0.48124883,0.48147455,0.48176429,0.48198664,0.48221180];
+  let expected=[0.48028952f32,0.480_512_9,0.48073903,0.48102593,0.48124883,0.48147455,0.481_764_3,0.48198664,0.482_211_8];
   let actual=gaussian_blur(&source,3,3,2.2).unwrap();
   let max_difference=actual.iter().zip(expected).map(|(&a,b)|(a-b).abs()).fold(0.0f32,f32::max);
   assert!(max_difference<=1e-6,"GaussianBlur differs from OpenCV by {max_difference}");
