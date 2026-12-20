@@ -10,3 +10,5 @@ eframe = { version = "0.33", default-features = false, features = ["default_font
 humanpro-core = { path = "../humanpro-core" }
 humanpro-imaging = { path = "../humanpro-imaging" }
 rfd = "0.15"
+
+humanpro-models = { path = "../humanpro-models" }
