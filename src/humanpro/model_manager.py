@@ -5,6 +5,7 @@ import hashlib
 import os
 import sys
 import tempfile
+import time
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -164,5 +165,18 @@ def ensure_required_models(
         callback = None
         if progress:
             callback = lambda done, total, key=asset_id: progress(key, done, total)
-        result[asset_id] = download_asset(asset_id, model_dir, callback)
+        last_error: OSError | None = None
+        for attempt in range(3):
+            try:
+                result[asset_id] = download_asset(asset_id, model_dir, callback)
+                last_error = None
+                break
+            except OSError as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(2 ** attempt)
+        if last_error is not None:
+            raise OSError(
+                f"Не удалось загрузить модель {asset_id} после 3 попыток: {last_error}"
+            ) from last_error
     return result
