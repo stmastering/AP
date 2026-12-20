@@ -124,13 +124,14 @@ impl ModelBundle {
                 let response = agent.get(spec.source).call().map_err(|e| e.to_string())?;
                 let reader = response.into_reader();
                 let mut output = File::create(&temp).map_err(|e| e.to_string())?;
-                // Limit the decoded stream too, so a gzip bomb or oversized
+                // Limit the decoded stream, so a gzip bomb or oversized
                 // response cannot consume unbounded disk space before hashing.
-                let mut bounded = reader.take(spec.max_bytes.saturating_add(1));
                 if spec.gzip {
-                    let mut decoder = flate2::read::GzDecoder::new(&mut bounded);
-                    std::io::copy(&mut decoder, &mut output).map_err(|e| e.to_string())?;
+                    let decoder = flate2::read::GzDecoder::new(reader);
+                    let mut bounded = decoder.take(spec.max_bytes.saturating_add(1));
+                    std::io::copy(&mut bounded, &mut output).map_err(|e| e.to_string())?;
                 } else {
+                    let mut bounded = reader.take(spec.max_bytes.saturating_add(1));
                     std::io::copy(&mut bounded, &mut output).map_err(|e| e.to_string())?;
                 }
                 output.flush().map_err(|e| e.to_string())?;
