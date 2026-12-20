@@ -119,6 +119,7 @@ def download_asset(
         fd, temp_name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".part", dir=destination.parent)
         os.close(fd)
         temp_path = Path(temp_name)
+        unpacked_path: Path | None = None
         try:
             request = urllib.request.Request(
                 str(asset["url"]),
@@ -135,20 +136,22 @@ def download_asset(
                     if progress:
                         progress(downloaded, total)
             if asset["compressed"]:
-                unpacked = temp_path.with_suffix(".unpacked")
-                with gzip.open(temp_path, "rb") as source, unpacked.open("wb") as target:
+                unpacked_path = temp_path.with_suffix(".unpacked")
+                with gzip.open(temp_path, "rb") as source, unpacked_path.open("wb") as target:
                     while chunk := source.read(1024 * 1024):
                         target.write(chunk)
                         if target.tell() > int(asset["max_bytes"]):
                             raise OSError(f"Unpacked model too large for {asset_id}")
                 temp_path.unlink(missing_ok=True)
-                temp_path = unpacked
+                temp_path = unpacked_path
             if not _is_valid(temp_path, asset):
                 raise OSError(f"Downloaded model failed SHA-256 or file-signature validation: {asset_id}")
             os.replace(temp_path, destination)
             return destination
         finally:
             temp_path.unlink(missing_ok=True)
+            if unpacked_path is not None:
+                unpacked_path.unlink(missing_ok=True)
 
 
 def ensure_required_models(
