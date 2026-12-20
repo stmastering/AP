@@ -12,7 +12,7 @@ image.workspace = true
 default = []
 mediapipe-runtime = ["dep:mediapipe"]
 onnx-runtime = ["dep:ort", "dep:ndarray"]
-litert-runtime = ["dep:litert", "dep:inpaint", "dep:ndarray"]
+litert-runtime = ["dep:litert", "dep:inpaint", "dep:ndarray16"]
 
 [dependencies.mediapipe]
 version = "0.1.0"
@@ -35,4 +35,10 @@ optional = true
 
 [dependencies.inpaint]
 version = "0.1.7"
+optional = true
+
+[dependencies.ndarray16]
+package = "ndarray"
+version = "0.16"
+features = ["std"]
 optional = true

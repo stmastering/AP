@@ -4,7 +4,7 @@ use inpaint::telea_inpaint;
 use litert::{
     CompilationOptions, CompiledModel, ElementType, Environment, Model, TensorBuffer, TensorShape,
 };
-use ndarray::{Array2, Array3};
+use ndarray16::{Array2, Array3};
 use std::{path::Path, sync::Mutex};
 
 const SMOOTH_SHAPE: [i32; 4] = [1, 512, 512, 3];
