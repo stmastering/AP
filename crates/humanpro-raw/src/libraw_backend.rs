@@ -113,6 +113,23 @@ mod tests {
     }
 
     #[test]
+    fn uses_jpeg_thumbnail_for_nef_fixture_when_ci_path_is_set() {
+        let Ok(path) = std::env::var("HUMANPRO_RAW_NEFT_THUMBNAIL_TEST_IMAGE") else {
+            return;
+        };
+        let path = Path::new(&path);
+        let thumbnail = extract_thumbnail_with_info(path)
+            .expect("LibRaw should extract the Nikon NEF preview");
+        assert!(matches!(thumbnail.format, ImageFormat::Jpeg));
+        let decoded = LibRawDecoder
+            .decode(path, RawOutputProfile::Srgb)
+            .expect("RAW loader should use the embedded JPEG preview");
+        assert_eq!(decoded.width, u32::from(thumbnail.width));
+        assert_eq!(decoded.height, u32::from(thumbnail.height));
+        assert_eq!(decoded.channels, 3);
+    }
+
+    #[test]
     fn rejects_non_rgb8_libraw_bitmaps() {
         assert!(bitmap_to_pixels(1, 1, 1, 8, &[0]).is_err());
         assert!(bitmap_to_pixels(1, 1, 3, 16, &[0; 6]).is_err());

@@ -54,6 +54,10 @@ jobs:
           curl.exe --fail --location --silent --show-error --output $fixture 'https://raw.githubusercontent.com/letmaik/rawpy/728a5aaee1e01a6e65cbc14885fc0e9d4fc47986/test/RAW_KODAK_DC50_%C3%A9.KDC'
           if ((Get-Item $fixture).Length -lt 50000) { throw "RAW smoke fixture download is incomplete" }
           Add-Content -Path $env:GITHUB_ENV -Value "HUMANPRO_RAW_TEST_IMAGE=$fixture"
+          $nef = Join-Path $env:RUNNER_TEMP 'iss030e122639.NEF'
+          curl.exe --fail --location --silent --show-error --output $nef 'https://raw.githubusercontent.com/letmaik/rawpy/728a5aaee1e01a6e65cbc14885fc0e9d4fc47986/test/iss030e122639.NEF'
+          if ((Get-Item $nef).Length -lt 1000000) { throw "NEF thumbnail fixture download is incomplete" }
+          Add-Content -Path $env:GITHUB_ENV -Value "HUMANPRO_RAW_NEFT_THUMBNAIL_TEST_IMAGE=$nef"
       - name: Run tests
         run: cargo test --workspace --all-features
       - name: Clippy

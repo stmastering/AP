@@ -9,3 +9,9 @@ The rawpy test-suite notice states that this sample was obtained from
 [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 The sample is downloaded only into the CI runner's temporary directory and is
 not copied into this repository or application bundles.
+
+The Windows RAW thumbnail smoke test also downloads `iss030e122639.NEF` from the
+same pinned rawpy test-suite commit. It is an ISS photograph from NASA; NASA's
+media-use guidance states that NASA-produced imagery is generally not
+copyrighted and requests source acknowledgement. The NEF is downloaded only
+to the CI runner's temporary directory and is not redistributed.
