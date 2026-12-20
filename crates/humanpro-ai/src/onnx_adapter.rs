@@ -50,7 +50,9 @@ impl FaceParserContract for OnnxBiSeNetParser {
         let resized = resize_rgb_linear(rgb, width, height, INPUT_SIZE, INPUT_SIZE)?;
         let plane = INPUT_SIZE * INPUT_SIZE;
         let mut nchw = vec![0.0f32; 3 * plane];
-        for (i, pixel) in resized.chunks_exact(3).enumerate() {
+        let (pixels, remainder) = resized.as_chunks::<3>();
+        debug_assert!(remainder.is_empty());
+        for (i, pixel) in pixels.iter().enumerate() {
             for c in 0..3 {
                 nchw[c * plane + i] = (pixel[c] as f32 / 255.0 - MEAN[c]) / STD[c];
             }
@@ -145,7 +147,9 @@ mod tests {
     fn bilinear_resize_keeps_constant_rgb_exact() {
         let src = [42, 100, 220].repeat(6);
         let out = resize_rgb_linear(&src, 2, 3, 512, 512).unwrap();
-        assert!(out.chunks_exact(3).all(|p| p == [42, 100, 220]));
+        let (pixels, remainder) = out.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        assert!(pixels.iter().all(|p| *p == [42, 100, 220]));
     }
 
     #[test]

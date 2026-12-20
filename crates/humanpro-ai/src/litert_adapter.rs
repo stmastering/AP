@@ -165,7 +165,9 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                 smoothed512[i] = (value * 255.0).round() as u8;
             }
             let smoothed_rgb = resize_rgb_cubic(&smoothed512, 512, 512, side, side);
-            let mut smoothed_bgr: Vec<u8> = smoothed_rgb.chunks_exact(3)
+            let (rgb_pixels, rgb_remainder) = smoothed_rgb.as_chunks::<3>();
+            debug_assert!(rgb_remainder.is_empty());
+            let mut smoothed_bgr: Vec<u8> = rgb_pixels.iter()
                 .flat_map(|p| [p[2], p[1], p[0]])
                 .collect();
             let blemish_input_rgb = resize_rgb_area(&crop_rgb, side, side, 768, 768);
@@ -174,8 +176,8 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
             let probability = resize_plane_linear(&blemish_output, 768, 768, side, side);
             let mut soft = vec![0.0f32; side * side];
             let mut binary = vec![0.0f32; side * side];
-            for i in 0..soft.len() {
-                soft[i] = ((probability[i] - 0.35) / 0.15).clamp(0.0, 1.0);
+            for (i, value) in soft.iter_mut().enumerate() {
+                *value = ((probability[i] - 0.35) / 0.15).clamp(0.0, 1.0);
                 binary[i] = if probability[i] > 0.35 { 1.0 } else { 0.0 };
             }
             if binary.iter().any(|&v| v > 0.0) {
