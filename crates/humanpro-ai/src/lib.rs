@@ -2,8 +2,8 @@
 mod face;
 mod mask;
 mod retouch;
-pub use face::{deduplicate_faces, map_tile_landmarks, FaceBox, FaceLandmarks, NormalizedPoint};
-pub use mask::{build_skin_mask, LabelMap, MaskError, BISENET_EAR_CLASSES, BISENET_PROTECTED_CLASSES, BISENET_SKIN_CLASSES};
+pub use face::{deduplicate_faces, map_tile_landmarks, segmentation_crop, FaceBox, FaceCropRect, FaceLandmarks, NormalizedPoint};
+pub use mask::{build_skin_mask, rasterize_polygon, LabelMap, MaskError, BISENET_EAR_CLASSES, BISENET_PROTECTED_CLASSES, BISENET_SKIN_CLASSES};
 pub use retouch::{AbpnModelContract, RetouchError, RetouchEngine, BLEMISH_INPUT_SIZE, SMOOTH_INPUT_SIZE};
 use std::path::Path;
 use thiserror::Error;

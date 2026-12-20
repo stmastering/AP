@@ -19,6 +19,32 @@ impl LabelMap{
  }
 }
 /// Skin/nose/neck classes are full strength, ears are 28%, and eye/brow/lip/mouth classes are protected.
+/// Rasterize a landmark contour into a binary protection mask using even-odd filling.
+pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u8>,MaskError>{
+ if width==0||height==0{return Err(MaskError::EmptyDimensions);}
+ let n=(width as usize).checked_mul(height as usize).ok_or(MaskError::DimensionOverflow)?;
+ let mut mask=vec![0u8;n];
+ if points.len()<3{return Ok(mask);}
+ let min_x=points.iter().map(|p|p.0).min().unwrap().clamp(0,width as i32-1);
+ let max_x=points.iter().map(|p|p.0).max().unwrap().clamp(0,width as i32-1);
+ let min_y=points.iter().map(|p|p.1).min().unwrap().clamp(0,height as i32-1);
+ let max_y=points.iter().map(|p|p.1).max().unwrap().clamp(0,height as i32-1);
+ for y in min_y..=max_y { for x in min_x..=max_x {
+  let mut inside=false; let mut j=points.len()-1;
+  for i in 0..points.len(){
+   let (xi,yi)=points[i];let(xj,yj)=points[j];
+   let crosses=(yi>y)!=(yj>y);
+   if crosses {
+    let x_cross=(xj-xi) as f32*(y-yi) as f32/(yj-yi) as f32+xi as f32;
+    if (x as f32)<=x_cross {inside=!inside;}
+   }
+   j=i;
+  }
+  if inside {mask[y as usize*width as usize+x as usize]=255;}
+ }}
+ Ok(mask)
+}
+
 pub fn build_skin_mask(labels:&LabelMap,extra_protected:Option<&[u8]>,guard_radius:u32,feather_sigma:f32)->Result<Vec<u8>,MaskError>{
  let n=labels.labels.len();
  if extra_protected.is_some_and(|m|m.len()!=n){return Err(MaskError::InvalidBufferLength);}
