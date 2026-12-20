@@ -79,19 +79,6 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found" }
           & $iscc installer/Auto-Portraits.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
-      - name: Zip portable build
-        shell: pwsh
-        run: |
-          $sevenZip = Join-Path $env:ProgramFiles "7-Zip/7z.exe"
-          if (Test-Path $sevenZip) {
-            Push-Location dist
-            try {
-              & $sevenZip a -tzip -mx=9 -mfb=258 ..\AP-Windows-x64.zip AP\*
-              if ($LASTEXITCODE -ne 0) { throw "7-Zip compression failed" }
-            } finally { Pop-Location }
-          } else {
-            Compress-Archive -Path dist/AP -DestinationPath AP-Windows-x64.zip
-          }
       - uses: actions/upload-artifact@v4
         with:
           name: Auto-Portraits-Windows-Installer
