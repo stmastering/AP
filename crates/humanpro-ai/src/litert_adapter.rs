@@ -442,6 +442,38 @@ mod tests {
     }
 
     #[test]
+    fn telea_fill_matches_opencv_4x_golden_fixture() {
+        // Generated with cv2.inpaint(image, mask, 3, cv2.INPAINT_TELEA), OpenCV 4.13.
+        let mut image = Vec::with_capacity(9 * 9 * 3);
+        for y in 0..9u8 {
+            for x in 0..9u8 {
+                image.extend_from_slice(&[
+                    x * 17 + y * 3,
+                    x * 5 + y * 19,
+                    x * 11 + y * 7,
+                ]);
+            }
+        }
+        let mut mask = vec![0.0f32; 9 * 9];
+        for y in 3..6 {
+            for x in 3..6 { mask[y * 9 + x] = 1.0; }
+        }
+        let actual = telea_fill(&image, &mask, 9).unwrap();
+        let expected = [
+            48,57,43, 70,62,57, 92,70,71,
+            57,80,54, 78,88,69, 94,92,79,
+            62,102,63, 81,105,75, 98,112,87,
+        ];
+        let mut actual_hole = Vec::new();
+        for y in 3..6 {
+            for x in 3..6 {
+                actual_hole.extend_from_slice(&actual[(y * 9 + x) * 3..(y * 9 + x) * 3 + 3]);
+            }
+        }
+        assert_eq!(actual_hole, expected);
+    }
+
+    #[test]
     fn gaussian_blur_preserves_constant_plane() {
         let source = vec![0.4f32; 25];
         let blurred = gaussian_blur(&source, 5, 5, 1.2);
