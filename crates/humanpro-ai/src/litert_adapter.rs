@@ -1,6 +1,6 @@
 //! Native LiteRT execution for the two bundled ABPN TFLite models.
 use crate::{AiError, RetouchEngine, RetouchRequest};
-use inpaint::telea_inpaint;
+use cv_photo::InpaintMethod;
 use litert::{
     CompilationOptions, CompiledModel, ElementType, Environment, Model, TensorBuffer, TensorShape,
 };
@@ -407,15 +407,17 @@ fn gaussian_blur(src: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f3
 }
 
 fn telea_fill(rgb: &[u8], mask: &[f32], side: usize) -> Result<Vec<u8>, AiError> {
-    let image = Array3::from_shape_vec(
-        (side, side, 3), rgb.iter().map(|&v| v as f32).collect(),
-    ).map_err(|e| AiError::Inference(format!("Telea image array: {e}")))?;
-    let mask = Array2::from_shape_vec((side, side), mask.to_vec())
-        .map_err(|e| AiError::Inference(format!("Telea mask array: {e}")))?;
-    let mut image = image;
-    telea_inpaint(&mut image.view_mut(), &mask.view(), 3)
-        .map_err(|e| AiError::Inference(format!("Telea inpainting: {e}")))?;
-    Ok(image.iter().map(|&v| v.round_ties_even().clamp(0.0,255.0) as u8).collect())
+    if rgb.len() != side * side * 3 || mask.len() != side * side {
+        return Err(AiError::Inference("Telea input dimensions do not match buffers".into()));
+    }
+    let image = cv_core::Mat::from_vec(side as i32, side as i32, 3, rgb)
+        .map_err(|e| AiError::Inference(format!("Telea image matrix: {e}")))?;
+    let binary_mask: Vec<u8> = mask.iter().map(|&value| if value > 0.0 { 255 } else { 0 }).collect();
+    let mask = cv_core::Mat::from_vec(side as i32, side as i32, 1, &binary_mask)
+        .map_err(|e| AiError::Inference(format!("Telea mask matrix: {e}")))?;
+    let repaired = cv_photo::inpaint(&image, &mask, 3.0, InpaintMethod::Telea)
+        .map_err(|e| AiError::Inference(format!("OpenCV-compatible Telea inpainting: {e}")))?;
+    Ok(repaired.as_bytes().to_vec())
 }
 
 fn crop_mask_region(

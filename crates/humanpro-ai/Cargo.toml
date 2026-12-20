@@ -16,7 +16,7 @@ default = []
 full-ai-runtime = ["mediapipe-runtime", "onnx-runtime", "litert-runtime", "dep:humanpro-models"]
 mediapipe-runtime = ["dep:mediapipe"]
 onnx-runtime = ["dep:ort", "dep:ndarray"]
-litert-runtime = ["dep:litert", "dep:inpaint", "dep:ndarray16"]
+litert-runtime = ["dep:litert", "dep:cv_core", "dep:cv_photo", "dep:ndarray16"]
 
 [dependencies.mediapipe]
 version = "0.1.0"
@@ -37,9 +37,6 @@ optional = true
 version = "=0.2.1"
 optional = true
 
-[dependencies.inpaint]
-version = "0.1.7"
-optional = true
 
 [dependencies.ndarray16]
 package = "ndarray"

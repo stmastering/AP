@@ -9,6 +9,8 @@ rust-version = "1.88"
 license = "UNLICENSED"
 
 [workspace.dependencies]
+cv_core = { package = "opencv-no-c-core", git = "https://github.com/eugenehp/opencv-no-c", rev = "ccad4d94c4018ac16c85c07031db201110596bb3", optional = true }
+cv_photo = { package = "opencv-no-c-photo", git = "https://github.com/eugenehp/opencv-no-c", rev = "ccad4d94c4018ac16c85c07031db201110596bb3", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff", "webp", "bmp"] }
