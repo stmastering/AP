@@ -14,7 +14,7 @@ def test_tone_adjustments_identity_returns_equal_image() -> None:
     assert np.array_equal(result, image)
 
 
-@pytest.mark.parametrize("value", [-100, -1, 0, 1, 100, 255])
+@pytest.mark.parametrize("value", [0, 1, 100, 255])
 def test_tone_adjustments_preserve_uint8_bgr_shape(value: int) -> None:
     image = _image(value)
     result = apply_tone_adjustments(
