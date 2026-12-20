@@ -116,15 +116,22 @@ impl ModelBundle {
             if target.is_file() && verify_asset(&target, &spec).is_ok() { continue; }
             let temp = directory.join(format!(".{}.{}.download", spec.filename, std::process::id()));
             let result = (|| -> Result<(), String> {
-                let response = ureq::get(spec.source).call().map_err(|e| e.to_string())?;
+                let agent = ureq::AgentBuilder::new()
+                    .timeout_connect(std::time::Duration::from_secs(20))
+                    .timeout_read(std::time::Duration::from_secs(60))
+                    .timeout_write(std::time::Duration::from_secs(60))
+                    .build();
+                let response = agent.get(spec.source).call().map_err(|e| e.to_string())?;
                 let reader = response.into_reader();
                 let mut output = File::create(&temp).map_err(|e| e.to_string())?;
+                // Limit the decoded stream too, so a gzip bomb or oversized
+                // response cannot consume unbounded disk space before hashing.
+                let mut bounded = reader.take(spec.max_bytes.saturating_add(1));
                 if spec.gzip {
-                    let mut decoder = flate2::read::GzDecoder::new(reader);
+                    let mut decoder = flate2::read::GzDecoder::new(&mut bounded);
                     std::io::copy(&mut decoder, &mut output).map_err(|e| e.to_string())?;
                 } else {
-                    let mut reader = reader;
-                    std::io::copy(&mut reader, &mut output).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut bounded, &mut output).map_err(|e| e.to_string())?;
                 }
                 output.flush().map_err(|e| e.to_string())?;
                 drop(output);
