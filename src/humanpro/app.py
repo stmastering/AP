@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QProgressBar,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -47,7 +48,7 @@ from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
-from humanpro.model_manager import download_asset
+from humanpro.model_manager import download_asset, ensure_required_models
 from humanpro.onnx_runtime import runtime_diagnostics
 from humanpro.session_cache import SessionPreviewCache
 from humanpro.portrait_ai import (
@@ -2388,6 +2389,53 @@ def main() -> int:
     app.setApplicationName("AP")
     app.setApplicationDisplayName("Auto-Portraits")
     app.setOrganizationName("AP")
+
+    model_progress = QProgressDialog(
+        "Проверка и загрузка AI-моделей. При первом запуске это может занять несколько минут.",
+        "Отмена", 0, 4,
+    )
+    model_progress.setWindowTitle("Подготовка Auto-Portraits")
+    model_progress.setMinimumDuration(0)
+    model_progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+    model_progress.setAutoClose(False)
+    model_progress.setAutoReset(False)
+    model_names = {
+        "face_landmarker": "Face Landmarker",
+        "face_parsing": "BiSeNet Face Parsing",
+        "abpn_smooth": "ABPN Skin Smoothing",
+        "abpn_blemish": "ABPN Blemish Detection",
+    }
+    completed = 0
+
+    def update_model_progress(asset_id: str, done: int, total: int) -> None:
+        nonlocal completed
+        model_progress.setLabelText(
+            f"Модель: {model_names.get(asset_id, asset_id)}\\n"
+            f"Загружено: {done / 1024 / 1024:.1f} МБ"
+            + (f" из {total / 1024 / 1024:.1f} МБ" if total else "")
+        )
+        app.processEvents()
+
+    try:
+        for asset_id in ("face_landmarker", "face_parsing", "abpn_smooth", "abpn_blemish"):
+            if model_progress.wasCanceled():
+                return 1
+            download_asset(asset_id, progress=lambda done, total, key=asset_id: update_model_progress(key, done, total))
+            completed += 1
+            model_progress.setValue(completed)
+            model_progress.setLabelText(f"Проверена модель: {model_names[asset_id]}")
+            app.processEvents()
+    except (OSError, RuntimeError, ValueError) as exc:
+        model_progress.close()
+        QMessageBox.critical(
+            None, "Не удалось подготовить AI-модели",
+            f"Программа не может запустить AI-обработку, пока модели не загружены и не проверены.\\n\\n{exc}\\n\\n"
+            "Проверьте подключение к интернету и попробуйте запустить программу снова.",
+        )
+        return 2
+    finally:
+        model_progress.close()
+
     window = HumanProWindow()
     window.show()
     return app.exec()
