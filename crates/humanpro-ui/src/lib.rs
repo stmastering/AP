@@ -1,7 +1,7 @@
-//! Native photo editor shell with image preview and non-destructive controls.
+//! Native photo editor shell with a non-destructive raster preview.
 use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
-use humanpro_imaging::decode_path;
+use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use std::path::PathBuf;
 
 pub struct HumanProApp {
@@ -9,8 +9,10 @@ pub struct HumanProApp {
     edits: EditState,
     preset_name: Option<String>,
     image_path: Option<PathBuf>,
+    source_pixels: Option<PixelBuffer>,
     image_texture: Option<egui::TextureHandle>,
     image_dimensions: Option<[usize; 2]>,
+    rendered_signature: Option<EditState>,
 }
 
 impl Default for HumanProApp {
@@ -20,8 +22,10 @@ impl Default for HumanProApp {
             edits: EditState::default(),
             preset_name: None,
             image_path: None,
+            source_pixels: None,
             image_texture: None,
             image_dimensions: None,
+            rendered_signature: None,
         }
     }
 }
@@ -34,18 +38,48 @@ impl HumanProApp {
         match decode_path(&path) {
             Ok(decoded) => {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
-                let color_image = egui::ColorImage::from_rgb(size, &decoded.pixels.data);
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo");
-                self.image_texture = Some(ctx.load_texture(
-                    format!("photo-{}", path.display()),
-                    color_image,
-                    egui::TextureOptions::LINEAR,
-                ));
+                self.source_pixels = Some(decoded.pixels);
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path);
+                self.edits = EditState::default();
+                self.preset_name = None;
+                self.rendered_signature = None;
+                self.refresh_preview(ctx);
                 self.status = format!("{name} · {} × {}", size[0], size[1]);
             }
             Err(error) => self.status = format!("Could not open image: {error}"),
+        }
+    }
+
+    fn refresh_preview(&mut self, ctx: &egui::Context) {
+        let Some(source) = &self.source_pixels else { return; };
+        let rendered = render_develop(source, &self.edits);
+        let size = [rendered.width as usize, rendered.height as usize];
+        let image = egui::ColorImage::from_rgb(size, &rendered.data);
+        if let Some(texture) = &mut self.image_texture {
+            texture.set(image, egui::TextureOptions::LINEAR);
+        } else {
+            self.image_texture = Some(ctx.load_texture("humanpro-preview", image, egui::TextureOptions::LINEAR));
+        }
+        self.rendered_signature = Some(self.edits.clone());
+    }
+
+    fn save_image(&mut self) {
+        let Some(source) = &self.source_pixels else {
+            self.status = "Open a photo before exporting.".into();
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("HumanPro-edited.jpg")
+            .add_filter("JPEG", &["jpg", "jpeg"])
+            .add_filter("PNG", &["png"])
+            .add_filter("TIFF", &["tif", "tiff"])
+            .pick_file() else { return; };
+        let rendered = render_develop(source, &self.edits);
+        match encode_path(&path, &rendered) {
+            Ok(()) => self.status = format!("Exported: {}", path.display()),
+            Err(error) => self.status = format!("Export failed: {error}"),
         }
     }
 
@@ -60,20 +94,16 @@ impl HumanProApp {
             Ok(LightroomPreset { name, edits, .. }) => {
                 self.preset_name = Some(name.clone());
                 self.edits = edits;
+                self.rendered_signature = None;
                 self.status = format!("Imported preset: {name}");
             }
             Err(error) => self.status = format!("Preset import failed: {error}"),
         }
     }
 
-    /// Slider with numeric entry, fine adjustment and double-click reset.
     fn adjustment_slider(
-        ui: &mut egui::Ui,
-        label: &str,
-        value: &mut f32,
-        range: std::ops::RangeInclusive<f32>,
-        default: f32,
-        step: f64,
+        ui: &mut egui::Ui, label: &str, value: &mut f32,
+        range: std::ops::RangeInclusive<f32>, default: f32, step: f64,
     ) {
         let min = *range.start();
         let max = *range.end();
@@ -81,34 +111,24 @@ impl HumanProApp {
             ui.label(label);
             ui.add_space(4.0);
             let response = ui.add(
-                egui::Slider::new(value, min..=max)
-                    .show_value(false)
-                    .step_by(step),
+                egui::Slider::new(value, min..=max).show_value(false).step_by(step),
             ).on_hover_text("Double-click to reset");
-            if response.double_clicked() {
-                *value = default;
-            }
+            if response.double_clicked() { *value = default; }
             let fine = ui.input(|input| input.modifiers.shift || input.modifiers.alt);
-            ui.add(
-                egui::DragValue::new(value)
-                    .speed(if fine { step * 0.1 } else { step })
-                    .range(min..=max)
-                    .fixed_decimals(2)
-                    .min_decimals(0),
-            ).on_hover_text("Drag to edit; hold Shift or Alt for fine adjustment");
+            ui.add(egui::DragValue::new(value)
+                .speed(if fine { step * 0.1 } else { step })
+                .range(min..=max).fixed_decimals(2).min_decimals(0))
+                .on_hover_text("Drag to edit; hold Shift or Alt for fine adjustment");
         });
     }
 
     fn show_develop_panel(&mut self, ctx: &egui::Context) {
         egui::SidePanel::right("develop_panel")
-            .resizable(true)
-            .default_width(330.0)
+            .resizable(true).default_width(330.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.heading("Develop");
-                    if let Some(name) = &self.preset_name {
-                        ui.label(format!("Preset: {name}"));
-                    }
+                    if let Some(name) = &self.preset_name { ui.label(format!("Preset: {name}")); }
                     ui.separator();
                     ui.label("LIGHT");
                     Self::adjustment_slider(ui, "Exposure (EV)", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
@@ -126,9 +146,51 @@ impl HumanProApp {
                     Self::adjustment_slider(ui, "Saturation", &mut self.edits.saturation, -100.0..=100.0, 0.0, 1.0);
                     Self::adjustment_slider(ui, "Temperature", &mut self.edits.temperature, 2000.0..=50000.0, 6500.0, 10.0);
                     Self::adjustment_slider(ui, "Tint", &mut self.edits.tint, -150.0..=150.0, 0.0, 0.1);
+                    ui.separator();
+                    ui.weak("Live preview: Exposure, Contrast, tone and color controls are active. Texture, Clarity and Dehaze are not implemented yet.");
                 });
             });
     }
+}
+
+fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
+    let exposure = 2.0_f32.powf(edits.exposure_ev);
+    let contrast = 1.0 + edits.contrast / 100.0;
+    let saturation = 1.0 + edits.saturation / 100.0;
+    let vibrance = edits.vibrance / 100.0;
+    let warmth = ((edits.temperature - 6500.0) / 43500.0).clamp(-1.0, 1.0);
+    let tint = (edits.tint / 150.0).clamp(-1.0, 1.0);
+    let mut data = source.data.clone();
+    for pixel in data.chunks_exact_mut(3) {
+        let mut r = pixel[0] as f32 / 255.0;
+        let mut g = pixel[1] as f32 / 255.0;
+        let mut b = pixel[2] as f32 / 255.0;
+        r *= exposure * (1.0 + warmth * 0.12 + tint * 0.025);
+        g *= exposure * (1.0 - tint * 0.045);
+        b *= exposure * (1.0 - warmth * 0.12 + tint * 0.025);
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let shadow_weight = (1.0 - luminance).clamp(0.0, 1.0).powi(2);
+        let highlight_weight = luminance.clamp(0.0, 1.0).powi(2);
+        let tone = (edits.shadows / 100.0 * 0.35 * shadow_weight)
+            + (edits.highlights / 100.0 * 0.35 * highlight_weight)
+            + (edits.whites / 100.0 * 0.18 * highlight_weight.powi(2))
+            + (edits.blacks / 100.0 * 0.18 * shadow_weight.powi(2));
+        for channel in [&mut r, &mut g, &mut b] {
+            **channel = (((**channel - 0.5) * contrast + 0.5) + tone).clamp(0.0, 1.0);
+        }
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let chroma = max - min;
+        let sat_factor = (saturation * (1.0 + vibrance * (1.0 - chroma))).max(0.0);
+        r = (lum + (r - lum) * sat_factor).clamp(0.0, 1.0);
+        g = (lum + (g - lum) * sat_factor).clamp(0.0, 1.0);
+        b = (lum + (b - lum) * sat_factor).clamp(0.0, 1.0);
+        pixel[0] = (r * 255.0).round() as u8;
+        pixel[1] = (g * 255.0).round() as u8;
+        pixel[2] = (b * 255.0).round() as u8;
+    }
+    PixelBuffer { width: source.width, height: source.height, channels: 3, data }
 }
 
 impl eframe::App for HumanProApp {
@@ -137,56 +199,43 @@ impl eframe::App for HumanProApp {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
                 ui.separator();
-                if ui.button("Open photo").clicked() {
-                    self.open_image(ctx);
-                }
-                if ui.button("Import XMP preset").clicked() {
-                    self.import_preset();
-                }
+                if ui.button("Open photo").clicked() { self.open_image(ctx); }
+                if ui.button("Import XMP preset").clicked() { self.import_preset(); }
+                if ui.button("Export image").clicked() { self.save_image(); }
                 ui.separator();
                 ui.label(&self.status);
             });
         });
-
         self.show_develop_panel(ctx);
-
-        egui::TopBottomPanel::bottom("filmstrip")
-            .resizable(false)
-            .default_height(42.0)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    if let Some(path) = &self.image_path {
-                        ui.label(path.file_name().and_then(|name| name.to_str()).unwrap_or("Photo"));
-                    } else {
-                        ui.weak("Filmstrip · open a photo to get started");
-                    }
-                    if let Some([width, height]) = self.image_dimensions {
-                        ui.separator();
-                        ui.weak(format!("{width} × {height}"));
-                    }
-                });
+        if self.rendered_signature.as_ref() != Some(&self.edits) {
+            self.refresh_preview(ctx);
+        }
+        egui::TopBottomPanel::bottom("filmstrip").resizable(false).default_height(42.0).show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                if let Some(path) = &self.image_path {
+                    ui.label(path.file_name().and_then(|name| name.to_str()).unwrap_or("Photo"));
+                } else { ui.weak("Filmstrip · open a photo to get started"); }
+                if let Some([width, height]) = self.image_dimensions {
+                    ui.separator();
+                    ui.weak(format!("{width} × {height}"));
+                }
             });
-
+        });
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
             .show(ctx, |ui| {
                 let Some(texture) = &self.image_texture else {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.heading("HumanPro");
-                            ui.label("Open a photo to start editing");
-                            ui.weak("JPG · PNG · TIFF · BMP · WebP");
-                        });
-                    });
+                    ui.centered_and_justified(|ui| ui.vertical_centered(|ui| {
+                        ui.heading("HumanPro");
+                        ui.label("Open a photo to start editing");
+                        ui.weak("JPG · PNG · TIFF · BMP · WebP");
+                    }));
                     return;
                 };
                 let available = ui.available_size();
                 let image_size = texture.size_vec2();
                 let scale = (available.x / image_size.x).min(available.y / image_size.y).min(1.0);
-                let display_size = image_size * scale.max(0.01);
-                ui.centered_and_justified(|ui| {
-                    ui.image((texture.id(), display_size));
-                });
+                ui.centered_and_justified(|ui| { ui.image((texture.id(), image_size * scale.max(0.01))); });
             });
     }
 }
