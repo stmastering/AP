@@ -702,7 +702,7 @@ class HumanProWindow(QMainWindow):
         )
         self.preset_combo = QComboBox()
         self.lut_mode_combo = QComboBox()
-        for mode_id, mode_label in (("normal", "Normal"), ("soft_light", "Soft Light"), ("color", "Color"), ("luminosity", "Luminosity")):
+        for mode_id, mode_label in (("normal", "Normal"), ("soft_light", "Soft Light"), ("color", "Color")):
             self.lut_mode_combo.addItem(mode_label, mode_id)
         self.lut_mode_combo.setToolTip("Режим смешивания результата LUT с фотографией")
         self.lut_mode_combo.currentIndexChanged.connect(self._preset_changed)
