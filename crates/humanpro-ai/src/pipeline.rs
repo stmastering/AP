@@ -6,6 +6,8 @@ use crate::{
     FACE_DEDUP_IOU, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE,
 };
 use image::{imageops, RgbImage};
+use std::path::Path;
+use humanpro_models::{ModelAssetId, ModelBundle};
 
 pub struct PortraitAiPipeline {
     landmarker: Box<dyn FaceLandmarker>,
@@ -14,6 +16,26 @@ pub struct PortraitAiPipeline {
 }
 
 impl PortraitAiPipeline {
+    /// Construct the complete production AI stack from the verified offline model bundle.
+    #[cfg(feature = "full-ai-runtime")]
+    pub fn load_from_bundle(
+        bundle: &ModelBundle,
+        mediapipe_library: impl AsRef<Path>,
+        onnx_runtime_library: impl AsRef<Path>,
+    ) -> Result<Self, AiError> {
+        let landmarker = crate::mediapipe_adapter::MediaPipeFaceLandmarker::load_with_runtime(
+            bundle.path(ModelAssetId::FaceLandmarker), mediapipe_library,
+        )?;
+        let parser = crate::onnx_adapter::OnnxBiSeNetParser::load_with_runtime(
+            bundle.path(ModelAssetId::FaceParsing), onnx_runtime_library,
+        )?;
+        let retouch = crate::litert_adapter::LiteRtAbpnRetouchEngine::load(
+            bundle.path(ModelAssetId::AbpnSmooth),
+            bundle.path(ModelAssetId::AbpnBlemish),
+        )?;
+        Ok(Self::new(Box::new(landmarker), Box::new(parser), Box::new(retouch)))
+    }
+
     pub fn new(
         landmarker: Box<dyn FaceLandmarker>,
         parser: Box<dyn FaceParser>,

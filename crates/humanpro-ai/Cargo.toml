@@ -11,6 +11,7 @@ humanpro-models = { path = "../humanpro-models" }
 
 [features]
 default = []
+full-ai-runtime = ["mediapipe-runtime", "onnx-runtime", "litert-runtime"]
 mediapipe-runtime = ["dep:mediapipe"]
 onnx-runtime = ["dep:ort", "dep:ndarray"]
 litert-runtime = ["dep:litert", "dep:inpaint", "dep:ndarray16"]

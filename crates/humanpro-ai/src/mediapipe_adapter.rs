@@ -8,6 +8,17 @@ pub struct MediaPipeFaceLandmarker {
 }
 
 impl MediaPipeFaceLandmarker {
+    /// Load the packaged MediaPipe native DLL before constructing the task runtime.
+    /// Call this during application startup, before worker threads are created.
+    pub fn load_with_runtime(
+        model_path: impl AsRef<Path>,
+        runtime_library: impl AsRef<Path>,
+    ) -> Result<Self, AiError> {
+        // MediaPipe resolves its C API library from this process environment variable.
+        unsafe { std::env::set_var("MEDIAPIPE_LIB", runtime_library.as_ref()); }
+        Self::load(model_path)
+    }
+
     pub fn load(model_path: impl AsRef<Path>) -> Result<Self, AiError> {
         let detection = Confidence::new(0.18)
             .map_err(|e| AiError::Inference(e.to_string()))?;
