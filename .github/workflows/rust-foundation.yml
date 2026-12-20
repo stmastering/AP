@@ -73,7 +73,7 @@ jobs:
       - name: Package Windows preview
         shell: pwsh
         run: |
-          $exe = Join-Path $env:GITHUB_WORKSPACE 'target\release\humanpro-app.exe'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'target\x86_64-pc-windows-msvc\release\humanpro-app.exe'
           if (!(Test-Path $exe)) { throw "Windows executable was not produced: $exe" }
           $bundle = Join-Path $env:RUNNER_TEMP 'HumanPro-Windows-preview'
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
@@ -82,6 +82,12 @@ jobs:
           $releaseDir = Split-Path $exe -Parent
           Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object {
             Copy-Item $_.FullName $bundle
+          }
+          # LiteRT is dynamically loaded by the optional AI runtime. Include its
+          # actual runtime DLL (not just the MSVC import library used at link time).
+          $liteRtDll = Join-Path $env:LOCALAPPDATA 'litert-sys\v0.10.2\x86_64-pc-windows-msvc\libLiteRt.dll'
+          if (Test-Path $liteRtDll) {
+            Copy-Item $liteRtDll $bundle
           }
           @'
           HumanPro Windows preview (x64)
