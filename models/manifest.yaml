@@ -1,16 +1,12 @@
 schema_version: 4
 distribution_policy:
   build_type: personal_research
-  installer_contains_model_weights: true
-  included_model_weights:
-    - face_landmarker.task
-    - resnet18_v2.onnx
-    - skin-smooth-512-gpu.tflite
-    - skin-blemish-768-gpu.tflite
-  install_location: "_internal/models/ inside the PyInstaller one-folder bundle"
-  fallback_cache: "%APPDATA%/HumanPro/models"
-  download_policy: "Only download a missing runtime asset; HTTPS and pinned SHA-256"
-  offline_policy: "All four runtime models work offline from the installed bundle"
+  installer_contains_model_weights: false
+  included_model_weights: []
+  install_location: "{app}/models beside AP.exe; per-user install under LocalAppData\\Programs\\Auto-Portraits"
+  fallback_cache: null
+  download_policy: "Download all four runtime assets on first launch over HTTPS; verify decompressed file bytes against pinned SHA-256 before atomic install"
+  offline_policy: "After first successful download, all four models are used locally and remain available offline"
   runtime_pruning:
     excluded_optional_packages: [sounddevice]
     rationale: "Pillow and Matplotlib are required by the MediaPipe runtime in this packaged application; sounddevice is not imported by AP runtime entry points."
@@ -24,7 +20,8 @@ runtime_assets:
     license: Apache-2.0
     sha256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
     max_bytes: 31457280
-    bundled: true
+    bundled: false
+    download_on_first_launch: true
 
   - id: face_parsing
     file: resnet18_v2.onnx
