@@ -77,3 +77,16 @@ def test_face_white_balance_zero_strength_is_identity():
     image = np.full((12, 12, 3), 120, dtype=np.uint8)
     mask = np.full((12, 12), 255, dtype=np.uint8)
     np.testing.assert_array_equal(apply_face_white_balance(image, 80, mask, 0), image)
+
+
+def test_tint_zero_preserves_image():
+    image = np.array([[[12, 80, 190], [128, 128, 128]]], dtype=np.uint8)
+    np.testing.assert_array_equal(apply_white_balance(image, 0, 0), image)
+
+
+def test_tint_adjustment_changes_green_channel_balance():
+    image = np.full((8, 8, 3), 128, dtype=np.uint8)
+    magenta = apply_white_balance(image, 0, 100)
+    green = apply_white_balance(image, 0, -100)
+    assert np.all(magenta[..., 1] < image[..., 1])
+    assert np.all(green[..., 1] > image[..., 1])
