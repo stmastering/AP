@@ -575,6 +575,30 @@ mod tests {
     }
 
     #[test]
+    fn resize_rgb_cubic_matches_opencv_golden_fixture_with_one_level_tolerance() {
+        let mut source = Vec::with_capacity(4 * 3 * 3);
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                source.extend_from_slice(&[
+                    x * 47 + y * 19 + 3,
+                    x * 13 + y * 61 + 7,
+                    x * 29 + y * 37 + 11,
+                ]);
+            }
+        }
+        let expected: [u8; 105] = [
+            0,0,5, 14,5,16, 43,13,33, 72,21,51, 100,28,68, 129,37,86, 147,41,97,
+            4,25,20, 22,30,31, 51,38,49, 80,46,66, 108,54,84, 137,62,102, 155,67,113,
+            17,67,45, 35,72,56, 64,80,74, 88,92,121, 95,109,150, 103,127,168, 108,138,
+            30,109,70, 48,113,81, 77,121,99, 106,129,117, 134,137,134, 163,145,152, 181,150,163,
+            38,134,86, 56,138,97, 85,147,115, 113,154,132, 142,162,149, 171,170,167, 188,175,178
+        ];
+        let actual = resize_rgb_cubic(&source, 4, 3, 7, 5);
+        let max_difference = actual.iter().zip(expected).map(|(&a, b)| a.abs_diff(b)).max().unwrap_or(0);
+        assert!(max_difference <= 1, "INTER_CUBIC differs from OpenCV by {max_difference} levels");
+    }
+
+    #[test]
     fn gaussian_blur_preserves_constant_plane() {
         let source = vec![0.4f32; 25];
         let blurred = gaussian_blur(&source, 5, 5, 1.2);
