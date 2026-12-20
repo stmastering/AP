@@ -19,16 +19,18 @@ AP uses the Alibaba DAMO ABPN blend-layer generator for skin smoothing and its c
 
 ## ABPN retouch engine
 
-The application downloads two Apache-2.0 LiteRT assets from the published `ellyxeo/skin-retouch-gpu` conversion of Alibaba DAMO ABPN. Their decompressed TFLite bytes are checked against pinned SHA-256 hashes before use:
+The application downloads two Apache-2.0 LiteRT assets on first launch from the published `ellyxeo/skin-retouch-gpu` conversion of Alibaba DAMO ABPN. Their decompressed TFLite bytes are checked against pinned SHA-256 hashes before use:
 
 - `skin-smooth-512-gpu.tflite` — 512×512 RGB blend-layer generator.
 - `skin-blemish-768-gpu.tflite` — 768×768 RGB blemish-probability detector.
 
 The two model graphs run through LiteRT. The published package does not include the original inpainting network, so AP uses the neural detector to localize defects and OpenCV Telea as the fill stage. This is not presented as neural inpainting. GPU-delegate support is not assumed; unsupported systems use the LiteRT CPU interpreter.
 
-## Runtime models
+## Windows installer and runtime models
 
-The Windows package includes four pinned model assets: Face Landmarker for face detection and 478 landmarks, BiSeNet for semantic skin parsing, and two ABPN LiteRT models for skin smoothing and blemish detection. All model files are verified against pinned SHA-256 hashes and are used locally.
+The Windows installer is a per-user Inno Setup executable. It installs the application under `%LOCALAPPDATA%\\Programs\\Auto-Portraits` so the app can maintain its writable `models` subfolder without administrator permissions. No AI model weights are bundled in the installer. On the first launch, the application downloads four pinned assets over HTTPS into `models` beside `AP.exe`: Face Landmarker, BiSeNet face parsing, ABPN skin smoothing and ABPN blemish detection. Each downloaded model is verified against its pinned SHA-256 before it is atomically moved into place. A failed or interrupted download is not treated as an installed model; launch can be retried after network connectivity is restored. After successful setup, model inference runs locally and the models remain available offline.
+
+The CI workflow produces `Auto-Portraits-Setup.exe` as a Windows build artifact. The installer includes the application runtime, LUT presets and third-party notices, but not model weights.
 
 ## Supplied archive review
 
