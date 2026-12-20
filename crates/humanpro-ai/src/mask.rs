@@ -57,26 +57,10 @@ pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u
  let raw_min_x=points.iter().map(|p|p.0).min().unwrap();let raw_max_x=points.iter().map(|p|p.0).max().unwrap();
  let raw_min_y=points.iter().map(|p|p.1).min().unwrap();let raw_max_y=points.iter().map(|p|p.1).max().unwrap();
  if raw_max_x<0||raw_max_y<0||raw_min_x>=width as i32||raw_min_y>=height as i32{return Ok(mask);}
- let min_x=raw_min_x.clamp(0,width as i32-1);
- let max_x=raw_max_x.clamp(0,width as i32-1);
  let min_y=raw_min_y.clamp(0,height as i32-1);
  let max_y=raw_max_y.clamp(0,height as i32-1);
- for y in min_y..=max_y { for x in min_x..=max_x {
-  let mut inside=false; let mut j=points.len()-1;
-  for i in 0..points.len(){
-   let (xi,yi)=points[i];let(xj,yj)=points[j];
-   let cross=(x as i64-xi as i64)*(yj as i64-yi as i64)-(y as i64-yi as i64)*(xj as i64-xi as i64);
-   let on_edge=cross==0&&(x>=xi.min(xj))&&(x<=xi.max(xj))&&(y>=yi.min(yj))&&(y<=yi.max(yj));
-   if on_edge{inside=true;break;}
-   let crosses=(yi>y)!=(yj>y);
-   if crosses {
-    let x_cross=(xj-xi) as f32*(y-yi) as f32/(yj-yi) as f32+xi as f32;
-    if (x as f32)<=x_cross {inside=!inside;}
-   }
-   j=i;
-  }
-  if inside {mask[y as usize*width as usize+x as usize]=255;}
- }}
+ // Scanline spans and explicit LINE_8 edges reproduce OpenCV fillPoly.
+ // Avoid a redundant point-in-polygon pass that can only add extra pixels.
  // Fill inclusive scanline spans as OpenCV does. Use half-open edge
  // intervals to avoid counting shared vertices twice; horizontal edges are
  // covered by the explicit LINE_8 pass below.
