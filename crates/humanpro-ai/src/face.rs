@@ -1,0 +1,86 @@
+use super::AiError;
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NormalizedPoint { pub x: f32, pub y: f32, pub z: Option<f32> }
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceLandmarks { pub points: Vec<NormalizedPoint> }
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceBox { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+impl FaceBox {
+    pub fn area(self) -> f32 { (self.right-self.left).max(0.0)*(self.bottom-self.top).max(0.0) }
+    pub fn iou(self, other: Self) -> f32 {
+        let l=self.left.max(other.left); let t=self.top.max(other.top);
+        let r=self.right.min(other.right); let b=self.bottom.min(other.bottom);
+        let intersection=(r-l).max(0.0)*(b-t).max(0.0);
+        let union=self.area()+other.area()-intersection;
+        if union>0.0 { intersection/union } else { 0.0 }
+    }
+    pub fn to_pixels(self, width:u32, height:u32)->Self {
+        Self { left:(self.left*width as f32).clamp(0.0,width as f32),
+            top:(self.top*height as f32).clamp(0.0,height as f32),
+            right:(self.right*width as f32).clamp(0.0,width as f32),
+            bottom:(self.bottom*height as f32).clamp(0.0,height as f32) }
+    }
+    /// Legacy ABPN crop: 1.55x face width, 1.72x height and +12% y shift.
+    pub fn abpn_square_crop(self)->(i32,i32,i32,i32) {
+        let fw=(self.right-self.left).max(2.0); let fh=(self.bottom-self.top).max(2.0);
+        let side=(fw*1.55).max(fh*1.72).max(8.0).round() as i32;
+        let cx=(self.left+self.right)*0.5; let cy=(self.top+self.bottom)*0.5+fh*0.12;
+        let x0=(cx-side as f32*0.5).round() as i32;
+        let y0=(cy-side as f32*0.5).round() as i32;
+        (x0,y0,x0+side,y0+side)
+    }
+}
+impl FaceLandmarks {
+    pub fn bounds(&self)->Option<FaceBox> {
+        if self.points.is_empty(){return None;}
+        let mut b=FaceBox{left:f32::INFINITY,top:f32::INFINITY,right:f32::NEG_INFINITY,bottom:f32::NEG_INFINITY};
+        for p in &self.points {
+            if !p.x.is_finite()||!p.y.is_finite(){return None;}
+            b.left=b.left.min(p.x); b.top=b.top.min(p.y); b.right=b.right.max(p.x); b.bottom=b.bottom.max(p.y);
+        }
+        Some(b)
+    }
+    pub fn is_mediapipe_face(&self)->bool { self.points.len()>466 }
+}
+pub fn map_tile_landmarks(points:&[NormalizedPoint],tile_x:u32,tile_y:u32,tile_width:u32,tile_height:u32,source_scale:f32,frame_width:u32,frame_height:u32)->Result<FaceLandmarks,AiError>{
+    if source_scale<=0.0||!source_scale.is_finite()||frame_width==0||frame_height==0 {
+        return Err(AiError::Inference("invalid tile coordinate transform".into()));
+    }
+    let mapped=points.iter().map(|p|NormalizedPoint{
+        x:(tile_x as f32+p.x*tile_width as f32/source_scale)/frame_width as f32,
+        y:(tile_y as f32+p.y*tile_height as f32/source_scale)/frame_height as f32,z:p.z
+    }).collect();
+    Ok(FaceLandmarks{points:mapped})
+}
+/// Greedy largest-face-first de-duplication, matching the Python FaceMasker.
+pub fn deduplicate_faces(faces:Vec<FaceLandmarks>,iou_threshold:f32,limit:usize)->Vec<FaceLandmarks>{
+    let threshold=iou_threshold.clamp(0.0,1.0);
+    let mut candidates:Vec<_>=faces.into_iter().filter_map(|f|f.bounds().map(|b|(f,b))).collect();
+    candidates.sort_by(|a,b|b.1.area().total_cmp(&a.1.area()));
+    let mut accepted:Vec<(FaceLandmarks,FaceBox)>=Vec::new();
+    for (face,bounds) in candidates {
+        if accepted.iter().any(|(_,kept)|bounds.iou(*kept)>=threshold){continue;}
+        accepted.push((face,bounds)); if accepted.len()>=limit{break;}
+    }
+    accepted.into_iter().map(|(f,_)|f).collect()
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ fn face(x:f32,y:f32,w:f32,h:f32)->FaceLandmarks{
+  let mut points=vec![NormalizedPoint{x,y,z:None};478];
+  points[1]=NormalizedPoint{x:x+w,y:y+h,z:None}; FaceLandmarks{points}
+ }
+ #[test] fn bounds_and_iou_are_normalized(){
+  let a=face(0.1,0.1,0.4,0.4);let b=face(0.2,0.2,0.4,0.4);
+  assert!(a.bounds().unwrap().iou(b.bounds().unwrap())>0.3);
+ }
+ #[test] fn duplicate_tile_detections_keep_largest_face(){
+  let result=deduplicate_faces(vec![face(0.12,0.12,0.20,0.20),face(0.10,0.10,0.25,0.25),face(0.70,0.70,0.08,0.08)],0.35,50);
+  assert_eq!(result.len(),2);assert!((result[0].bounds().unwrap().area()-0.0625).abs()<1e-6);
+ }
+ #[test] fn abpn_crop_matches_legacy_geometry(){
+  let b=FaceBox{left:100.0,top:100.0,right:200.0,bottom:220.0};
+  let(x0,y0,x1,y1)=b.abpn_square_crop();assert_eq!(x1-x0,y1-y0);assert_eq!(x1-x0,206);
+ }
+}

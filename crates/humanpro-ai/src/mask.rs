@@ -1,0 +1,79 @@
+use thiserror::Error;
+pub const BISENET_SKIN_CLASSES:[u8;3]=[1,10,14];
+pub const BISENET_EAR_CLASSES:[u8;2]=[7,8];
+pub const BISENET_PROTECTED_CLASSES:[u8;9]=[2,3,4,5,6,9,11,12,13];
+#[derive(Debug,Error,PartialEq,Eq)]
+pub enum MaskError{
+ #[error("mask dimensions must be non-zero")] EmptyDimensions,
+ #[error("label or protection buffer length does not match dimensions")] InvalidBufferLength,
+ #[error("mask dimensions overflow addressable memory")] DimensionOverflow,
+}
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct LabelMap{pub width:u32,pub height:u32,pub labels:Vec<u8>}
+impl LabelMap{
+ pub fn new(width:u32,height:u32,labels:Vec<u8>)->Result<Self,MaskError>{
+  if width==0||height==0{return Err(MaskError::EmptyDimensions);}
+  let n=(width as usize).checked_mul(height as usize).ok_or(MaskError::DimensionOverflow)?;
+  if labels.len()!=n{return Err(MaskError::InvalidBufferLength);}
+  Ok(Self{width,height,labels})
+ }
+}
+/// Skin/nose/neck classes are full strength, ears are 28%, and eye/brow/lip/mouth classes are protected.
+pub fn build_skin_mask(labels:&LabelMap,extra_protected:Option<&[u8]>,guard_radius:u32,feather_sigma:f32)->Result<Vec<u8>,MaskError>{
+ let n=labels.labels.len();
+ if extra_protected.is_some_and(|m|m.len()!=n){return Err(MaskError::InvalidBufferLength);}
+ let mut alpha=vec![0u8;n];let mut protected=vec![0u8;n];
+ for(i,&class)in labels.labels.iter().enumerate(){
+  alpha[i]=if BISENET_SKIN_CLASSES.contains(&class){255}else if BISENET_EAR_CLASSES.contains(&class){71}else{0};
+  protected[i]=u8::from(BISENET_PROTECTED_CLASSES.contains(&class)||extra_protected.is_some_and(|m|m[i]>0));
+ }
+ if guard_radius>0{protected=dilate_binary(&protected,labels.width,labels.height,guard_radius)?;}
+ let mut output=gaussian_blur(&alpha,labels.width,labels.height,feather_sigma)?;
+ for(v,&guard)in output.iter_mut().zip(&protected){if guard>0{*v=0;}}
+ Ok(output)
+}
+fn dilate_binary(src:&[u8],width:u32,height:u32,radius:u32)->Result<Vec<u8>,MaskError>{
+ let mut dst=vec![0u8;src.len()];let r=radius as i32;
+ for y in 0..height as i32{for x in 0..width as i32{
+  let mut found=false;
+  'neighbors:for dy in -r..=r{for dx in -r..=r{
+   if dx*dx+dy*dy>r*r{continue;}let nx=x+dx;let ny=y+dy;
+   if nx>=0&&ny>=0&&nx<width as i32&&ny<height as i32&&src[ny as usize*width as usize+nx as usize]>0{
+    found=true;break 'neighbors;
+   }
+  }}
+  if found{dst[y as usize*width as usize+x as usize]=255;}
+ }}
+ Ok(dst)
+}
+fn gaussian_blur(src:&[u8],width:u32,height:u32,sigma:f32)->Result<Vec<u8>,MaskError>{
+ if !sigma.is_finite()||sigma<=0.0{return Ok(src.to_vec());}
+ let radius=(sigma*3.0).ceil().max(1.0) as i32;
+ let mut kernel:Vec<f32>=(-radius..=radius).map(|i|(-0.5*(i as f32/sigma).powi(2)).exp()).collect();
+ let sum:f32=kernel.iter().sum();for k in &mut kernel{*k/=sum;}
+ let(w,h)=(width as usize,height as usize);let mut horizontal=vec![0.0f32;src.len()];
+ for y in 0..h{for x in 0..w{let mut v=0.0;for(k,weight)in kernel.iter().enumerate(){
+  let sx=(x as i32+k as i32-radius).clamp(0,width as i32-1)as usize;v+=src[y*w+sx]as f32*weight;
+ }horizontal[y*w+x]=v;}}
+ let mut out=vec![0u8;src.len()];
+ for y in 0..h{for x in 0..w{let mut v=0.0;for(k,weight)in kernel.iter().enumerate(){
+  let sy=(y as i32+k as i32-radius).clamp(0,height as i32-1)as usize;v+=horizontal[sy*w+x]*weight;
+ }out[y*w+x]=v.round().clamp(0.0,255.0)as u8;}}
+ Ok(out)
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn maps_bisenet_classes_and_protects_features(){
+  let l=LabelMap::new(5,1,vec![1,7,10,2,14]).unwrap();
+  assert_eq!(build_skin_mask(&l,None,0,0.0).unwrap(),vec![255,71,255,0,255]);
+ }
+ #[test]fn protected_guard_is_applied_after_feather(){
+  let l=LabelMap::new(5,1,vec![1,1,2,1,1]).unwrap();let m=build_skin_mask(&l,None,1,1.0).unwrap();
+  assert_eq!(m[2],0);assert_eq!(m[1],0);assert_eq!(m[3],0);
+ }
+ #[test]fn rejects_wrong_extra_mask_size(){
+  let l=LabelMap::new(2,2,vec![1;4]).unwrap();
+  assert_eq!(build_skin_mask(&l,Some(&[0]),0,0.0),Err(MaskError::InvalidBufferLength));
+ }
+}

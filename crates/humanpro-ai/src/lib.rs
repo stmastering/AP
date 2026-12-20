@@ -1,4 +1,10 @@
-//! ML runtime contracts; concrete MediaPipe/ONNX/LiteRT types stay in adapters.
+//! Portrait AI contracts and deterministic, runtime-independent geometry/masking.
+mod face;
+mod mask;
+mod retouch;
+pub use face::{deduplicate_faces, map_tile_landmarks, FaceBox, FaceLandmarks, NormalizedPoint};
+pub use mask::{build_skin_mask, LabelMap, MaskError, BISENET_EAR_CLASSES, BISENET_PROTECTED_CLASSES, BISENET_SKIN_CLASSES};
+pub use retouch::{AbpnModelContract, RetouchError, RetouchEngine, BLEMISH_INPUT_SIZE, SMOOTH_INPUT_SIZE};
 use std::path::Path;
 use thiserror::Error;
 #[derive(Debug, Error)]
@@ -6,15 +12,15 @@ pub enum AiError {
     #[error("model unavailable: {0}")] ModelUnavailable(String),
     #[error("inference failed: {0}")] Inference(String),
     #[error("runtime adapter is not configured")] RuntimeUnavailable,
+    #[error(transparent)] Mask(#[from] MaskError),
 }
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NormalizedPoint { pub x: f32, pub y: f32, pub z: Option<f32> }
-#[derive(Debug, Clone, PartialEq)]
-pub struct FaceLandmarks { pub points: Vec<NormalizedPoint> }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelRuntime { MediaPipe, OnnxRuntime, LiteRt }
 pub trait FaceLandmarker: Send + Sync {
     fn detect(&self, rgb: &[u8], width: u32, height: u32) -> Result<Vec<FaceLandmarks>, AiError>;
+}
+pub trait FaceParser: Send + Sync {
+    fn parse(&self, rgb: &[u8], width: u32, height: u32) -> Result<LabelMap, AiError>;
 }
 pub trait ModelProvider: Send + Sync {
     fn runtime(&self) -> ModelRuntime;
