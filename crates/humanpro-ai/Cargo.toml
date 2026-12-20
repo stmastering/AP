@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 [dependencies]
 thiserror.workspace = true
+image.workspace = true
 
 [features]
 default = []
