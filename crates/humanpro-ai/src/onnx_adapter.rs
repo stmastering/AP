@@ -38,7 +38,7 @@ impl OnnxBiSeNetParser {
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX thread config: {e}")))?;
         let session = builder.commit_from_file(model_path)
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX model: {e}")))?;
-        if session.inputs.len() != 1 || session.outputs.is_empty() {
+        if session.inputs().len() != 1 || session.outputs().is_empty() {
             return Err(AiError::ModelUnavailable("BiSeNet must expose one input and at least one output".into()));
         }
         Ok(Self { session: Mutex::new(session) })
