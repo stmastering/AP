@@ -134,11 +134,17 @@ jobs:
           '@ | Set-Content -Encoding ascii (Join-Path $bundle 'Start-HumanPro.bat')
           # Smoke-test the actual packaged executable from its final directory.
           # A successful link/PE check alone does not catch missing DLLs or startup panics.
-          $process = Start-Process -FilePath (Join-Path $bundle 'HumanPro.exe') -WorkingDirectory $bundle -PassThru
+          $stdout = Join-Path $bundle 'startup.stdout.log'
+          $stderr = Join-Path $bundle 'startup.stderr.log'
+          $process = Start-Process -FilePath (Join-Path $bundle 'HumanPro.exe') -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           Start-Sleep -Seconds 8
           $process.Refresh()
           if ($process.HasExited) {
-            throw "Packaged HumanPro.exe exited during startup (exit code $($process.ExitCode)); check the preceding dependency listing and application logs."
+            Write-Host '--- startup stdout ---'
+            if (Test-Path $stdout) { Get-Content $stdout }
+            Write-Host '--- startup stderr ---'
+            if (Test-Path $stderr) { Get-Content $stderr }
+            throw "Packaged HumanPro.exe exited during startup (exit code $($process.ExitCode))."
           }
           Stop-Process -Id $process.Id -Force
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
