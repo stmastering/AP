@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from functools import lru_cache
+from threading import Lock
 
 import cv2
 import numpy as np
@@ -10,6 +10,8 @@ from humanpro.model_manager import download_asset
 
 SMOOTH_SIZE = 512
 BLEMISH_SIZE = 768
+_ENGINE_INIT_LOCK = Lock()
+_ENGINE_INSTANCE: ABPNRetouchEngine | None = None
 
 
 class ABPNRetouchEngine:
@@ -22,6 +24,7 @@ class ABPNRetouchEngine:
         except ImportError as exc:
             raise RuntimeError("Для ABPN требуется LiteRT. Переустановите HumanPro.") from exc
 
+        self._inference_lock = Lock()
         self.smooth = smooth_interpreter or Interpreter(
             model_path=str(download_asset("abpn_smooth")), num_threads=4
         )
@@ -74,6 +77,17 @@ class ABPNRetouchEngine:
                 face_boxes: list[tuple[float, float, float, float]],
                 strength: float = 1.0,
                 progress: Callable[[int, int], None] | None = None) -> np.ndarray:
+        # LiteRT Interpreter instances are stateful (set_tensor/invoke/get_tensor).
+        # Serialize access because preview, batch and export workers share this engine.
+        with self._inference_lock:
+            return self._retouch_locked(
+                bgr, face_mask, face_boxes, strength=strength, progress=progress
+            )
+
+    def _retouch_locked(self, bgr: np.ndarray, face_mask: np.ndarray,
+                        face_boxes: list[tuple[float, float, float, float]],
+                        strength: float = 1.0,
+                        progress: Callable[[int, int], None] | None = None) -> np.ndarray:
         if bgr.ndim != 3 or bgr.shape[2] != 3:
             raise ValueError("ABPN ожидает BGR изображение")
         if face_mask.shape != bgr.shape[:2]:
@@ -137,6 +151,9 @@ class ABPNRetouchEngine:
         return result
 
 
-@lru_cache(maxsize=1)
 def get_abpn_engine() -> ABPNRetouchEngine:
-    return ABPNRetouchEngine()
+    global _ENGINE_INSTANCE
+    with _ENGINE_INIT_LOCK:
+        if _ENGINE_INSTANCE is None:
+            _ENGINE_INSTANCE = ABPNRetouchEngine()
+        return _ENGINE_INSTANCE
