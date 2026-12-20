@@ -97,15 +97,27 @@ fn dilate_binary(src:&[u8],width:u32,height:u32,radius:u32)->Result<Vec<u8>,Mask
  let mut dst=vec![0u8;src.len()];let r=radius as i32;
  for y in 0..height as i32{for x in 0..width as i32{
   let mut found=false;
-  'neighbors:for dy in -r..=r{for dx in -r..=r{
-   if dx*dx+dy*dy>r*r{continue;}let nx=x+dx;let ny=y+dy;
-   if nx>=0&&ny>=0&&nx<width as i32&&ny<height as i32&&src[ny as usize*width as usize+nx as usize]>0{
-    found=true;break 'neighbors;
+  'neighbors:for dy in -r..=r{
+   let ratio=(r*r-dy*dy).max(0)as f32/(r*r)as f32;
+   let dx_max=(r as f32*ratio.sqrt()).round()as i32;
+   for dx in -dx_max..=dx_max{
+    let nx=x+dx;let ny=y+dy;
+    if nx>=0&&ny>=0&&nx<width as i32&&ny<height as i32&&src[ny as usize*width as usize+nx as usize]>0{
+     found=true;break 'neighbors;
+    }
    }
-  }}
+  }
   if found{dst[y as usize*width as usize+x as usize]=255;}
  }}
  Ok(dst)
+}
+fn reflect101(index:i32,length:i32)->usize{
+ if length<=1{return 0;}
+ let mut i=index;
+ while i<0||i>=length{
+  if i<0{i=-i;}else{i=2*length-i-2;}
+ }
+ i as usize
 }
 fn gaussian_blur(src:&[u8],width:u32,height:u32,sigma:f32)->Result<Vec<u8>,MaskError>{
  if !sigma.is_finite()||sigma<=0.0{return Ok(src.to_vec());}
@@ -125,6 +137,11 @@ fn gaussian_blur(src:&[u8],width:u32,height:u32,sigma:f32)->Result<Vec<u8>,MaskE
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn ellipse_dilation_matches_morph_ellipse_support(){
+  let mut source=vec![0u8;25];source[12]=255;
+  let dilated=dilate_binary(&source,5,5,2).unwrap();
+  assert_eq!(dilated.iter().filter(|&&v|v>0).count(),17);
+ }
  #[test]fn convex_hull_removes_concave_points(){
   let hull=convex_hull(&[(0,0),(2,0),(1,1),(2,2),(0,2)]);
   assert_eq!(hull.len(),4);

@@ -367,6 +367,16 @@ fn resize_plane_linear(src: &[f32], sw: usize, sh: usize, dw: usize, dh: usize) 
     out
 }
 
+fn reflect101(index: isize, length: usize) -> usize {
+    if length <= 1 { return 0; }
+    let mut i = index;
+    let n = length as isize;
+    while i < 0 || i >= n {
+        if i < 0 { i = -i; } else { i = 2 * n - i - 2; }
+    }
+    i as usize
+}
+
 fn gaussian_blur(src: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {
     if sigma <= 0.0 || !sigma.is_finite() { return src.to_vec(); }
     let radius = (sigma * 3.0).ceil() as isize;
@@ -377,7 +387,7 @@ fn gaussian_blur(src: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f3
     for y in 0..height { for x in 0..width {
         let mut value=0.0;
         for (i,&w) in kernel.iter().enumerate() {
-            let sx=(x as isize+i as isize-radius).clamp(0,width as isize-1) as usize;
+            let sx=reflect101(x as isize+i as isize-radius,width);
             value+=src[y*width+sx]*w;
         }
         horizontal[y*width+x]=value;
@@ -386,7 +396,7 @@ fn gaussian_blur(src: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f3
     for y in 0..height { for x in 0..width {
         let mut value=0.0;
         for (i,&w) in kernel.iter().enumerate() {
-            let sy=(y as isize+i as isize-radius).clamp(0,height as isize-1) as usize;
+            let sy=reflect101(y as isize+i as isize-radius,height);
             value+=horizontal[sy*width+x]*w;
         }
         output[y*width+x]=value;
