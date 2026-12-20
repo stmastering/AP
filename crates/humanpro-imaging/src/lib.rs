@@ -1,6 +1,9 @@
-//! Pixel buffers and image I/O. Color-managed transforms are implemented in a later stage.
+//! Pixel buffers and image I/O.
 mod io;
+mod lut;
 pub use io::{decode_bytes, decode_path, encode_path, DecodedImage, ImageIoError, ImageMetadata};
+pub use lut::{Lut3D, LutError};
+
 use thiserror::Error;
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ImagingError {
