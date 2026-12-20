@@ -77,9 +77,33 @@ pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u
   }
   if inside {mask[y as usize*width as usize+x as usize]=255;}
  }}
- // OpenCV fillPoly rasterizes polygon edges with LINE_8 in addition to
- // filling scanline interiors. Point-in-polygon alone misses sloped-edge
- // pixels (notably on shallow triangles), changing facial protection.
+ // Fill inclusive scanline spans as OpenCV does. Use half-open edge
+ // intervals to avoid counting shared vertices twice; horizontal edges are
+ // covered by the explicit LINE_8 pass below.
+ for y in min_y..=max_y {
+  let mut intersections=Vec::<f64>::new();
+  for edge in 0..points.len() {
+   let (x0,y0)=points[edge];
+   let (x1,y1)=points[(edge+1)%points.len()];
+   if y0==y1 {continue;}
+   let low=y0.min(y1);
+   let high=y0.max(y1);
+   if y>=low && y<high {
+    let x=x0 as f64+(y as f64-y0 as f64)*(x1 as f64-x0 as f64)/(y1 as f64-y0 as f64);
+    intersections.push(x);
+   }
+  }
+  intersections.sort_by(f64::total_cmp);
+  for pair in intersections.chunks_exact(2) {
+   let left=pair[0].floor() as i64;
+   let right=pair[1].ceil() as i64;
+   for x in left.max(0)..=right.min(width as i64-1) {
+    mask[y as usize*width as usize+x as usize]=255;
+   }
+  }
+ }
+ // OpenCV fillPoly also draws every polygon edge with LINE_8. This retains
+ // exact integer contour coverage at vertices and horizontal/steep edges.
  for edge in 0..points.len() {
   let a=points[edge];
   let b=points[(edge+1)%points.len()];
