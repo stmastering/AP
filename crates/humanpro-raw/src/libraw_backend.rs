@@ -11,14 +11,13 @@ pub struct LibRawDecoder;
 
 impl RawDecoder for LibRawDecoder {
     fn decode(&self, path: &Path, profile: RawOutputProfile) -> Result<PixelBuffer, RawError> {
-        if profile == RawOutputProfile::Srgb && prefers_embedded_jpeg_thumbnail(path) {
-            if let Ok(thumbnail) = extract_thumbnail_with_info(path) {
-                if matches!(thumbnail.format, ImageFormat::Jpeg) {
-                    if let Ok(decoded) = decode_bytes(&thumbnail.data) {
-                        return Ok(decoded.pixels);
-                    }
-                }
-            }
+        if profile == RawOutputProfile::Srgb
+            && prefers_embedded_jpeg_thumbnail(path)
+            && let Ok(thumbnail) = extract_thumbnail_with_info(path)
+            && matches!(thumbnail.format, ImageFormat::Jpeg)
+            && let Ok(decoded) = decode_bytes(&thumbnail.data)
+        {
+            return Ok(decoded.pixels);
         }
 
         let options = DecodeOptions {
@@ -95,6 +94,22 @@ mod tests {
         assert!(prefers_embedded_jpeg_thumbnail(Path::new("portrait.RAF")));
         assert!(!prefers_embedded_jpeg_thumbnail(Path::new("portrait.CR3")));
         assert!(!prefers_embedded_jpeg_thumbnail(Path::new("portrait.ARW")));
+    }
+
+    #[test]
+    fn decodes_real_raw_fixture_when_ci_path_is_set() {
+        let Ok(path) = std::env::var("HUMANPRO_RAW_TEST_IMAGE") else {
+            return;
+        };
+        let image = LibRawDecoder
+            .decode(Path::new(&path), RawOutputProfile::Srgb)
+            .expect("LibRaw should decode the CI RAW fixture");
+        assert!(image.width > 0 && image.height > 0);
+        assert_eq!(image.channels, 3);
+        assert_eq!(
+            image.data.len(),
+            image.width as usize * image.height as usize * 3
+        );
     }
 
     #[test]

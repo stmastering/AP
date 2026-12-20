@@ -47,6 +47,13 @@ jobs:
           @("LIBRARY libLiteRt.dll", "EXPORTS") + $symbols | Set-Content -Encoding ascii $def
           & $lib /nologo "/def:$def" /machine:x64 "/out:$importLib"
           if ($LASTEXITCODE -ne 0 -or !(Test-Path $importLib)) { throw "Failed to generate LiteRt.lib import library" }
+      - name: Download RAW decoder smoke fixture
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'RAW_KODAK_DC50_é.KDC'
+          curl.exe --fail --location --silent --show-error --output $fixture 'https://raw.githubusercontent.com/letmaik/rawpy/728a5aaee1e01a6e65cbc14885fc0e9d4fc47986/test/RAW_KODAK_DC50_%C3%A9.KDC'
+          if ((Get-Item $fixture).Length -lt 50000) { throw "RAW smoke fixture download is incomplete" }
+          Add-Content -Path $env:GITHUB_ENV -Value "HUMANPRO_RAW_TEST_IMAGE=$fixture"
       - name: Run tests
         run: cargo test --workspace --all-features
       - name: Clippy
