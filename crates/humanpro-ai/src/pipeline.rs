@@ -155,13 +155,13 @@ fn resize_image_cubic(image: &RgbImage, width: u32, height: u32) -> RgbImage {
             let bx = fx.floor() as isize;
             let alpha = cubic_coefficients(fx - bx as f32);
             let mut horizontal = [[0i32; 3]; 4];
-            for ky in 0..4 {
+            for (ky, row) in horizontal.iter_mut().enumerate() {
                 let iy = (by + ky as isize - 1).clamp(0, sh as isize - 1) as usize;
-                for kx in 0..4 {
+                for (kx, &weight) in alpha.iter().enumerate() {
                     let ix = (bx + kx as isize - 1).clamp(0, sw as isize - 1) as usize;
                     let index = (iy * sw + ix) * 3;
                     for channel in 0..3 {
-                        horizontal[ky][channel] += i32::from(source[index + channel]) * alpha[kx];
+                        row[channel] += i32::from(source[index + channel]) * weight;
                     }
                 }
             }

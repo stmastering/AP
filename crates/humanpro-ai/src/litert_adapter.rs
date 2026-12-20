@@ -333,13 +333,13 @@ fn resize_rgb_cubic(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> V
             let bx = fx.floor() as isize;
             let alpha = cubic_coefficients(fx - bx as f32);
             let mut horizontal = [[0i32; 3]; 4];
-            for ky in 0..4 {
+            for (ky, row) in horizontal.iter_mut().enumerate() {
                 let iy = (by + ky as isize - 1).clamp(0, sh as isize - 1) as usize;
-                for kx in 0..4 {
+                for (kx, &weight) in alpha.iter().enumerate() {
                     let ix = (bx + kx as isize - 1).clamp(0, sw as isize - 1) as usize;
                     let index = (iy * sw + ix) * 3;
                     for channel in 0..3 {
-                        horizontal[ky][channel] += i32::from(src[index + channel]) * alpha[kx];
+                        row[channel] += i32::from(src[index + channel]) * weight;
                     }
                 }
             }
@@ -496,7 +496,8 @@ mod tests {
             }
         }
 
-        let fixtures: [(&[(usize, usize)], &[u8]); 6] = [
+    type TeleaFixture<'a> = (&'a [(usize, usize)], &'a [u8]);
+        let fixtures: [TeleaFixture<'_>; 6] = [
             (
                 &[(2, 4), (3, 4), (4, 4), (5, 4), (6, 4)],
                 &[44,86,49, 54,88,55, 67,92,64, 87,98,76, 104,103,87],
@@ -576,8 +577,8 @@ mod tests {
             }
         }
         let repaired = telea_fill(&image, &mask, 9).unwrap();
-        for pixel in 0..81 {
-            if mask[pixel] == 0.0 {
+        for (pixel, &mask_value) in mask.iter().enumerate() {
+            if mask_value == 0.0 {
                 let start = pixel * 3;
                 assert_eq!(
                     &repaired[start..start + 3],
