@@ -476,6 +476,48 @@ mod tests {
     }
 
     #[test]
+    fn telea_fill_matches_opencv_for_thin_and_cross_shaped_defects() {
+        let mut image = Vec::with_capacity(9 * 9 * 3);
+        for y in 0..9u8 {
+            for x in 0..9u8 {
+                image.extend_from_slice(&[
+                    x * 17 + y * 3,
+                    x * 5 + y * 19,
+                    x * 11 + y * 7,
+                ]);
+            }
+        }
+
+        let fixtures: [(&[(usize, usize)], &[u8]); 3] = [
+            (
+                &[(2, 4), (3, 4), (4, 4), (5, 4), (6, 4)],
+                &[75,56,58, 75,67,61, 77,82,67, 81,103,75, 84,123,82],
+            ),
+            (
+                &[(4, 2), (4, 3), (4, 4), (4, 5), (4, 6)],
+                &[44,86,49, 54,88,55, 67,92,64, 87,98,76, 104,103,87],
+            ),
+            (
+                &[(3, 4), (4, 3), (4, 4), (4, 5), (5, 4)],
+                &[75,69,62, 59,85,57, 80,94,72, 94,96,79, 82,109,76],
+            ),
+        ];
+
+        for (pixels, expected) in fixtures {
+            let mut mask = vec![0.0f32; 9 * 9];
+            for &(x, y) in pixels {
+                mask[y * 9 + x] = 1.0;
+            }
+            let actual = telea_fill(&image, &mask, 9).unwrap();
+            let mut actual_defect = Vec::with_capacity(expected.len());
+            for &(x, y) in pixels {
+                actual_defect.extend_from_slice(&actual[(y * 9 + x) * 3..(y * 9 + x) * 3 + 3]);
+            }
+            assert_eq!(actual_defect, expected, "Telea mismatch for defect pixels {pixels:?}");
+        }
+    }
+
+    #[test]
     fn gaussian_blur_preserves_constant_plane() {
         let source = vec![0.4f32; 25];
         let blurred = gaussian_blur(&source, 5, 5, 1.2);
