@@ -95,8 +95,10 @@ pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u
   }
   intersections.sort_by(f64::total_cmp);
   for pair in intersections.chunks_exact(2) {
-   let left=pair[0].floor() as i64;
-   let right=pair[1].ceil() as i64;
+   // OpenCV rounds fixed-point scanline intersections to the nearest
+   // integer coordinate (ties to even), rather than expanding with floor/ceil.
+   let left=pair[0].round_ties_even() as i64;
+   let right=pair[1].round_ties_even() as i64;
    for x in left.max(0)..=right.min(width as i64-1) {
     mask[y as usize*width as usize+x as usize]=255;
    }
