@@ -19,6 +19,21 @@ impl LabelMap{
  }
 }
 /// Skin/nose/neck classes are full strength, ears are 28%, and eye/brow/lip/mouth classes are protected.
+/// Resize semantic class IDs with nearest-neighbor sampling; labels are never interpolated.
+pub fn resize_label_map_nearest(src:&LabelMap,width:u32,height:u32)->Result<LabelMap,MaskError>{
+ if width==0||height==0{return Err(MaskError::EmptyDimensions);}
+ let count=(width as usize).checked_mul(height as usize).ok_or(MaskError::DimensionOverflow)?;
+ let mut labels=vec![0u8;count];
+ for y in 0..height as usize {
+  let sy=(y*src.height as usize/height as usize).min(src.height as usize-1);
+  for x in 0..width as usize {
+   let sx=(x*src.width as usize/width as usize).min(src.width as usize-1);
+   labels[y*width as usize+x]=src.labels[sy*src.width as usize+sx];
+  }
+ }
+ LabelMap::new(width,height,labels)
+}
+
 /// Rasterize a landmark contour into a binary protection mask using even-odd filling.
 pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u8>,MaskError>{
  if width==0||height==0{return Err(MaskError::EmptyDimensions);}
