@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn bilinear_resize_keeps_constant_rgb_exact() {
-        let src = vec![42, 100, 220; 2 * 3];
+        let src = [42, 100, 220].repeat(6);
         let out = resize_rgb_linear(&src, 2, 3, 512, 512).unwrap();
         assert!(out.chunks_exact(3).all(|p| p == [42, 100, 220]));
     }
