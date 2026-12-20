@@ -121,7 +121,9 @@ def test_download_verifies_and_atomically_installs_model(tmp_path: Path, monkeyp
     }
 
     class FakeResponse(io.BytesIO):
-        headers = {"Content-Length": str(len(payload))}
+        def __init__(self, data: bytes):
+            super().__init__(data)
+            self.headers = {"Content-Length": str(len(data))}
 
         def __enter__(self):
             return self
@@ -158,7 +160,9 @@ def test_failed_gzip_download_cleans_all_temporary_files(tmp_path: Path, monkeyp
     }
 
     class FakeResponse(io.BytesIO):
-        headers = {"Content-Length": str(len(compressed))}
+        def __init__(self, data: bytes):
+            super().__init__(data)
+            self.headers = {"Content-Length": str(len(data))}
 
         def __enter__(self):
             return self
