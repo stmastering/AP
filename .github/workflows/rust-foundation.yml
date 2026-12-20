@@ -20,7 +20,36 @@ jobs:
         run: cargo fmt --all
       - name: Compile workspace
         run: cargo check --workspace --all-targets --all-features
+      - name: Generate LiteRT MSVC import library
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:LOCALAPPDATA "litert-sys\v0.10.2\x86_64-pc-windows-msvc"
+          $dll = Join-Path $cache "libLiteRt.dll"
+          if (!(Test-Path $dll)) { throw "LiteRT runtime DLL was not downloaded to $cache" }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
+          if (!$vsPath) { throw "Visual Studio installation was not found" }
+          $msvc = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $bin = Join-Path $msvc.FullName "bin\Hostx64\x64"
+          $env:PATH = "$bin;$env:PATH"
+          $dumpbin = Join-Path $bin "dumpbin.exe"
+          $lib = Join-Path $bin "lib.exe"
+          $exportsFile = Join-Path $cache "LiteRt.exports.txt"
+          $def = Join-Path $cache "LiteRt.def"
+          $importLib = Join-Path $cache "LiteRt.lib"
+          & $dumpbin /nologo /exports $dll | Set-Content -Encoding ascii $exportsFile
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin failed to inspect libLiteRt.dll" }
+          $symbols = Get-Content $exportsFile | ForEach-Object {
+            if ($_ -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)\s*        run: cargo test --workspace --all-features
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+) { $Matches[1] }
+          }
+          if (!$symbols) { throw "No named exports found in libLiteRt.dll" }
+          @("LIBRARY libLiteRt.dll", "EXPORTS") + $symbols | Set-Content -Encoding ascii $def
+          & $lib /nologo "/def:$def" /machine:x64 "/out:$importLib"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $importLib)) { throw "Failed to generate LiteRt.lib import library" }
       - name: Run tests
-        run: cargo test --workspace
+        run: cargo test --workspace --all-features
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
