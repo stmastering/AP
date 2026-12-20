@@ -1021,6 +1021,7 @@ class HumanProWindow(QMainWindow):
         self.preview_smooth = None
         self.preview_ai = None
         self.image_path = None
+        self._last_saved_settings = None
         self.show_original = False
         self.show_mask = False
         self.preview.zoom = 1.0
@@ -1142,6 +1143,10 @@ class HumanProWindow(QMainWindow):
         if not accepted or name not in self.global_presets:
             return
         preset = self.global_presets[name]
+        preset_targets = self._checked_photo_paths()
+        self._push_undo("Применение пресета", [
+            (path, self._get_photo_settings(path)) for path in preset_targets
+        ])
         for row in range(self.queue.count()):
             item = self.queue.item(row)
             if item.checkState() != Qt.CheckState.Checked:
@@ -2104,6 +2109,9 @@ class HumanProWindow(QMainWindow):
         if not targets:
             return
         current = self.image_path.resolve() if self.image_path is not None else None
+        self._push_undo("Сброс настроек", [
+            (path, self._get_photo_settings(path)) for path in targets
+        ])
         for path in targets:
             resolved = path.resolve()
             self.settings.remove(self._photo_settings_key(path))
