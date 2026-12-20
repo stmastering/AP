@@ -46,18 +46,6 @@ jobs:
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/microsoft/onnxruntime/main/LICENSE" -OutFile LICENSE-ONNXRUNTIME-MIT.txt
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/letmaik/rawpy/main/LICENSE" -OutFile LICENSE-RAWPY-MIT.txt
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/LibRaw/LibRaw/master/LICENSE.LGPL" -OutFile LICENSE-LIBRAW-LGPL-2.1.txt
-      - name: Decompress and verify ABPN LiteRT models
-        shell: pwsh
-        run: |
-          python -c "import gzip,pathlib; p=pathlib.Path('build_models'); [(pathlib.Path(p/(n[:-3])).write_bytes(gzip.decompress((p/n).read_bytes()))) for n in ('skin-smooth-512-gpu.tflite.gz','skin-blemish-768-gpu.tflite.gz')]"
-          $models = @(
-            @{ file = "skin-smooth-512-gpu.tflite"; sha = "c50b14b594f5136bccbf35ff11ea20c075f681ad4d088ecbc24466cdab52b043" },
-            @{ file = "skin-blemish-768-gpu.tflite"; sha = "8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5" }
-          )
-          foreach ($model in $models) {
-            $actual = (Get-FileHash (Join-Path "build_models" $model.file) -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($actual -ne $model.sha) { throw "ABPN SHA-256 mismatch for $($model.file): $actual" }
-          }
       - name: Package
         shell: pwsh
         run: |
