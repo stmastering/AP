@@ -56,9 +56,7 @@ from humanpro.portrait_ai import (
 )
 from humanpro.tone_engine import (
     apply_white_balance,
-    estimate_auto_temperature,
     apply_face_white_balance,
-    estimate_face_auto_temperature,
 )
 
 PREVIEW_MAX_EDGE = 1536  # keep interactive preview memory bounded; exports remain full resolution
