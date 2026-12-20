@@ -1,4 +1,6 @@
-//! Pixel-buffer contracts. Color metadata and algorithms follow in later stages.
+//! Pixel buffers and image I/O. Color-managed transforms are implemented in a later stage.
+mod io;
+pub use io::{decode_bytes, decode_path, encode_path, DecodedImage, ImageIoError, ImageMetadata};
 use thiserror::Error;
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ImagingError {
