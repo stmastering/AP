@@ -6,9 +6,9 @@ import os
 import sys
 import tempfile
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
-from typing import Callable
 
 MODEL_DIR = Path(os.environ["HUMANPRO_MODEL_DIR"]) if os.environ.get("HUMANPRO_MODEL_DIR") else None
 _MODEL_LOCK = Lock()
