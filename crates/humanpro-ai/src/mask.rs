@@ -83,15 +83,15 @@ pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u
 pub fn build_skin_mask(labels:&LabelMap,extra_protected:Option<&[u8]>,guard_radius:u32,feather_sigma:f32)->Result<Vec<u8>,MaskError>{
  let n=labels.labels.len();
  if extra_protected.is_some_and(|m|m.len()!=n){return Err(MaskError::InvalidBufferLength);}
- let mut alpha=vec![0u8;n];let mut protected=vec![0u8;n];
+ let mut alpha=vec![0.0f32;n];let mut protected=vec![0u8;n];
  for(i,&class)in labels.labels.iter().enumerate(){
-  alpha[i]=if BISENET_SKIN_CLASSES.contains(&class){255}else if BISENET_EAR_CLASSES.contains(&class){71}else{0};
+  alpha[i]=if BISENET_SKIN_CLASSES.contains(&class){1.0}else if BISENET_EAR_CLASSES.contains(&class){0.28}else{0.0};
   protected[i]=u8::from(BISENET_PROTECTED_CLASSES.contains(&class)||extra_protected.is_some_and(|m|m[i]>0));
  }
  if guard_radius>0{protected=dilate_binary(&protected,labels.width,labels.height,guard_radius)?;}
  let mut output=gaussian_blur(&alpha,labels.width,labels.height,feather_sigma)?;
- for(v,&guard)in output.iter_mut().zip(&protected){if guard>0{*v=0;}}
- Ok(output)
+ for(v,&guard)in output.iter_mut().zip(&protected){if guard>0{*v=0.0;}}
+ Ok(output.into_iter().map(|v|(v.clamp(0.0,1.0)*255.0).round() as u8).collect())
 }
 fn dilate_binary(src:&[u8],width:u32,height:u32,radius:u32)->Result<Vec<u8>,MaskError>{
  let mut dst=vec![0u8;src.len()];let r=radius as i32;
@@ -119,19 +119,19 @@ fn reflect101(index:i32,length:i32)->usize{
  }
  i as usize
 }
-fn gaussian_blur(src:&[u8],width:u32,height:u32,sigma:f32)->Result<Vec<u8>,MaskError>{
+fn gaussian_blur(src:&[f32],width:u32,height:u32,sigma:f32)->Result<Vec<f32>,MaskError>{
  if !sigma.is_finite()||sigma<=0.0{return Ok(src.to_vec());}
  let radius=(sigma*3.0).ceil().max(1.0) as i32;
  let mut kernel:Vec<f32>=(-radius..=radius).map(|i|(-0.5*(i as f32/sigma).powi(2)).exp()).collect();
  let sum:f32=kernel.iter().sum();for k in &mut kernel{*k/=sum;}
  let(w,h)=(width as usize,height as usize);let mut horizontal=vec![0.0f32;src.len()];
  for y in 0..h{for x in 0..w{let mut v=0.0;for(k,weight)in kernel.iter().enumerate(){
-  let sx=reflect101(x as i32+k as i32-radius,width as i32);v+=src[y*w+sx]as f32*weight;
+  let sx=reflect101(x as i32+k as i32-radius,width as i32);v+=src[y*w+sx]*weight;
  }horizontal[y*w+x]=v;}}
- let mut out=vec![0u8;src.len()];
+ let mut out=vec![0.0f32;src.len()];
  for y in 0..h{for x in 0..w{let mut v=0.0;for(k,weight)in kernel.iter().enumerate(){
   let sy=reflect101(y as i32+k as i32-radius,height as i32);v+=horizontal[sy*w+x]*weight;
- }out[y*w+x]=v.round().clamp(0.0,255.0)as u8;}}
+ }out[y*w+x]=v;}}
  Ok(out)
 }
 #[cfg(test)]
