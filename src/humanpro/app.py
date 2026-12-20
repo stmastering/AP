@@ -1028,6 +1028,8 @@ class HumanProWindow(QMainWindow):
         self.preset_combo.setEnabled(False)
         self.lut_strength.setEnabled(False)
         self.auto_tone_button.setEnabled(False)
+        for tone_slider in (self.exposure_slider, self.highlights_slider, self.shadows_slider, self.contrast_slider):
+            tone_slider.setEnabled(False)
         self.preview_mask = None
         self.preview_boxes = []
         self.preview_smooth = None
@@ -1432,6 +1434,8 @@ class HumanProWindow(QMainWindow):
         self.lut_strength.setEnabled(True)
         self.lut_mode_combo.setEnabled(True)
         self.auto_tone_button.setEnabled(True)
+        for tone_slider in (self.exposure_slider, self.highlights_slider, self.shadows_slider, self.contrast_slider):
+            tone_slider.setEnabled(True)
         self.render()
         self.current_preview_cache_key = self._preview_cache_key(path)
         self.queue.set_photo_progress(str(path), -1)
@@ -2172,6 +2176,9 @@ class HumanProWindow(QMainWindow):
         self.strength.setEnabled(False)
         self.lut_strength.setEnabled(False)
         self.ai_toggle.setEnabled(False)
+        self.auto_tone_button.setEnabled(False)
+        for tone_slider in (self.exposure_slider, self.highlights_slider, self.shadows_slider, self.contrast_slider):
+            tone_slider.setEnabled(False)
         self.status.setText("Экспорт исходного разрешения в фоновом потоке…")
         self.export_worker = ExportWorker(
             self.original,
@@ -2213,6 +2220,8 @@ class HumanProWindow(QMainWindow):
         self.lut_strength.setEnabled(True)
         self.lut_mode_combo.setEnabled(self.original is not None)
         self.auto_tone_button.setEnabled(self.original is not None)
+        for tone_slider in (self.exposure_slider, self.highlights_slider, self.shadows_slider, self.contrast_slider):
+            tone_slider.setEnabled(self.original is not None)
         self._update_run_state()
 
     def _export_succeeded(self, message: str) -> None:
