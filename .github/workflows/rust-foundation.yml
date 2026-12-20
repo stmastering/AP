@@ -111,13 +111,15 @@ jobs:
 
           Known limitations of this Rust preview:
           - Texture, Clarity and Dehaze controls are not yet implemented.
-          - AI face detection, skin retouch and blemish removal are not connected
-            to an inference runtime; model weights are not bundled.
+          - The four pinned AI model files are downloaded on first launch to
+            %LOCALAPPDATA%\\HumanPro\\models and SHA-256 verified.
+          - AI inference is not yet connected to the editor controls; model
+            download is implemented, but does not itself enable AI retouch.
           - RAW decoding, LUT application, batch processing, project history and
             a multi-image filmstrip are not yet integrated into the UI.
           - Preview rendering currently runs synchronously on the UI thread.
           - CI checks compilation and PE architecture, but does not launch-test
-            the interactive GUI.
+            the interactive GUI. First-run model download requires HTTPS access.
 
           Windows x64 is required. If startup fails, send the exact Windows
           error text and your Windows version.
