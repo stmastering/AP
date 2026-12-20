@@ -184,8 +184,8 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                 let base_bgr = smoothed_bgr.clone();
                 let repaired_bgr = telea_fill(&base_bgr, &binary, side)?;
                 let soft = gaussian_blur(&soft, side, side, 1.0);
-                for i in 0..soft.len() {
-                    let alpha = soft[i] * amount;
+                for (i, &soft_value) in soft.iter().enumerate() {
+                    let alpha = soft_value * amount;
                     for c in 0..3 {
                         let index = i * 3 + c;
                         let base = base_bgr[index] as f32;
