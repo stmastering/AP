@@ -48,7 +48,7 @@ from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
-from humanpro.model_manager import download_asset, ensure_required_models
+from humanpro.model_manager import download_asset
 from humanpro.onnx_runtime import runtime_diagnostics
 from humanpro.session_cache import SessionPreviewCache
 from humanpro.portrait_ai import (
@@ -2309,7 +2309,7 @@ class HumanProWindow(QMainWindow):
 
 
 def _face_runtime_self_test() -> int:
-    """Load the bundled face model and run a synthetic, photo-free inference probe."""
+    """Load the downloaded face model and run a synthetic, photo-free inference probe."""
     report = Path(
         os.environ.get(
             "HUMANPRO_SELF_TEST_REPORT",
