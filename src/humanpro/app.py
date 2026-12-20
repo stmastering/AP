@@ -1749,7 +1749,11 @@ class HumanProWindow(QMainWindow):
         self.lut_strength.setEnabled(not busy and self.original is not None)
         self.lut_mode_combo.setEnabled(not busy and self.original is not None)
         self.auto_tone_button.setEnabled(not busy and self.original is not None)
-        self.auto_tone_button.setEnabled(not busy and self.original is not None)
+        for tone_slider in (
+            self.exposure_slider, self.highlights_slider,
+            self.shadows_slider, self.contrast_slider,
+        ):
+            tone_slider.setEnabled(not busy and self.original is not None)
         self.run_button.setEnabled(
             not busy and self._checked_photo_count() > 0 and self.output_dir is not None
         )
