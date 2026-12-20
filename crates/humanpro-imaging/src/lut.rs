@@ -98,7 +98,7 @@ impl Lut3D {
         }
         let at = |r: usize, g: usize, b: usize| self.entries[(b * self.size + g) * self.size + r];
         let mut result = [0.0; 3];
-        for channel in 0..3 {
+        for (channel, value) in result.iter_mut().enumerate() {
             let c000 = at(lo[0], lo[1], lo[2])[channel];
             let c100 = at(hi[0], lo[1], lo[2])[channel];
             let c010 = at(lo[0], hi[1], lo[2])[channel];
@@ -113,7 +113,7 @@ impl Lut3D {
             let x11 = c011 + (c111 - c011) * t[0];
             let y0 = x00 + (x10 - x00) * t[1];
             let y1 = x01 + (x11 - x01) * t[1];
-            result[channel] = y0 + (y1 - y0) * t[2];
+            *value = y0 + (y1 - y0) * t[2];
         }
         result
     }
