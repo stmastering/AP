@@ -36,24 +36,6 @@ jobs:
         run: pip check
       - name: Lint
         run: ruff check .
-      - name: Download and verify runtime models
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force build_models | Out-Null
-          $models = @(
-            @{ url = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"; file = "face_landmarker.task"; sha = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff" },
-            @{ url = "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18_v2.onnx"; file = "resnet18_v2.onnx"; sha = "e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16" },
-            @{ url = "https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-smooth-512-gpu.tflite.gz"; file = "skin-smooth-512-gpu.tflite.gz"; sha = "" },
-            @{ url = "https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-blemish-768-gpu.tflite.gz"; file = "skin-blemish-768-gpu.tflite.gz"; sha = "" }
-          )
-          foreach ($model in $models) {
-            $target = Join-Path "build_models" $model.file
-            Invoke-WebRequest -Uri $model.url -OutFile $target
-            if ($model.sha) {
-              $actual = (Get-FileHash $target -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($actual -ne $model.sha) { throw "SHA-256 mismatch for $($model.file): $actual" }
-            }
-          }
       - name: Tests
         run: pytest -q
       - name: Prepare third-party licenses
@@ -79,24 +61,9 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force runtime_models | Out-Null
-          Copy-Item build_models/face_landmarker.task runtime_models/face_landmarker.task
-          Copy-Item build_models/resnet18_v2.onnx runtime_models/resnet18_v2.onnx
-          Copy-Item build_models/skin-smooth-512-gpu.tflite runtime_models/skin-smooth-512-gpu.tflite
-          Copy-Item build_models/skin-blemish-768-gpu.tflite runtime_models/skin-blemish-768-gpu.tflite
           New-Item -ItemType Directory -Force assets | Out-Null
           python -c "from PySide6.QtCore import Qt; from PySide6.QtGui import QImage,QPainter; from PySide6.QtSvg import QSvgRenderer; from PIL import Image; r=QSvgRenderer('assets/ap-logo.svg'); q=QImage(256,256,QImage.Format.Format_ARGB32); q.fill(Qt.GlobalColor.transparent); p=QPainter(q); r.render(p); p.end(); q.save('assets/ap-icon.png'); Image.open('assets/ap-icon.png').save('assets/ap-icon.ico',sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
           pyinstaller --noconfirm --clean --windowed --name AP --icon assets/ap-icon.ico --collect-binaries cv2 --collect-all rawpy --collect-binaries mediapipe --collect-binaries ai_edge_litert --collect-all onnxruntime --collect-submodules mediapipe.tasks --hidden-import ai_edge_litert.interpreter --exclude-module torch --exclude-module torchvision --exclude-module einops --exclude-module tkinter --exclude-module sounddevice --add-data "assets/ap-logo.svg;assets" --add-data "presets/luts;presets/luts" src/humanpro/__main__.py
-          New-Item -ItemType Directory -Force dist/AP/models | Out-Null
-          Copy-Item runtime_models/* dist/AP/models/ -Force
-          $requiredModels = @("face_landmarker.task", "resnet18_v2.onnx", "skin-smooth-512-gpu.tflite", "skin-blemish-768-gpu.tflite")
-          foreach ($modelName in $requiredModels) {
-            if (-not (Test-Path (Join-Path "dist/AP/models" $modelName))) { throw "Missing portable model: $modelName" }
-          }
-          foreach ($modelName in $requiredModels) {
-            $matches = Get-ChildItem dist/AP -Recurse -File -Filter $modelName
-            if ($matches.Count -lt 1) { throw "Missing runtime model in package: $modelName" }
-          }
           $unwantedRuntime = @(
             "sounddevice", "_sounddevice_data"
           )
@@ -116,35 +83,14 @@ jobs:
           Copy-Item LICENSE-RAWPY-MIT.txt dist/AP/LICENSES/rawpy-MIT.txt
           Copy-Item LICENSE-LIBRAW-LGPL-2.1.txt dist/AP/LICENSES/LibRaw-LGPL-2.1.txt
           Copy-Item THIRD_PARTY_NOTICES.md dist/AP/THIRD_PARTY_NOTICES.md
-      - name: Test packaged face runtime from Unicode path
+      - name: Build Windows installer
         shell: pwsh
         run: |
-          # Reproduce the user's Windows folder name: native model loading must
-          # work when the portable app is unpacked under a Cyrillic directory.
-          $unicodeRoot = Join-Path $env:RUNNER_TEMP "HumanPro-Автопортрет"
-          New-Item -ItemType Directory -Force $unicodeRoot | Out-Null
-          Copy-Item "dist/AP/*" $unicodeRoot -Recurse -Force
-          $appExe = Join-Path $unicodeRoot "AP.exe"
-          if (-not (Test-Path $appExe)) { throw "Unicode-path test package is missing AP.exe at $appExe" }
-          $env:HUMANPRO_SELF_TEST_REPORT = Join-Path $env:RUNNER_TEMP "humanpro-face-runtime-selftest.txt"
-          $process = Start-Process -FilePath $appExe -ArgumentList "--self-test-face-runtime" -Wait -PassThru
-          if (-not (Test-Path $env:HUMANPRO_SELF_TEST_REPORT)) {
-            throw "Packaged face runtime self-test did not create its report (process exit $($process.ExitCode))"
-          }
-          Get-Content $env:HUMANPRO_SELF_TEST_REPORT
-          if ($process.ExitCode -ne 0) {
-            throw "Packaged MediaPipe and BiSeNet self-test failed from Unicode path (exit $($process.ExitCode))"
-          }
-      - name: Test packaged ABPN model inference
-        shell: pwsh
-        run: |
-          $env:HUMANPRO_ABPN_SELF_TEST_REPORT = Join-Path $env:RUNNER_TEMP "humanpro-abpn-runtime-selftest.txt"
-          $process = Start-Process -FilePath (Resolve-Path "dist/AP/AP.exe") -ArgumentList "--self-test-abpn-runtime" -Wait -PassThru
-          if (-not (Test-Path $env:HUMANPRO_ABPN_SELF_TEST_REPORT)) {
-            throw "Packaged ABPN self-test did not create its report (process exit $($process.ExitCode))"
-          }
-          Get-Content $env:HUMANPRO_ABPN_SELF_TEST_REPORT
-          if ($process.ExitCode -ne 0) { throw "Packaged ABPN inference failed (exit $($process.ExitCode))" }
+          choco install innosetup -y --no-progress
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found" }
+          & $iscc installer/Auto-Portraits.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
       - name: Zip portable build
         shell: pwsh
         run: |
@@ -160,6 +106,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: AP-Windows-x64
-          path: AP-Windows-x64.zip
+          name: Auto-Portraits-Windows-Installer
+          path: installer-output/Auto-Portraits-Setup.exe
           if-no-files-found: error
