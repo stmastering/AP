@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn uses_jpeg_thumbnail_for_nef_fixture_when_ci_path_is_set() {
-        let Ok(path) = std::env::var("HUMANPRO_RAW_NEFT_THUMBNAIL_TEST_IMAGE") else {
+        let Ok(path) = std::env::var("HUMANPRO_RAW_NEF_THUMBNAIL_TEST_IMAGE") else {
             return;
         };
         let path = Path::new(&path);
