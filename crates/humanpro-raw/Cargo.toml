@@ -9,4 +9,4 @@ humanpro-imaging = { path = "../humanpro-imaging" }
 thiserror.workspace = true
 
 [target.'cfg(target_env = "msvc")'.dependencies]
-rawlib = { git = "https://github.com/mtaech/rawlib", rev = "798f58d2718d9085ed1bbac284dd139641eee7ea" }
+rawlib = "0.7.1"
