@@ -1,0 +1,437 @@
+//! Native LiteRT execution for the two bundled ABPN TFLite models.
+use crate::{AiError, FaceBox, RetouchEngine};
+use inpaint::telea_inpaint;
+use litert::{
+    CompilationOptions, CompiledModel, ElementType, Environment, Model, TensorBuffer, TensorShape,
+};
+use ndarray::{Array2, Array3};
+use std::{path::Path, sync::Mutex};
+
+const SMOOTH_SHAPE: [i32; 4] = [1, 512, 512, 3];
+const BLEMISH_INPUT_SHAPE: [i32; 4] = [1, 768, 768, 3];
+const BLEMISH_OUTPUT_SHAPE: [i32; 4] = [1, 768, 768, 1];
+
+struct ModelStage {
+    compiled: CompiledModel,
+    inputs: Vec<TensorBuffer>,
+    outputs: Vec<TensorBuffer>,
+    input_len: usize,
+    output_len: usize,
+}
+
+impl ModelStage {
+    fn load(path: &Path, expected_input: &[i32], expected_output: &[i32]) -> Result<Self, AiError> {
+        let env = Environment::new()
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT environment: {e}")))?;
+        let model = Model::from_file(path)
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT model {}: {e}", path.display())))?;
+        let signature = model.signature(0)
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT signature: {e}")))?;
+        let input_count = signature.input_count()
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT input metadata: {e}")))?;
+        let output_count = signature.output_count()
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT output metadata: {e}")))?;
+        if input_count != 1 || output_count != 1 {
+            return Err(AiError::ModelUnavailable(format!(
+                "ABPN model must have exactly one input and output; got {input_count}/{output_count}"
+            )));
+        }
+        let input_shape = signature.input_shape(0)
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT input shape: {e}")))?;
+        let output_shape = signature.output_shape(0)
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT output shape: {e}")))?;
+        drop(signature);
+        validate_shape(&input_shape, expected_input, "input")?;
+        validate_shape(&output_shape, expected_output, "output")?;
+        let input_len = input_shape.num_elements();
+        let output_len = output_shape.num_elements();
+        let input = TensorBuffer::managed_host(&env, &input_shape)
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT input buffer: {e}")))?;
+        let output = TensorBuffer::managed_host(&env, &output_shape)
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT output buffer: {e}")))?;
+        let options = CompilationOptions::new()
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT compilation options: {e}")))?;
+        let compiled = CompiledModel::new(env, model, &options)
+            .map_err(|e| AiError::ModelUnavailable(format!("LiteRT model compilation: {e}")))?;
+        Ok(Self {
+            compiled,
+            inputs: vec![input],
+            outputs: vec![output],
+            input_len,
+            output_len,
+        })
+    }
+
+    fn run(&mut self, values: &[f32]) -> Result<Vec<f32>, AiError> {
+        if values.len() != self.input_len {
+            return Err(AiError::Inference(format!(
+                "ABPN input tensor length mismatch: {} != {}", values.len(), self.input_len
+            )));
+        }
+        {
+            let mut input = self.inputs[0].lock_for_write::<f32>()
+                .map_err(|e| AiError::Inference(format!("LiteRT input lock: {e}")))?;
+            input.copy_from_slice(values);
+        }
+        self.compiled.run(&mut self.inputs, &mut self.outputs)
+            .map_err(|e| AiError::Inference(format!("LiteRT inference: {e}")))?;
+        let output = self.outputs[0].lock_for_read::<f32>()
+            .map_err(|e| AiError::Inference(format!("LiteRT output lock: {e}")))?;
+        if output.len() != self.output_len || output.iter().any(|v| !v.is_finite()) {
+            return Err(AiError::Inference("ABPN returned invalid tensor data".into()));
+        }
+        Ok(output.to_vec())
+    }
+}
+
+fn validate_shape(shape: &TensorShape, expected: &[i32], kind: &str) -> Result<(), AiError> {
+    if shape.element_type != ElementType::Float32 || shape.dims != expected {
+        return Err(AiError::ModelUnavailable(format!(
+            "ABPN {kind} tensor contract mismatch: {:?}/{:?}; expected {:?}/Float32",
+            shape.dims, shape.element_type, expected
+        )));
+    }
+    Ok(())
+}
+
+struct AbpnModels {
+    smooth: ModelStage,
+    blemish: ModelStage,
+}
+
+pub struct LiteRtAbpnRetouchEngine {
+    models: Mutex<AbpnModels>,
+}
+
+impl LiteRtAbpnRetouchEngine {
+    pub fn load(
+        smooth_model: impl AsRef<Path>,
+        blemish_model: impl AsRef<Path>,
+    ) -> Result<Self, AiError> {
+        let smooth = ModelStage::load(smooth_model.as_ref(), &SMOOTH_SHAPE, &SMOOTH_SHAPE)?;
+        let blemish = ModelStage::load(
+            blemish_model.as_ref(), &BLEMISH_INPUT_SHAPE, &BLEMISH_OUTPUT_SHAPE,
+        )?;
+        Ok(Self { models: Mutex::new(AbpnModels { smooth, blemish }) })
+    }
+}
+
+impl RetouchEngine for LiteRtAbpnRetouchEngine {
+    fn retouch(
+        &self, bgr: &[u8], width: u32, height: u32, face_mask: &[u8],
+        face_boxes: &[FaceBox], strength: f32,
+    ) -> Result<Vec<u8>, AiError> {
+        let pixels = (width as usize).checked_mul(height as usize)
+            .ok_or_else(|| AiError::Inference("image dimensions overflow".into()))?;
+        if width == 0 || height == 0 || bgr.len() != pixels * 3 {
+            return Err(AiError::Inference("ABPN expects packed BGR8 input".into()));
+        }
+        if face_mask.len() != pixels {
+            return Err(AiError::Inference("ABPN face-mask dimensions mismatch".into()));
+        }
+        if !strength.is_finite() {
+            return Err(AiError::Inference("ABPN strength must be finite".into()));
+        }
+        let amount = strength.clamp(0.0, 1.0);
+        if amount <= 0.0 || face_boxes.is_empty() {
+            return Ok(bgr.to_vec());
+        }
+        let mut result = bgr.to_vec();
+        let mut models = self.models.lock()
+            .map_err(|_| AiError::Inference("ABPN model mutex poisoned".into()))?;
+
+        for face in face_boxes {
+            if ![face.left, face.top, face.right, face.bottom].iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let (x0, y0, x1, y1) = face.abpn_square_crop();
+            let side = usize::try_from(x1 - x0)
+                .map_err(|_| AiError::Inference("invalid ABPN crop size".into()))?;
+            if side == 0 || side > (width.max(height) as usize).saturating_mul(2) {
+                continue;
+            }
+            let crop_rgb = crop_replicate_bgr_to_rgb(bgr, width as usize, height as usize, x0, y0, side);
+            let input512 = resize_rgb_area(&crop_rgb, side, side, 512, 512);
+            let smooth_input = normalize_rgb(&input512);
+            let smooth_layer = models.smooth.run(&smooth_input)?;
+            let source512: Vec<f32> = input512.iter().map(|&v| v as f32 / 255.0).collect();
+            let mut smoothed512 = vec![0u8; source512.len()];
+            for i in 0..source512.len() {
+                let mg = ((smooth_layer[i] - 0.5) * amount + 0.5).clamp(0.0, 1.0);
+                let source = source512[i];
+                let value = ((1.0 - 2.0 * mg) * source * source + 2.0 * mg * source)
+                    .clamp(0.0, 1.0);
+                smoothed512[i] = (value * 255.0).round() as u8;
+            }
+            let mut smoothed_rgb = resize_rgb_cubic(&smoothed512, 512, 512, side, side);
+            let blemish_input_rgb = resize_rgb_area(&crop_rgb, side, side, 768, 768);
+            let blemish_input = normalize_rgb(&blemish_input_rgb);
+            let blemish_output = models.blemish.run(&blemish_input)?;
+            let probability = resize_plane_linear(&blemish_output, 768, 768, side, side);
+            let mut soft = vec![0.0f32; side * side];
+            let mut binary = vec![0.0f32; side * side];
+            for i in 0..soft.len() {
+                soft[i] = ((probability[i] - 0.35) / 0.15).clamp(0.0, 1.0);
+                binary[i] = if probability[i] > 0.35 { 1.0 } else { 0.0 };
+            }
+            if binary.iter().any(|&v| v > 0.0) {
+                smoothed_rgb = telea_fill(&smoothed_rgb, &binary, side)?;
+                let soft = gaussian_blur(&soft, side, side, 1.0);
+                for i in 0..soft.len() {
+                    let alpha = soft[i] * amount;
+                    for c in 0..3 {
+                        let index = i * 3 + c;
+                        let repaired = smoothed_rgb[index] as f32;
+                        let base = resize_rgb_cubic(&smoothed512, 512, 512, side, side)[index] as f32;
+                        smoothed_rgb[index] = (base * (1.0 - alpha) + repaired * alpha)
+                            .round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+
+            let dx0 = x0.max(0) as usize;
+            let dy0 = y0.max(0) as usize;
+            let dx1 = x1.min(width as i32).max(0) as usize;
+            let dy1 = y1.min(height as i32).max(0) as usize;
+            if dx1 <= dx0 || dy1 <= dy0 { continue; }
+            let pad_left = dx0 - x0.max(0) as usize;
+            let pad_top = dy0 - y0.max(0) as usize;
+            let src_x0 = dx0 as i32 - x0;
+            let src_y0 = dy0 as i32 - y0;
+            let region_width = dx1 - dx0;
+            let region_height = dy1 - dy0;
+            let alpha_region = crop_mask_region(face_mask, width as usize, dx0, dy0, region_width, region_height);
+            let alpha = gaussian_blur(&alpha_region, region_width, region_height, 1.2);
+            let _ = (pad_left, pad_top);
+            for y in 0..region_height {
+                for x in 0..region_width {
+                    let image_index = ((dy0 + y) * width as usize + dx0 + x) * 3;
+                    let crop_index = ((src_y0 as usize + y) * side + src_x0 as usize + x) * 3;
+                    let a = (alpha[y * region_width + x] * amount / 255.0).clamp(0.0, 1.0);
+                    for c in 0..3 {
+                        // Model crops are RGB; output document pixels are BGR.
+                        let generated = smoothed_rgb[crop_index + (2 - c)] as f32;
+                        let original = result[image_index + c] as f32;
+                        result[image_index + c] = (original * (1.0 - a) + generated * a)
+                            .round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+}
+
+fn crop_replicate_bgr_to_rgb(
+    bgr: &[u8], width: usize, height: usize, x0: i32, y0: i32, side: usize,
+) -> Vec<u8> {
+    let mut out = vec![0u8; side * side * 3];
+    for y in 0..side {
+        let sy = (y0 + y as i32).clamp(0, height as i32 - 1) as usize;
+        for x in 0..side {
+            let sx = (x0 + x as i32).clamp(0, width as i32 - 1) as usize;
+            let src = (sy * width + sx) * 3;
+            let dst = (y * side + x) * 3;
+            out[dst] = bgr[src + 2];
+            out[dst + 1] = bgr[src + 1];
+            out[dst + 2] = bgr[src];
+        }
+    }
+    out
+}
+
+fn normalize_rgb(rgb: &[u8]) -> Vec<f32> {
+    rgb.iter().map(|&v| v as f32 / 255.0).collect()
+}
+
+fn resize_rgb_area(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+    let mut out = vec![0u8; dw * dh * 3];
+    if sw <= dw && sh <= dh { return resize_rgb_linear(src, sw, sh, dw, dh); }
+    let sx = sw as f32 / dw as f32;
+    let sy = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let y0 = y as f32 * sy;
+        let y1 = (y + 1) as f32 * sy;
+        for x in 0..dw {
+            let x0 = x as f32 * sx;
+            let x1 = (x + 1) as f32 * sx;
+            let mut accum = [0.0f32; 3];
+            let mut total = 0.0f32;
+            for iy in y0.floor() as usize..(y1.ceil() as usize).min(sh) {
+                let wy = (y1.min((iy + 1) as f32) - y0.max(iy as f32)).max(0.0);
+                for ix in x0.floor() as usize..(x1.ceil() as usize).min(sw) {
+                    let wx = (x1.min((ix + 1) as f32) - x0.max(ix as f32)).max(0.0);
+                    let weight = wx * wy;
+                    let index = (iy * sw + ix) * 3;
+                    for c in 0..3 { accum[c] += src[index + c] as f32 * weight; }
+                    total += weight;
+                }
+            }
+            let dst = (y * dw + x) * 3;
+            for c in 0..3 { out[dst + c] = (accum[c] / total.max(1e-8)).round().clamp(0.0,255.0) as u8; }
+        }
+    }
+    out
+}
+
+fn resize_rgb_linear(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+    let mut out = vec![0u8; dw * dh * 3];
+    let sx = sw as f32 / dw as f32;
+    let sy = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let fy = (y as f32 + 0.5) * sy - 0.5;
+        let ybase = fy.floor() as isize;
+        let wy = fy - ybase as f32;
+        let y0 = ybase.clamp(0, sh as isize - 1) as usize;
+        let y1 = (ybase + 1).clamp(0, sh as isize - 1) as usize;
+        for x in 0..dw {
+            let fx = (x as f32 + 0.5) * sx - 0.5;
+            let xbase = fx.floor() as isize;
+            let wx = fx - xbase as f32;
+            let x0 = xbase.clamp(0, sw as isize - 1) as usize;
+            let x1 = (xbase + 1).clamp(0, sw as isize - 1) as usize;
+            for c in 0..3 {
+                let p00 = src[(y0 * sw + x0) * 3 + c] as f32;
+                let p01 = src[(y0 * sw + x1) * 3 + c] as f32;
+                let p10 = src[(y1 * sw + x0) * 3 + c] as f32;
+                let p11 = src[(y1 * sw + x1) * 3 + c] as f32;
+                let top = p00 + (p01 - p00) * wx;
+                let bottom = p10 + (p11 - p10) * wx;
+                out[(y * dw + x) * 3 + c] = (top + (bottom - top) * wy).round().clamp(0.0,255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn cubic_weight(x: f32) -> f32 {
+    let x = x.abs();
+    let a = -0.75f32;
+    if x <= 1.0 { (a + 2.0) * x.powi(3) - (a + 3.0) * x.powi(2) + 1.0 }
+    else if x < 2.0 { a * x.powi(3) - 5.0*a*x.powi(2) + 8.0*a*x - 4.0*a }
+    else { 0.0 }
+}
+
+fn resize_rgb_cubic(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+    let mut out = vec![0u8; dw * dh * 3];
+    let sx = sw as f32 / dw as f32;
+    let sy = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let fy = (y as f32 + 0.5) * sy - 0.5;
+        let by = fy.floor() as isize;
+        for x in 0..dw {
+            let fx = (x as f32 + 0.5) * sx - 0.5;
+            let bx = fx.floor() as isize;
+            let mut sums = [0.0f32; 3];
+            let mut total = 0.0f32;
+            for ky in -1..=2 {
+                let iy = (by + ky).clamp(0, sh as isize - 1) as usize;
+                let wy = cubic_weight(fy - (by + ky) as f32);
+                for kx in -1..=2 {
+                    let ix = (bx + kx).clamp(0, sw as isize - 1) as usize;
+                    let weight = wy * cubic_weight(fx - (bx + kx) as f32);
+                    let index = (iy * sw + ix) * 3;
+                    for c in 0..3 { sums[c] += src[index + c] as f32 * weight; }
+                    total += weight;
+                }
+            }
+            let dst = (y * dw + x) * 3;
+            for c in 0..3 { out[dst + c] = (sums[c] / total.max(1e-8)).round().clamp(0.0,255.0) as u8; }
+        }
+    }
+    out
+}
+
+fn resize_plane_linear(src: &[f32], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; dw * dh];
+    let sx = sw as f32 / dw as f32;
+    let sy = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let fy = (y as f32 + 0.5) * sy - 0.5;
+        let yb = fy.floor() as isize;
+        let wy = fy - yb as f32;
+        let y0 = yb.clamp(0, sh as isize - 1) as usize;
+        let y1 = (yb + 1).clamp(0, sh as isize - 1) as usize;
+        for x in 0..dw {
+            let fx = (x as f32 + 0.5) * sx - 0.5;
+            let xb = fx.floor() as isize;
+            let wx = fx - xb as f32;
+            let x0 = xb.clamp(0, sw as isize - 1) as usize;
+            let x1 = (xb + 1).clamp(0, sw as isize - 1) as usize;
+            let a = src[y0 * sw + x0] * (1.0 - wx) + src[y0 * sw + x1] * wx;
+            let b = src[y1 * sw + x0] * (1.0 - wx) + src[y1 * sw + x1] * wx;
+            out[y * dw + x] = a * (1.0 - wy) + b * wy;
+        }
+    }
+    out
+}
+
+fn gaussian_blur(src: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {
+    if sigma <= 0.0 || !sigma.is_finite() { return src.to_vec(); }
+    let radius = (sigma * 3.0).ceil() as isize;
+    let mut kernel: Vec<f32> = (-radius..=radius).map(|i| (-0.5*(i as f32/sigma).powi(2)).exp()).collect();
+    let sum: f32 = kernel.iter().sum();
+    for k in &mut kernel { *k /= sum; }
+    let mut horizontal = vec![0.0f32; src.len()];
+    for y in 0..height { for x in 0..width {
+        let mut value=0.0;
+        for (i,&w) in kernel.iter().enumerate() {
+            let sx=(x as isize+i as isize-radius).clamp(0,width as isize-1) as usize;
+            value+=src[y*width+sx]*w;
+        }
+        horizontal[y*width+x]=value;
+    }}
+    let mut output=vec![0.0f32;src.len()];
+    for y in 0..height { for x in 0..width {
+        let mut value=0.0;
+        for (i,&w) in kernel.iter().enumerate() {
+            let sy=(y as isize+i as isize-radius).clamp(0,height as isize-1) as usize;
+            value+=horizontal[sy*width+x]*w;
+        }
+        output[y*width+x]=value;
+    }}
+    output
+}
+
+fn telea_fill(rgb: &[u8], mask: &[f32], side: usize) -> Result<Vec<u8>, AiError> {
+    let image = Array3::from_shape_vec(
+        (side, side, 3), rgb.iter().map(|&v| v as f32).collect(),
+    ).map_err(|e| AiError::Inference(format!("Telea image array: {e}")))?;
+    let mask = Array2::from_shape_vec((side, side), mask.to_vec())
+        .map_err(|e| AiError::Inference(format!("Telea mask array: {e}")))?;
+    let mut image = image;
+    telea_inpaint(&mut image.view_mut(), &mask.view(), 3)
+        .map_err(|e| AiError::Inference(format!("Telea inpainting: {e}")))?;
+    Ok(image.iter().map(|&v| v.round().clamp(0.0,255.0) as u8).collect())
+}
+
+fn crop_mask_region(
+    mask: &[u8], image_width: usize, x: usize, y: usize, width: usize, height: usize,
+) -> Vec<f32> {
+    let mut out = vec![0.0f32; width * height];
+    for row in 0..height {
+        let src = (y + row) * image_width + x;
+        for col in 0..width { out[row * width + col] = mask[src + col] as f32; }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constant_rgb_resizing_is_stable() {
+        let source = vec![90u8; 8 * 8 * 3];
+        let reduced = resize_rgb_area(&source, 8, 8, 4, 4);
+        let enlarged = resize_rgb_cubic(&reduced, 4, 4, 16, 16);
+        assert!(enlarged.iter().all(|&v| v == 90));
+    }
+
+    #[test]
+    fn gaussian_blur_preserves_constant_plane() {
+        let source = vec![0.4f32; 25];
+        let blurred = gaussian_blur(&source, 5, 5, 1.2);
+        assert!(blurred.iter().all(|v| (*v - 0.4).abs() < 1e-5));
+    }
+}

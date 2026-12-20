@@ -11,6 +11,7 @@ thiserror.workspace = true
 default = []
 mediapipe-runtime = ["dep:mediapipe"]
 onnx-runtime = ["dep:ort", "dep:ndarray"]
+litert-runtime = ["dep:litert", "dep:inpaint", "dep:ndarray"]
 
 [dependencies.mediapipe]
 version = "0.1.0"
@@ -25,4 +26,12 @@ optional = true
 
 [dependencies.ndarray]
 version = "0.17"
+optional = true
+
+[dependencies.litert]
+version = "=0.2.1"
+optional = true
+
+[dependencies.inpaint]
+version = "0.1.7"
 optional = true
