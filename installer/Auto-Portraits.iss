@@ -1,5 +1,5 @@
 [Setup]
-AppId={{A4E8C3D2-4F4A-4C8D-9B72-AP20260001}
+AppId={{A4E8C3D2-4F4A-4C8D-9B72-A02026000001}
 AppName=Auto-Portraits
 AppVersion=1.0.0
 AppPublisher=Auto-Portraits
@@ -7,7 +7,7 @@ DefaultDirName={localappdata}\Programs\Auto-Portraits
 DefaultGroupName=Auto-Portraits
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputDir=installer-output
+OutputDir=..\installer-output
 OutputBaseFilename=Auto-Portraits-Setup
 Compression=lzma2/max
 SolidCompression=yes
