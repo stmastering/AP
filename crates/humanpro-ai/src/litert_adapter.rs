@@ -620,6 +620,65 @@ mod tests {
     }
 
     #[test]
+    fn resize_rgb_linear_matches_opencv_golden_fixture_with_one_level_tolerance() {
+        let mut source = Vec::with_capacity(4 * 3 * 3);
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                source.extend_from_slice(&[
+                    x * 47 + y * 19 + 3,
+                    x * 13 + y * 61 + 7,
+                    x * 29 + y * 37 + 11,
+                ]);
+            }
+        }
+        let expected: [u8; 105] = [
+            3,7,11, 20,12,21, 47,19,38, 73,26,54, 100,34,71, 127,41,88, 144,46,98,
+            11,31,26, 27,36,36, 54,43,53, 81,51,69, 108,58,86, 135,66,102, 151,70,113,
+            22,68,48, 39,73,58, 66,80,75, 93,88,92, 119,95,108, 146,102,125, 163,107,135,
+            33,104,70, 50,109,80, 77,117,97, 104,124,114, 131,131,130, 157,139,147, 174,144,157,
+            41,129,85, 58,134,95, 84,141,112, 111,148,128, 138,156,145, 165,163,162, 182,168,172,
+        ];
+        let actual = resize_rgb_linear(&source, 4, 3, 7, 5);
+        let max_difference = actual.iter().zip(expected).map(|(&a, b)| a.abs_diff(b)).max().unwrap_or(0);
+        assert!(max_difference <= 1, "INTER_LINEAR differs from OpenCV by {max_difference} levels");
+    }
+
+    #[test]
+    fn resize_rgb_area_matches_opencv_golden_fixture() {
+        let mut source = Vec::with_capacity(4 * 3 * 3);
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                source.extend_from_slice(&[
+                    x * 47 + y * 19 + 3,
+                    x * 13 + y * 61 + 7,
+                    x * 29 + y * 37 + 11,
+                ]);
+            }
+        }
+        let expected = [33, 34, 38, 127, 60, 96, 58, 115, 87, 152, 141, 145];
+        assert_eq!(resize_rgb_area(&source, 4, 3, 2, 2), expected);
+    }
+
+    #[test]
+    fn resize_plane_linear_matches_opencv_float_golden_fixture() {
+        let source = [
+            0.0, 0.2, 0.8, 1.0,
+            0.1, 0.4, 0.6, 0.9,
+            0.3, 0.5, 0.7, 1.0,
+        ];
+        let expected = [
+            0.0, 0.071428575, 0.18571429, 0.5, 0.81428576, 0.9285714, 1.0,
+            0.04, 0.12571429, 0.26285714, 0.5, 0.7371429, 0.8742857, 0.96,
+            0.1, 0.20714286, 0.37857142, 0.5, 0.6214286, 0.7928571, 0.9,
+            0.22, 0.3057143, 0.44285715, 0.56, 0.6814286, 0.8528571, 0.96,
+            0.3, 0.37142858, 0.4857143, 0.6, 0.7214286, 0.89285713, 1.0,
+        ];
+        let actual = resize_plane_linear(&source, 4, 3, 7, 5);
+        let max_difference = actual.iter().zip(expected).map(|(&a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max_difference <= 1e-5, "float INTER_LINEAR differs from OpenCV by {max_difference}");
+    }
+
+    #[test]
     fn gaussian_blur_preserves_constant_plane() {
         let source = vec![0.4f32; 25];
         let blurred = gaussian_blur(&source, 5, 5, 1.2);
