@@ -54,10 +54,10 @@ impl FaceBox {
     /// Legacy ABPN crop: 1.55x face width, 1.72x height and +12% y shift.
     pub fn abpn_square_crop(self)->(i32,i32,i32,i32) {
         let fw=(self.right-self.left).max(2.0); let fh=(self.bottom-self.top).max(2.0);
-        let side=(fw*1.55).max(fh*1.72).max(8.0).round() as i32;
+        let side=(fw*1.55).max(fh*1.72).max(8.0).round_ties_even() as i32;
         let cx=(self.left+self.right)*0.5; let cy=(self.top+self.bottom)*0.5+fh*0.12;
-        let x0=(cx-side as f32*0.5).round() as i32;
-        let y0=(cy-side as f32*0.5).round() as i32;
+        let x0=(cx-side as f32*0.5).round_ties_even() as i32;
+        let y0=(cy-side as f32*0.5).round_ties_even() as i32;
         (x0,y0,x0+side,y0+side)
     }
 }
@@ -68,11 +68,11 @@ pub struct FaceCropRect { pub x0: i32, pub y0: i32, pub x1: i32, pub y1: i32 }
 pub fn segmentation_crop(bounds: FaceBox) -> FaceCropRect {
     let fw=(bounds.right-bounds.left).max(2.0);
     let fh=(bounds.bottom-bounds.top).max(2.0);
-    let side=(fw*1.42).max(fh*1.58).max(2.0).round() as i32;
+    let side=(fw*1.42).max(fh*1.58).max(2.0).round_ties_even() as i32;
     let cx=(bounds.left+bounds.right)*0.5;
     let cy=(bounds.top+bounds.bottom)*0.5+fh*0.16;
-    let x0=(cx-side as f32*0.5).round() as i32;
-    let y0=(cy-side as f32*0.5).round() as i32;
+    let x0=(cx-side as f32*0.5).round_ties_even() as i32;
+    let y0=(cy-side as f32*0.5).round_ties_even() as i32;
     FaceCropRect{x0,y0,x1:x0+side,y1:y0+side}
 }
 
@@ -90,8 +90,8 @@ impl FaceLandmarks {
         FEATURE_LANDMARKS.iter().filter_map(|indices| {
             indices.iter().map(|&index| self.points.get(index)).collect::<Option<Vec<_>>>().map(|points| {
                 points.into_iter().map(|p| (
-                    (p.x*image_width as f32-crop.x0 as f32).round() as i32,
-                    (p.y*image_height as f32-crop.y0 as f32).round() as i32
+                    (p.x*image_width as f32-crop.x0 as f32) as i32,
+                    (p.y*image_height as f32-crop.y0 as f32) as i32
                 )).collect()
             })
         }).collect()
