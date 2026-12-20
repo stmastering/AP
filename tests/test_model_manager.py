@@ -78,15 +78,28 @@ def test_rejects_signature_outside_header_window(tmp_path: Path) -> None:
 
 
 
-def test_missing_model_fails_without_creating_cache_or_downloading(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError, match="Скачивание отключено"):
+def test_missing_model_attempts_download_and_cleans_partial_file(tmp_path: Path, monkeypatch) -> None:
+    import urllib.error
+
+    def unavailable(*args, **kwargs):
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr("humanpro.model_manager.urllib.request.urlopen", unavailable)
+    with pytest.raises(urllib.error.URLError):
         download_asset("face_landmarker", tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 
-def test_explicit_model_directory_is_used_without_fallback(tmp_path: Path) -> None:
+def test_explicit_model_directory_is_used_without_fallback(tmp_path: Path, monkeypatch) -> None:
+    import urllib.error
+
     expected = tmp_path / "face_landmarker.task"
     assert asset_path("face_landmarker", tmp_path) == expected
-    with pytest.raises(FileNotFoundError, match="face_landmarker.task"):
+
+    def unavailable(*args, **kwargs):
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr("humanpro.model_manager.urllib.request.urlopen", unavailable)
+    with pytest.raises(urllib.error.URLError):
         download_asset("face_landmarker", tmp_path)
     assert list(tmp_path.iterdir()) == []
