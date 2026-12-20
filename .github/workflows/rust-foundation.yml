@@ -121,8 +121,9 @@ jobs:
           - RAW decoding, LUT application, batch processing, project history and
             a multi-image filmstrip are not yet integrated into the UI.
           - Preview rendering currently runs synchronously on the UI thread.
-          - CI checks compilation and PE architecture, but does not launch-test
-            the interactive GUI. First-run model download requires HTTPS access.
+          - CI launches the packaged executable for a short startup smoke test;
+            it does not automate interactive editing. First-run model download
+            requires HTTPS access.
 
           Windows x64 is required. If startup fails, send the exact Windows
           error text and your Windows version.
