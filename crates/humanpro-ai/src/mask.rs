@@ -126,11 +126,11 @@ fn gaussian_blur(src:&[u8],width:u32,height:u32,sigma:f32)->Result<Vec<u8>,MaskE
  let sum:f32=kernel.iter().sum();for k in &mut kernel{*k/=sum;}
  let(w,h)=(width as usize,height as usize);let mut horizontal=vec![0.0f32;src.len()];
  for y in 0..h{for x in 0..w{let mut v=0.0;for(k,weight)in kernel.iter().enumerate(){
-  let sx=(x as i32+k as i32-radius).clamp(0,width as i32-1)as usize;v+=src[y*w+sx]as f32*weight;
+  let sx=reflect101(x as i32+k as i32-radius,width as i32);v+=src[y*w+sx]as f32*weight;
  }horizontal[y*w+x]=v;}}
  let mut out=vec![0u8;src.len()];
  for y in 0..h{for x in 0..w{let mut v=0.0;for(k,weight)in kernel.iter().enumerate(){
-  let sy=(y as i32+k as i32-radius).clamp(0,height as i32-1)as usize;v+=horizontal[sy*w+x]*weight;
+  let sy=reflect101(y as i32+k as i32-radius,height as i32);v+=horizontal[sy*w+x]*weight;
  }out[y*w+x]=v.round().clamp(0.0,255.0)as u8;}}
  Ok(out)
 }
