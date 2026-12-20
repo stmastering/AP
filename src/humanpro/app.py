@@ -735,6 +735,7 @@ class HumanProWindow(QMainWindow):
         self.apply_look_button.clicked.connect(self._apply_global_preset_to_checked)
         self.add_lut_button.clicked.connect(self.import_lut_dialog)
         self.preset_combo.setEnabled(False)
+        self.lut_mode_combo.setEnabled(False)
         self.preset_combo.currentIndexChanged.connect(self._preset_changed)
 
         self.open_button = QPushButton("Открыть фото")
@@ -1381,6 +1382,7 @@ class HumanProWindow(QMainWindow):
         self.preview.processed_border = False
         self.preset_combo.setEnabled(True)
         self.lut_strength.setEnabled(True)
+        self.lut_mode_combo.setEnabled(True)
         self.render()
         self.current_preview_cache_key = self._preview_cache_key(path)
         self.queue.set_photo_progress(str(path), -1)
@@ -1684,6 +1686,7 @@ class HumanProWindow(QMainWindow):
         self.queue.setEnabled(not busy)
         self.preset_combo.setEnabled(not busy and self.original is not None)
         self.lut_strength.setEnabled(not busy and self.original is not None)
+        self.lut_mode_combo.setEnabled(not busy and self.original is not None)
         self.run_button.setEnabled(
             not busy and self._checked_photo_count() > 0 and self.output_dir is not None
         )
@@ -2118,6 +2121,7 @@ class HumanProWindow(QMainWindow):
         self.strength.setEnabled(True)
         self.ai_toggle.setEnabled(bool(self.preview_boxes))
         self.lut_strength.setEnabled(True)
+        self.lut_mode_combo.setEnabled(self.original is not None)
         self._update_run_state()
 
     def _export_succeeded(self, message: str) -> None:
