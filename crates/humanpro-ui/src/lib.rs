@@ -176,7 +176,7 @@ fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
             + (edits.whites / 100.0 * 0.18 * highlight_weight.powi(2))
             + (edits.blacks / 100.0 * 0.18 * shadow_weight.powi(2));
         for channel in [&mut r, &mut g, &mut b] {
-            **channel = (((**channel - 0.5) * contrast + 0.5) + tone).clamp(0.0, 1.0);
+            *channel = (((*channel - 0.5) * contrast + 0.5) + tone).clamp(0.0, 1.0);
         }
         let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         let max = r.max(g).max(b);
