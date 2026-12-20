@@ -75,6 +75,14 @@ jobs:
         run: |
           $exe = Join-Path $env:GITHUB_WORKSPACE 'target\x86_64-pc-windows-msvc\release\humanpro-app.exe'
           if (!(Test-Path $exe)) { throw "Windows executable was not produced: $exe" }
+          # Verify the generated binary is a 64-bit Windows PE.
+          $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          $vswhere = Join-Path $programFilesX86 "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
+          $msvc = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $dumpbin = Join-Path $msvc.FullName "bin\Hostx64\x64\dumpbin.exe"
+          $headers = & $dumpbin /nologo /headers $exe
+          if ($LASTEXITCODE -ne 0 -or !($headers -match '8664 machine \(x64\)')) { throw "Executable is not a valid x64 Windows PE" }
           $bundle = Join-Path $env:RUNNER_TEMP 'HumanPro-Windows-preview'
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
@@ -92,16 +100,27 @@ jobs:
           @'
           HumanPro Windows preview (x64)
 
-          Start HumanPro.exe. No Rust toolchain is required.
-          This preview is built with the MSVC C runtime statically linked.
-          Keep all files in this folder together.
+          Start HumanPro.exe (or Start-HumanPro.bat). Keep the files together.
+          No Rust toolchain is required. The MSVC C runtime is statically linked.
 
-          This is an early Rust foundation build. It includes Lightroom XMP
-          preset import and Develop controls. Full photo loading, rendering,
-          and the complete portrait-retouch workflow are not integrated yet.
+          Included in this preview:
+          - Open JPEG, PNG, TIFF, BMP and WebP images.
+          - Live non-destructive exposure, contrast, tone and color adjustments.
+          - Import Lightroom / Camera Raw XMP develop presets.
+          - Export edited RGB images as JPEG, PNG or TIFF.
 
-          If Windows displays an error, please send the exact message and
-          your Windows version (10 or 11, 64-bit).
+          Known limitations of this Rust preview:
+          - Texture, Clarity and Dehaze controls are not yet implemented.
+          - AI face detection, skin retouch and blemish removal are not connected
+            to an inference runtime; model weights are not bundled.
+          - RAW decoding, LUT application, batch processing, project history and
+            a multi-image filmstrip are not yet integrated into the UI.
+          - Preview rendering currently runs synchronously on the UI thread.
+          - CI checks compilation and PE architecture, but does not launch-test
+            the interactive GUI.
+
+          Windows x64 is required. If startup fails, send the exact Windows
+          error text and your Windows version.
           '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
           @'
           @echo off
