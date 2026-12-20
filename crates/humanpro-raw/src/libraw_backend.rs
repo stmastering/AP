@@ -124,10 +124,10 @@ impl RawDecoder for LibRawDecoder {
     fn decode(&self, path: &Path, profile: RawOutputProfile) -> Result<PixelBuffer, RawError> {
         let mut context = LibRawContext::new()?;
         context.open(path)?;
-        if profile == RawOutputProfile::Srgb && prefers_embedded_jpeg_thumbnail(path) {
-            if let Some(thumbnail) = context.try_jpeg_thumbnail() {
-                return Ok(thumbnail);
-            }
+        if profile == RawOutputProfile::Srgb
+            && let Some(thumbnail) = context.try_jpeg_thumbnail().filter(|_| prefers_embedded_jpeg_thumbnail(path))
+        {
+            return Ok(thumbnail);
         }
         context.unpack()?;
         context.configure(profile);
