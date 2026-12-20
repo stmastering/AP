@@ -123,7 +123,8 @@ impl Lut3D {
         if !strength.is_finite() { return Err(LutError::InvalidStrength); }
         if pixels.channels != 3 && pixels.channels != 4 { return Err(LutError::UnsupportedPixels); }
         let strength = strength.clamp(0.0, 1.0);
-        for pixel in pixels.data.chunks_exact_mut(pixels.channels as usize) {
+        let channels = pixels.channels as usize;
+        for pixel in pixels.data.chunks_exact_mut(channels) {
             let input = [pixel[0] as f32 / 255.0, pixel[1] as f32 / 255.0, pixel[2] as f32 / 255.0];
             let output = self.sample(input);
             for c in 0..3 {
