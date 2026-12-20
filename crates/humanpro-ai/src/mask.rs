@@ -94,7 +94,9 @@ pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u
    }
   }
   intersections.sort_by(f64::total_cmp);
-  for pair in intersections.chunks_exact(2) {
+  let (pairs, remainder) = intersections.as_chunks::<2>();
+  debug_assert!(remainder.is_empty(), "closed polygon must have an even number of scanline crossings");
+  for pair in pairs {
    // OpenCV's integer scanline spans truncate both sorted intersections
    // toward the lower pixel coordinate; contour edges are drawn separately.
    let left=pair[0].floor() as i64;
@@ -211,7 +213,8 @@ mod tests{
  }
  #[test]
  fn polygon_rasterization_matches_opencv_golden_shapes(){
-  let fixtures:&[(&[(i32,i32)],&[u8])]=&[
+  type PolygonFixture<'a> = (&'a [(i32, i32)], &'a [u8]);
+  let fixtures: &[PolygonFixture<'_>] = &[
    (&[(1,1),(4,1),(4,4),(1,4)],&[
     0,0,0,0,0,0,0, 0,255,255,255,255,0,0,
     0,255,255,255,255,0,0, 0,255,255,255,255,0,0,
