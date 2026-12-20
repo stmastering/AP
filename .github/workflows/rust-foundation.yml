@@ -91,6 +91,9 @@ jobs:
           Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object {
             Copy-Item $_.FullName $bundle
           }
+          # Inspect direct PE imports so missing runtime DLLs are visible in CI logs.
+          & $dumpbin /nologo /dependents (Join-Path $bundle 'HumanPro.exe')
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect executable DLL dependencies" }
           # LiteRT is dynamically loaded by the optional AI runtime. Include its
           # actual runtime DLL (not just the MSVC import library used at link time).
           $liteRtDll = Join-Path $env:LOCALAPPDATA 'litert-sys\v0.10.2\x86_64-pc-windows-msvc\libLiteRt.dll'
@@ -129,6 +132,15 @@ jobs:
           cd /d "%~dp0"
           start "" "%~dp0HumanPro.exe"
           '@ | Set-Content -Encoding ascii (Join-Path $bundle 'Start-HumanPro.bat')
+          # Smoke-test the actual packaged executable from its final directory.
+          # A successful link/PE check alone does not catch missing DLLs or startup panics.
+          $process = Start-Process -FilePath (Join-Path $bundle 'HumanPro.exe') -WorkingDirectory $bundle -PassThru
+          Start-Sleep -Seconds 8
+          $process.Refresh()
+          if ($process.HasExited) {
+            throw "Packaged HumanPro.exe exited during startup (exit code $($process.ExitCode)); check the preceding dependency listing and application logs."
+          }
+          Stop-Process -Id $process.Id -Force
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview
         uses: actions/upload-artifact@v4
