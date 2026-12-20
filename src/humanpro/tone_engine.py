@@ -131,3 +131,98 @@ def estimate_face_auto_temperature(image: np.ndarray, mask: np.ndarray) -> int:
     if pixels.shape[0] < 32:
         raise ValueError("Not enough face pixels for automatic white balance")
     return estimate_auto_temperature(pixels.reshape(-1, 1, 3))
+
+
+def _srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
+    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+
+
+def _linear_to_srgb(rgb: np.ndarray) -> np.ndarray:
+    rgb = np.clip(rgb, 0.0, 1.0)
+    return np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1.0 / 2.4) - 0.055)
+
+
+def apply_tone_adjustments(
+    image: np.ndarray,
+    exposure: int = 0,
+    highlights: int = 0,
+    shadows: int = 0,
+    contrast: int = 0,
+) -> np.ndarray:
+    """Apply restrained global tone controls to an 8-bit BGR image.
+
+    Exposure is measured in tenths of an EV (-50..50 = -5..+5 EV).
+    Other controls use -100..100. Processing is performed in linear light
+    and quantised only once at the output.
+    """
+    if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError("Tone adjustments expect an 8-bit, three-channel BGR image")
+    exposure = int(np.clip(exposure, -50, 50))
+    highlights = int(np.clip(highlights, -100, 100))
+    shadows = int(np.clip(shadows, -100, 100))
+    contrast = int(np.clip(contrast, -100, 100))
+    if exposure == highlights == shadows == contrast == 0:
+        return image
+
+    rgb = image[..., ::-1].astype(np.float32) / 255.0
+    linear = _srgb_to_linear(rgb)
+    if exposure:
+        linear *= np.float32(2.0 ** (exposure / 10.0))
+
+    # Perceptual luminance drives smooth, overlapping tonal masks.
+    luminance = (
+        0.2126 * linear[..., 0]
+        + 0.7152 * linear[..., 1]
+        + 0.0722 * linear[..., 2]
+    )
+    shadow_mask = np.square(np.clip(1.0 - luminance, 0.0, 1.0))
+    highlight_mask = np.square(np.clip(luminance, 0.0, 1.0))
+
+    if shadows:
+        amount = np.float32(shadows / 100.0 * 0.55)
+        lift = np.maximum(0.0, 1.0 - linear)
+        linear += amount * shadow_mask[..., None] * lift
+    if highlights:
+        amount = np.float32(highlights / 100.0 * 0.55)
+        if highlights < 0:
+            linear *= 1.0 + amount * highlight_mask[..., None]
+        else:
+            linear += amount * highlight_mask[..., None] * (1.0 - linear)
+
+    if contrast:
+        factor = np.float32(1.0 + contrast / 100.0 * 0.65)
+        linear = (linear - 0.18) * factor + 0.18
+
+    result = _linear_to_srgb(linear)
+    return np.clip(np.rint(result * 255.0), 0, 255).astype(np.uint8)[..., ::-1].copy()
+
+
+def estimate_auto_tone(image: np.ndarray) -> tuple[int, int, int, int]:
+    """Estimate conservative per-image tone settings (exposure, highlights, shadows, contrast)."""
+    if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError("Auto Tone expects an 8-bit, three-channel BGR image")
+    step = max(1, max(image.shape[:2]) // 700)
+    sample = image[::step, ::step].astype(np.float32) / 255.0
+    rgb = sample[..., ::-1]
+    linear = _srgb_to_linear(rgb)
+    luminance = (
+        0.2126 * linear[..., 0]
+        + 0.7152 * linear[..., 1]
+        + 0.0722 * linear[..., 2]
+    )
+    valid = luminance[(luminance > 0.008) & (luminance < 0.985)]
+    if valid.size < 64:
+        valid = luminance.reshape(-1)
+    p10, p50, p90, p98 = np.percentile(valid, (10, 50, 90, 98))
+
+    # Aim for a moderate midtone level while protecting already-bright images.
+    ev = float(np.clip(np.log2(0.18 / max(float(p50), 1e-4)), -1.25, 1.25))
+    if p98 > 0.92:
+        ev = min(ev, float(np.log2(0.92 / max(float(p98), 1e-4))))
+    exposure = int(np.clip(np.rint(ev * 10), -15, 15))
+
+    shadow = int(np.clip(np.rint((0.16 - p10) * 150), 0, 45)) if p10 < 0.16 else 0
+    highlight = -int(np.clip(np.rint((p98 - 0.78) * 180), 0, 45)) if p98 > 0.78 else 0
+    spread = float(p90 - p10)
+    contrast = int(np.clip(np.rint((0.52 - spread) * 55), -15, 15))
+    return exposure, highlight, shadow, contrast
