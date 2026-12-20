@@ -6,3 +6,23 @@ rust-version.workspace = true
 license.workspace = true
 [dependencies]
 thiserror.workspace = true
+
+[features]
+default = []
+mediapipe-runtime = ["dep:mediapipe"]
+onnx-runtime = ["dep:ort", "dep:ndarray"]
+
+[dependencies.mediapipe]
+version = "0.1.0"
+default-features = false
+optional = true
+
+[dependencies.ort]
+version = "=2.0.0-rc.13"
+default-features = false
+features = ["std", "ndarray", "download-binaries", "copy-dylibs", "tls-rustls"]
+optional = true
+
+[dependencies.ndarray]
+version = "0.17"
+optional = true

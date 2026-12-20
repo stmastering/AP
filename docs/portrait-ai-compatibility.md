@@ -28,4 +28,5 @@ Python remains the executable reference. The current pipeline is MediaPipe Face 
 - Face geometry, source-coordinate tile mapping, greedy IoU de-duplication and both legacy crop geometries are represented as deterministic helpers.
 - BiSeNet class selection, ear alpha, guard dilation and feathering are represented as deterministic mask routines.
 - Landmark contour rasterization is available for eye/brow/lip protection.
-- Concrete MediaPipe, ONNX Runtime and LiteRT adapters and end-to-end parity tests remain required before this pipeline is considered ported.
+- Native MediaPipe and ONNX Runtime adapters are now present behind opt-in Cargo features.
+- LiteRT ABPN adapter, full tile scheduler and end-to-end golden tests remain required before AI parity is claimed.

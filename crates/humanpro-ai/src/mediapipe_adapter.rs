@@ -1,0 +1,49 @@
+//! Native MediaPipe Tasks C API adapter for the existing 478-point Face Landmarker.
+use crate::{AiError, FaceLandmarker as FaceLandmarkerContract, FaceLandmarks, NormalizedPoint};
+use mediapipe::{Confidence, FaceLandmarker as MpFaceLandmarker, Image, ModelSource, Size};
+use std::{num::NonZeroU32, path::Path, sync::Mutex};
+
+pub struct MediaPipeFaceLandmarker {
+    inner: Mutex<MpFaceLandmarker>,
+}
+
+impl MediaPipeFaceLandmarker {
+    pub fn load(model_path: impl AsRef<Path>) -> Result<Self, AiError> {
+        let detection = Confidence::new(0.18)
+            .map_err(|e| AiError::Inference(e.to_string()))?;
+        let presence = Confidence::new(0.18)
+            .map_err(|e| AiError::Inference(e.to_string()))?;
+        let faces = NonZeroU32::new(50).expect("50 is non-zero");
+        let landmarker = MpFaceLandmarker::builder(ModelSource::path(model_path.as_ref().to_path_buf()))
+            .num_faces(faces)
+            .min_face_detection_confidence(detection)
+            .min_face_presence_confidence(presence)
+            .build()
+            .map_err(|e| AiError::Inference(format!("MediaPipe initialization: {e}")))?;
+        Ok(Self { inner: Mutex::new(landmarker) })
+    }
+}
+
+impl FaceLandmarkerContract for MediaPipeFaceLandmarker {
+    fn detect(&self, rgb: &[u8], width: u32, height: u32) -> Result<Vec<FaceLandmarks>, AiError> {
+        let expected = (width as usize).checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(3))
+            .ok_or_else(|| AiError::Inference("RGB image dimensions overflow".into()))?;
+        if width == 0 || height == 0 || rgb.len() != expected {
+            return Err(AiError::Inference("MediaPipe expects a tightly packed RGB8 image".into()));
+        }
+        let image = Image::from_rgb(Size { width, height }, rgb)
+            .map_err(|e| AiError::Inference(format!("MediaPipe image creation: {e}")))?;
+        let mut landmarker = self.inner.lock()
+            .map_err(|_| AiError::Inference("MediaPipe session mutex poisoned".into()))?;
+        let result = landmarker.detect(&image)
+            .map_err(|e| AiError::Inference(format!("MediaPipe inference: {e}")))?;
+        Ok(result.landmarks.into_iter().map(|face| FaceLandmarks {
+            points: face.into_iter().map(|landmark| NormalizedPoint {
+                x: landmark.point.x(),
+                y: landmark.point.y(),
+                z: Some(landmark.point.z()),
+            }).collect(),
+        }).collect())
+    }
+}
