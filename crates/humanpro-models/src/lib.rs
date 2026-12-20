@@ -82,11 +82,11 @@ impl ModelBundle {
         if let Some(path) = env::var_os("HUMANPRO_MODEL_DIR") {
             roots.push(PathBuf::from(path));
         }
-        if let Ok(exe) = env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                roots.push(dir.join("models"));
-                roots.push(dir.join("_internal").join("models"));
-            }
+        if let Ok(exe) = env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            roots.push(dir.join("models"));
+            roots.push(dir.join("_internal").join("models"));
         }
         let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models");
         roots.push(source_root);
