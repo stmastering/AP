@@ -406,11 +406,11 @@ fn gaussian_blur(src: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f3
     output
 }
 
-fn telea_fill(rgb: &[u8], mask: &[f32], side: usize) -> Result<Vec<u8>, AiError> {
-    if rgb.len() != side * side * 3 || mask.len() != side * side {
+fn telea_fill(bgr: &[u8], mask: &[f32], side: usize) -> Result<Vec<u8>, AiError> {
+    if bgr.len() != side * side * 3 || mask.len() != side * side {
         return Err(AiError::Inference("Telea input dimensions do not match buffers".into()));
     }
-    let image = cv_core::Mat::from_vec(side as i32, side as i32, 3, rgb)
+    let image = cv_core::Mat::from_vec(side as i32, side as i32, 3, bgr)
         .map_err(|e| AiError::Inference(format!("Telea image matrix: {e}")))?;
     let binary_mask: Vec<u8> = mask.iter().map(|&value| if value > 0.0 { 255 } else { 0 }).collect();
     let mask = cv_core::Mat::from_vec(side as i32, side as i32, 1, &binary_mask)
@@ -515,6 +515,39 @@ mod tests {
             }
             assert_eq!(actual_defect, expected, "Telea mismatch for defect pixels {pixels:?}");
         }
+    }
+
+    #[test]
+    fn telea_fill_preserves_every_unmasked_bgr_pixel() {
+        let mut image = Vec::with_capacity(9 * 9 * 3);
+        for y in 0..9u8 {
+            for x in 0..9u8 {
+                image.extend_from_slice(&[x * 17 + y * 3, x * 5 + y * 19, x * 11 + y * 7]);
+            }
+        }
+        let mut mask = vec![0.0f32; 9 * 9];
+        for y in 2..7 {
+            for x in 3..6 {
+                mask[y * 9 + x] = 1.0;
+            }
+        }
+        let repaired = telea_fill(&image, &mask, 9).unwrap();
+        for pixel in 0..81 {
+            if mask[pixel] == 0.0 {
+                let start = pixel * 3;
+                assert_eq!(
+                    &repaired[start..start + 3],
+                    &image[start..start + 3],
+                    "Telea changed unmasked BGR pixel {pixel}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn telea_fill_rejects_mismatched_input_buffers() {
+        assert!(telea_fill(&[0; 9 * 9 * 3 - 1], &[0.0; 9 * 9], 9).is_err());
+        assert!(telea_fill(&[0; 9 * 9 * 3], &[0.0; 9 * 9 - 1], 9).is_err());
     }
 
     #[test]
