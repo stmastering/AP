@@ -1,69 +1,77 @@
-# AP
+# AP — Auto-Portraits
 
-AP is a local-first Windows portrait editor. Images are processed on the user's computer; the application does not upload photos.
+**AP** — локальный редактор портретов для Windows. Фотографии обрабатываются на компьютере пользователя и не отправляются на сервер.
 
-## Working application features
+## Скачать для Windows
 
-- Dark photo-editor workspace with a central preview, zoom/pan and before/after comparison.
-- Face detection and 478-point facial landmarks through MediaPipe Face Landmarker.
-- Face-aware smoothing through an editable soft mask. Eyes, eyebrows and lips are excluded from the smoothing region.
-- Alibaba DAMO ABPN skin retouching: learned smoothing at 512×512 plus learned blemish detection at 768×768; results are composited only through the existing AP skin mask.
-- Input formats: JPEG, TIFF, and Canon/Nikon RAW (`.CR2`, `.CR3`, `.NEF`, `.NRW`); RAW development uses LibRaw via rawpy; Fujifilm RAF uses its embedded camera JPEG preview.
-- Batch grid with asynchronous thumbnails (including RAW), file drop from Explorer, internal drag-reordering and sequential export.
-- Portrait and landscape thumbnails keep their natural orientation.
-- Full-resolution export from the original image, not from the display thumbnail.
+**[Открыть сборки Windows для ветки stable](https://github.com/stmastering/AP/actions/workflows/windows-build.yml?query=branch%3Astable)**
 
-## Processing limits
+1. Откройте последнюю успешную сборку **Windows build** со статусом зелёной галочки.
+2. Внизу страницы, в разделе **Artifacts**, скачайте **Auto-Portraits-Windows-Installer**.
+3. Распакуйте скачанный ZIP-архив и запустите **Auto-Portraits-Setup.exe**.
 
-AP uses the Alibaba DAMO ABPN blend-layer generator for skin smoothing and its companion neural blemish detector. Detected blemishes are filled with OpenCV Telea inpainting because the public LiteRT conversion does not include DAMO's original inpainting network. The final result is restricted by the existing AP BiSeNet skin mask; eyes, brows, lips and background are not processed. This is a research integration, not a claim of equivalence to FaceApp.
+Установщик предназначен для Windows и устанавливает приложение в профиль текущего пользователя — права администратора не нужны. Модели ИИ не включены в установщик: при первом запуске AP загрузит их автоматически. Для первой загрузки требуется подключение к интернету. После загрузки модели хранятся рядом с приложением и доступны для локальной работы.
 
-## ABPN retouch engine
+> Скачивайте сборку только из успешного запуска workflow для ветки **stable**. GitHub Actions хранит артефакты ограниченное время; если ссылка на старую сборку перестала работать, откройте последнюю успешную сборку.
 
-The application downloads two Apache-2.0 LiteRT assets on first launch from the published `ellyxeo/skin-retouch-gpu` conversion of Alibaba DAMO ABPN. Their decompressed TFLite bytes are checked against pinned SHA-256 hashes before use:
+## Возможности
 
-- `skin-smooth-512-gpu.tflite` — 512×512 RGB blend-layer generator.
-- `skin-blemish-768-gpu.tflite` — 768×768 RGB blemish-probability detector.
+- Рабочее пространство фоторедактора с тёмной темой, масштабированием, перемещением и сравнением до/после.
+- Детекция лица и 478 лицевых ориентиров через MediaPipe Face Landmarker.
+- Ретушь кожи с мягкой маской; глаза, брови и губы исключены из зоны сглаживания.
+- Пакетная обработка фотографий и последовательный экспорт.
+- Импорт фотографий перетаскиванием из Проводника.
+- Полноразмерный экспорт из исходного изображения.
+- Поддержка JPEG, TIFF, Canon/Nikon RAW (.CR2, .CR3, .NEF, .NRW); RAF использует встроенный JPEG-превью камеры.
+- Цветокоррекция через 3D LUT в формате .cube.
 
-The two model graphs run through LiteRT. The published package does not include the original inpainting network, so AP uses the neural detector to localize defects and OpenCV Telea as the fill stage. This is not presented as neural inpainting. GPU-delegate support is not assumed; unsupported systems use the LiteRT CPU interpreter.
+## Первый запуск и модели ИИ
 
-## Windows installer and runtime models
+При первом запуске программа загружает четыре закреплённых файла моделей в папку `models` рядом с `AP.exe`:
 
-The Windows installer is a per-user Inno Setup executable. It installs the application under `%LOCALAPPDATA%\\Programs\\Auto-Portraits` so the app can maintain its writable `models` subfolder without administrator permissions. No AI model weights are bundled in the installer. On the first launch, the application downloads four pinned assets over HTTPS into `models` beside `AP.exe`: Face Landmarker, BiSeNet face parsing, ABPN skin smoothing and ABPN blemish detection. Each downloaded model is verified against its pinned SHA-256 before it is atomically moved into place. A failed or interrupted download is not treated as an installed model; launch can be retried after network connectivity is restored. After successful setup, model inference runs locally and the models remain available offline.
+- Face Landmarker — ориентиры лица.
+- BiSeNet — маска лица и областей кожи.
+- ABPN — сглаживание кожи.
+- ABPN — обнаружение дефектов кожи.
 
-The CI workflow produces `Auto-Portraits-Setup.exe` as a Windows build artifact. The installer includes the application runtime, LUT presets and third-party notices, but not model weights.
+Файлы проверяются по SHA-256. При ошибке загрузки приложение сообщает о проблеме; после восстановления подключения запуск можно повторить. После загрузки обработка выполняется локально, без отправки фотографий в сеть.
 
-## Supplied archive review
+## Как работает ретушь
 
-The supplied model archive contains BlazeFace/FSSD detector variants, face-contour and selfie-segmentation files, and `retouch.tflite`. The latter exposes metadata names such as `image` and `inpainted_image`, so it is treated as an inpainting candidate, not as a skin-retouch model. Its exact model card, tensor contract and redistribution license are not verified; it is not loaded by the application.
+AP использует конвертацию Alibaba DAMO ABPN для генерации слоя сглаживания кожи и обнаружения дефектов. Заполнение обнаруженных дефектов выполняется OpenCV Telea inpainting: публичная LiteRT-конвертация не включает оригинальную сеть DAMO для inpainting. Результат ограничивается маской кожи AP BiSeNet. Это исследовательская интеграция, а не заявление об эквивалентности FaceApp.
 
-The supplied `Fac.rar` contains Android ELF `.so` native libraries. They cannot be used as Windows DLLs. No unverified weights or Android binaries are copied into the Windows package.
+GPU delegate не гарантируется на всех системах; при отсутствии поддержки используется LiteRT CPU interpreter.
 
-## Build and tests
+## Цветовые пресеты и LUT
+
+- Встроенные LUT находятся в `presets/luts/film_mono`, `presets/luts/wedding` и `presets/luts/individual`.
+- Группы в интерфейсе: **Film & Mono**, **Wedding** и **Отдельные пресеты**.
+- Кнопка **Добавить LUT** импортирует пользовательский 3D-файл `.cube`.
+- Предпросмотр, одиночный и пакетный экспорт используют один LUT-движок.
+- 3D LUT поддерживаются; 1D LUT отклоняются с понятным сообщением.
+
+## Ограничения и форматы
+
+Публичная LiteRT-конвертация ABPN не содержит оригинальную сеть inpainting. Поэтому AP использует нейросетевой детектор дефектов, а заполнение выполняет OpenCV Telea. Это не нейросетевой inpainting.
+
+RAF обрабатывается через встроенный JPEG-превью камеры. RAW-разработка для поддерживаемых Canon/Nikon форматов использует LibRaw через rawpy.
+
+## Сборка из исходников
+
+Требуется Python 3.11.
 
 ```powershell
 py -3.11 -m venv .venv
-.\\.venv\\Scripts\\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 pip install -e ".[dev,build]"
 ruff check .
 pytest -q
 ```
 
-See `models/manifest.yaml`, `THIRD_PARTY_NOTICES.md` and `docs/architecture.md`.
+Подробности: [архитектура](docs/architecture.md), [манифест моделей](models/manifest.yaml), [сторонние лицензии](THIRD_PARTY_NOTICES.md).
 
-## 3D LUT color presets
+## Сведения о проверенных сторонних файлах
 
-Color looks are applied through the native 3D `.cube` engine only. The color pipeline does not add grain, vignette, glow, blur, softness or other effects.
+В предоставленном архиве моделей присутствовали варианты BlazeFace/FSSD, файлы face-contour и selfie-segmentation, а также `retouch.tflite`. Метаданные последнего содержат имена `image` и `inpainted_image`; поэтому он рассматривается как кандидат на inpainting, а не как модель ретуши кожи. Его карточка модели, контракт тензоров и лицензия на распространение не подтверждены, поэтому приложение его не загружает.
 
-- Bundled LUTs are stored under `presets/luts/film_mono`, `presets/luts/wedding` and `presets/luts/individual`.
-- The color picker groups presets as **Film & Mono**, **Wedding** and **Отдельные пресеты**.
-- Use **Добавить LUT** to import a personal 3D `.cube` file. Imported files are validated and saved under the per-user HumanPro data directory.
-- Preview, single-photo export and batch export use the same LUT engine.
-- 3D LUTs are supported; 1D `.cube` LUTs are rejected with a clear error.
-
-
-## Editing interface
-
-- The top toolbar contains photo opening, single-photo export and batch export.
-- Retouch and color controls are grouped in a right-side editing panel.
-- AI face retouch starts only after the user presses **Запустить AI-ретушь**; the retouch amount is adjustable.
-- LUT intensity is independently adjustable. LUT preview and export remain available when face detection finds no face or face retouch is not run.
+Архив `Fac.rar` содержит Android ELF-библиотеки `.so`, которые нельзя использовать как DLL Windows. Непроверенные веса и Android-бинарники в Windows-пакет не включаются.
