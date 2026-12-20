@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pytest
 
@@ -75,3 +77,19 @@ def test_abpn_rejects_unexpected_tensor_shape():
     good = _FakeInterpreter((1,768,768,3),(1,768,768,1),0.0)
     with pytest.raises(RuntimeError,match="несовместимый вход"):
         ABPNRetouchEngine(smooth_interpreter=bad,blemish_interpreter=good)
+
+
+def test_abpn_serializes_concurrent_calls_on_shared_interpreters():
+    engine = _engine()
+    image = np.full((120, 120, 3), 90, dtype=np.uint8)
+    mask = np.full(image.shape[:2], 255, dtype=np.uint8)
+
+    def process(_):
+        return engine.retouch(image, mask, [(15, 15, 105, 105)], strength=0.8)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(process, range(2)))
+
+    assert len(results) == 2
+    assert all(result.shape == image.shape for result in results)
+    assert all(result.dtype == np.uint8 for result in results)
