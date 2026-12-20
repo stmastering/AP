@@ -711,11 +711,15 @@ mod tests {
         ];
         let amount = 0.75;
         let mut actual = original;
-        for pixel in 0..9 {
-            let a = alpha[pixel] * amount;
-            for channel in 0..3 {
-                let index = pixel * 3 + channel;
-                actual[index] = composite_channel(original[index], generated[index], a);
+        for (pixel, &alpha_value) in alpha.iter().enumerate() {
+            let a = alpha_value * amount;
+            let start = pixel * 3;
+            for ((output, &original_value), &generated_value) in actual[start..start + 3]
+                .iter_mut()
+                .zip(&original[start..start + 3])
+                .zip(&generated[start..start + 3])
+            {
+                *output = composite_channel(original_value, generated_value, a);
             }
         }
         let expected = [
