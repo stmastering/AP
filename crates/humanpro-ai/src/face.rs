@@ -11,7 +11,7 @@ pub enum DetectionPass { FullFrame, SmallFaceRecovery, Tile { x:u32, y:u32, widt
 
 pub fn tile_starts(length:u32,tile:u32,overlap:f32)->Vec<u32>{
  if length==0||tile==0{return Vec::new();} if length<=tile{return vec![0];}
- let step=((tile as f32*(1.0-overlap.clamp(0.0,0.95))).round()as u32).max(1);
+ let step=((tile as f32*(1.0-overlap.clamp(0.0,0.95))).round_ties_even() as u32).max(1);
  let mut starts=Vec::new();let mut pos=0u32;
  while pos.saturating_add(tile)<length{starts.push(pos);pos=pos.saturating_add(step);}
  let last=length-tile;if starts.last().copied()!=Some(last){starts.push(last);}starts
@@ -160,5 +160,14 @@ mod tests{
  #[test] fn abpn_crop_matches_legacy_geometry(){
   let b=FaceBox{left:100.0,top:100.0,right:200.0,bottom:220.0};
   let(x0,y0,x1,y1)=b.abpn_square_crop();assert_eq!(x1-x0,y1-y0);assert_eq!(x1-x0,206);
+ }
+
+ #[test]
+ fn python_pixel_rounding_and_landmark_truncation_are_preserved(){
+  assert_eq!(2.5f32.round_ties_even(),2.0);
+  assert_eq!(3.5f32.round_ties_even(),4.0);
+  let landmarks=FaceLandmarks{points:vec![NormalizedPoint{x:0.25,y:0.35,z:None};478]};
+  let polygons=landmarks.protected_feature_polygons(10,10,FaceCropRect{x0:0,y0:0,x1:10,y1:10});
+  assert_eq!(polygons[0][0],(2,3));
  }
 }

@@ -54,8 +54,8 @@ impl PortraitAiPipeline {
         let max_dim = width.max(height);
         let (frame, frame_width, frame_height) = if max_dim > MAX_DETECTION_FRAME_DIMENSION {
             let scale = MAX_DETECTION_FRAME_DIMENSION as f32 / max_dim as f32;
-            let w = (width as f32 * scale).round().max(1.0) as u32;
-            let h = (height as f32 * scale).round().max(1.0) as u32;
+            let w = (width as f32 * scale).round_ties_even().max(1.0) as u32;
+            let h = (height as f32 * scale).round_ties_even().max(1.0) as u32;
             (resize_image_area(&frame, w, h), w, h)
         } else {
             (frame, width, height)
@@ -170,7 +170,7 @@ fn resize_image_cubic(image: &RgbImage, width: u32, height: u32) -> RgbImage {
             let index = (y * dw + x) * 3;
             for channel in 0..3 {
                 output[index + channel] = (sums[channel] / total.max(1e-8))
-                    .round().clamp(0.0, 255.0) as u8;
+                    .round_ties_even().clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -206,7 +206,7 @@ fn resize_image_area(image: &RgbImage, width: u32, height: u32) -> RgbImage {
             let index = (y * dw + x) * 3;
             for channel in 0..3 {
                 output[index + channel] = (sums[channel] / total.max(1e-8))
-                    .round().clamp(0.0, 255.0) as u8;
+                    .round_ties_even().clamp(0.0, 255.0) as u8;
             }
         }
     }

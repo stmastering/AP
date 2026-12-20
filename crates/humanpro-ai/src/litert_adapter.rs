@@ -162,7 +162,7 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                 let source = source512[i];
                 let value = ((1.0 - 2.0 * mg) * source * source + 2.0 * mg * source)
                     .clamp(0.0, 1.0);
-                smoothed512[i] = (value * 255.0).round() as u8;
+                smoothed512[i] = (value * 255.0).round_ties_even() as u8;
             }
             let smoothed_rgb = resize_rgb_cubic(&smoothed512, 512, 512, side, side);
             let (rgb_pixels, rgb_remainder) = smoothed_rgb.as_chunks::<3>();
@@ -191,7 +191,7 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                         let base = base_bgr[index] as f32;
                         let repaired = repaired_bgr[index] as f32;
                         smoothed_bgr[index] = (base * (1.0 - alpha) + repaired * alpha)
-                            .round().clamp(0.0, 255.0) as u8;
+                            .clamp(0.0, 255.0) as u8;
                     }
                 }
             }
@@ -216,7 +216,7 @@ impl RetouchEngine for LiteRtAbpnRetouchEngine {
                         let generated = smoothed_bgr[crop_index + c] as f32;
                         let original = result[image_index + c] as f32;
                         result[image_index + c] = (original * (1.0 - a) + generated * a)
-                            .round().clamp(0.0, 255.0) as u8;
+                            .round_ties_even().clamp(0.0, 255.0) as u8;
                     }
                 }
             }
@@ -271,7 +271,7 @@ fn resize_rgb_area(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Ve
                 }
             }
             let dst = (y * dw + x) * 3;
-            for c in 0..3 { out[dst + c] = (accum[c] / total.max(1e-8)).round().clamp(0.0,255.0) as u8; }
+            for c in 0..3 { out[dst + c] = (accum[c] / total.max(1e-8)).round_ties_even().clamp(0.0,255.0) as u8; }
         }
     }
     out
@@ -300,7 +300,7 @@ fn resize_rgb_linear(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> 
                 let p11 = src[(y1 * sw + x1) * 3 + c] as f32;
                 let top = p00 + (p01 - p00) * wx;
                 let bottom = p10 + (p11 - p10) * wx;
-                out[(y * dw + x) * 3 + c] = (top + (bottom - top) * wy).round().clamp(0.0,255.0) as u8;
+                out[(y * dw + x) * 3 + c] = (top + (bottom - top) * wy).round_ties_even().clamp(0.0,255.0) as u8;
             }
         }
     }
@@ -339,7 +339,7 @@ fn resize_rgb_cubic(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> V
                 }
             }
             let dst = (y * dw + x) * 3;
-            for c in 0..3 { out[dst + c] = (sums[c] / total.max(1e-8)).round().clamp(0.0,255.0) as u8; }
+            for c in 0..3 { out[dst + c] = (sums[c] / total.max(1e-8)).round_ties_even().clamp(0.0,255.0) as u8; }
         }
     }
     out
@@ -415,7 +415,7 @@ fn telea_fill(rgb: &[u8], mask: &[f32], side: usize) -> Result<Vec<u8>, AiError>
     let mut image = image;
     telea_inpaint(&mut image.view_mut(), &mask.view(), 3)
         .map_err(|e| AiError::Inference(format!("Telea inpainting: {e}")))?;
-    Ok(image.iter().map(|&v| v.round().clamp(0.0,255.0) as u8).collect())
+    Ok(image.iter().map(|&v| v.round_ties_even().clamp(0.0,255.0) as u8).collect())
 }
 
 fn crop_mask_region(

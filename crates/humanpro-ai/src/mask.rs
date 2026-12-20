@@ -91,7 +91,7 @@ pub fn build_skin_mask(labels:&LabelMap,extra_protected:Option<&[u8]>,guard_radi
  if guard_radius>0{protected=dilate_binary(&protected,labels.width,labels.height,guard_radius)?;}
  let mut output=gaussian_blur(&alpha,labels.width,labels.height,feather_sigma)?;
  for(v,&guard)in output.iter_mut().zip(&protected){if guard>0{*v=0.0;}}
- Ok(output.into_iter().map(|v|(v.clamp(0.0,1.0)*255.0).round() as u8).collect())
+ Ok(output.into_iter().map(|v|(v.clamp(0.0,1.0)*255.0).round_ties_even() as u8).collect())
 }
 fn dilate_binary(src:&[u8],width:u32,height:u32,radius:u32)->Result<Vec<u8>,MaskError>{
  let mut dst=vec![0u8;src.len()];let r=radius as i32;
@@ -99,7 +99,7 @@ fn dilate_binary(src:&[u8],width:u32,height:u32,radius:u32)->Result<Vec<u8>,Mask
   let mut found=false;
   'neighbors:for dy in -r..=r{
    let ratio=(r*r-dy*dy).max(0)as f32/(r*r)as f32;
-   let dx_max=(r as f32*ratio.sqrt()).round()as i32;
+   let dx_max=(r as f32*ratio.sqrt()).round_ties_even() as i32;
    for dx in -dx_max..=dx_max{
     let nx=x+dx;let ny=y+dy;
     if nx>=0&&ny>=0&&nx<width as i32&&ny<height as i32&&src[ny as usize*width as usize+nx as usize]>0{

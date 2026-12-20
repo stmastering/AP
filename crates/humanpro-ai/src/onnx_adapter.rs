@@ -132,7 +132,7 @@ fn resize_rgb_linear(
                 let p11 = src[(y1 as usize * sw + x1 as usize) * 3 + c] as f32;
                 let top = p00 + (p01 - p00) * wx;
                 let bottom = p10 + (p11 - p10) * wx;
-                dst[(y * dst_width + x) * 3 + c] = (top + (bottom - top) * wy).round().clamp(0.0, 255.0) as u8;
+                dst[(y * dst_width + x) * 3 + c] = (top + (bottom - top) * wy).round_ties_even().clamp(0.0, 255.0) as u8;
             }
         }
     }
