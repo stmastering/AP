@@ -324,7 +324,7 @@ class BatchWorker(QThread):
         lut_strength: int = 100,
         lut_mode: str = "normal",
         photo_lut_settings: dict[str, tuple[str | None, int, str]] | None = None,
-        photo_tone_settings: dict[str, int] | None = None,
+        photo_tone_settings: dict[str, tuple[int, int]] | None = None,
     ) -> None:
         super().__init__()
         self.files = files
@@ -389,10 +389,10 @@ class BatchWorker(QThread):
                     if lut_id:
                         self.photo_progress.emit(str(source_path), 92, "Применение LUT")
                         result = apply_color_lut(result, lut_id, lut_amount, photo_mode)
-                    temperature = self.photo_tone_settings.get(
-                        str(source_path.resolve()), 0
+                    temperature, tint = self.photo_tone_settings.get(
+                        str(source_path.resolve()), (0, 0)
                     )
-                    result = apply_white_balance(result, temperature)
+                    result = apply_white_balance(result, temperature, tint)
                     destination = self.output_dir / f"{source_path.stem}_AP.jpg"
                     success, encoded_output = cv2.imencode(
                         ".jpg", result, [cv2.IMWRITE_JPEG_QUALITY, 95]
@@ -463,6 +463,7 @@ class ExportWorker(QThread):
         lut_strength: int = 100,
         tone_settings: int = 0,
         lut_mode: str = "normal",
+        tint_settings: int = 0,
     ) -> None:
         super().__init__()
         self.image = image
@@ -472,6 +473,7 @@ class ExportWorker(QThread):
         self.retouch_enabled = retouch_enabled
         self.lut_strength = lut_strength
         self.tone_settings = tone_settings
+        self.tint_settings = tint_settings
         self.lut_mode = lut_mode
 
     def run(self) -> None:
@@ -500,7 +502,7 @@ class ExportWorker(QThread):
             if self.preset_id:
                 self.progress.emit(90, "Применение LUT")
                 result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
-            result = apply_white_balance(result, self.tone_settings)
+            result = apply_white_balance(result, self.tone_settings, self.tint_settings)
             self.progress.emit(95, "Сохранение файла")
             extension = self.destination.suffix.lower() or ".jpg"
             params = [cv2.IMWRITE_JPEG_QUALITY, 95] if extension in (".jpg", ".jpeg") else []
@@ -663,11 +665,6 @@ class HumanProWindow(QMainWindow):
         self.face_wb_temperature.valueChanged.connect(self._face_white_balance_changed)
         self.face_wb_temperature.valueChanged.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
         self.face_wb_temperature.sliderMoved.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
-        self.face_wb_auto = QPushButton("Авто")
-        self.face_wb_auto.setFixedSize(34, 22)
-        self.face_wb_auto.setStyleSheet("QPushButton { padding: 1px 3px; font-size: 9px; min-width: 0; }")
-        self.face_wb_auto.setToolTip("Автоматически подобрать баланс белого по лицу")
-        self.face_wb_auto.clicked.connect(self._auto_face_white_balance)
         self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=65)
         self.strength.setRange(0, 100)
         self.strength.setValue(65)
@@ -715,21 +712,26 @@ class HumanProWindow(QMainWindow):
         self.temperature_slider.setTracking(False)
         self.temperature_slider.setSingleStep(1)
         self.temperature_slider.setPageStep(5)
-        self.temperature_percent = QLabel("+0%")
+        self.temperature_percent = QLabel("+0")
         self.temperature_percent.setMinimumWidth(42)
         self.temperature_slider.valueChanged.connect(self._white_balance_changed)
         self.temperature_slider.valueChanged.connect(
-            lambda value: self.temperature_percent.setText(f"{value:+d}%")
+            lambda value: self.temperature_percent.setText(f"{value:+d}")
         )
         self.temperature_slider.sliderMoved.connect(
-            lambda value: self.temperature_percent.setText(f"{value:+d}%")
+            lambda value: self.temperature_percent.setText(f"{value:+d}")
         )
-        self.auto_wb_button = QPushButton("Авто")
-        self.auto_wb_button.setFixedSize(34, 22)
-        self.auto_wb_button.setStyleSheet("QPushButton { padding: 1px 3px; font-size: 9px; min-width: 0; }")
-        self.auto_wb_button.setToolTip("Автоматически подобрать баланс белого фотографии")
-        self.auto_wb_button.clicked.connect(self._auto_white_balance)
-        self.save_look_button = QPushButton("Сохранить общий пресет…")
+        self.tint_slider = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.tint_slider.setRange(-100, 100)
+        self.tint_slider.setTracking(False)
+        self.tint_slider.setSingleStep(1)
+        self.tint_slider.setPageStep(5)
+        self.tint_percent = QLabel("+0")
+        self.tint_percent.setMinimumWidth(42)
+        self.tint_slider.valueChanged.connect(self._white_balance_changed)
+        self.tint_slider.valueChanged.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
+        self.tint_slider.sliderMoved.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
+        self.save_look_button = QPushButton("Сохранить пресет")
         self.save_look_button.clicked.connect(self._save_global_preset)
         self.apply_look_button = QPushButton("Применить к отмеченным")
         self.apply_look_button.clicked.connect(self._apply_global_preset_to_checked)
@@ -811,14 +813,17 @@ class HumanProWindow(QMainWindow):
         temperature_row = QHBoxLayout()
         temperature_row.addWidget(self.temperature_slider, 1)
         temperature_row.addWidget(self.temperature_percent)
-        temperature_row.addWidget(self.auto_wb_button)
         color_layout.addLayout(temperature_row)
+        color_layout.addWidget(QLabel("Tint"))
+        tint_row = QHBoxLayout()
+        tint_row.addWidget(self.tint_slider, 1)
+        tint_row.addWidget(self.tint_percent)
+        color_layout.addLayout(tint_row)
         color_layout.addWidget(QLabel("Баланс белого лиц"))
         face_wb_row = QHBoxLayout()
         face_wb_row.setSpacing(4)
         face_wb_row.addWidget(self.face_wb_temperature, 1)
         face_wb_row.addWidget(self.face_wb_percent)
-        face_wb_row.addWidget(self.face_wb_auto)
         color_layout.addLayout(face_wb_row)
         color_layout.addWidget(self.save_look_button)
         color_layout.addWidget(self.apply_look_button)
@@ -1091,27 +1096,6 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self._schedule_render()
 
-    def _auto_face_white_balance(self) -> None:
-        if self.preview_original is None or self.preview_mask is None or not np.any(self.preview_mask):
-            self.status.setText("Автобаланс лиц доступен после обнаружения лица")
-            return
-        try:
-            value = estimate_face_auto_temperature(self.preview_original, self.preview_mask)
-        except ValueError as exc:
-            self.status.setText(str(exc))
-            return
-        self.face_wb_temperature.setValue(value)
-        self._save_current_photo_settings()
-        self._schedule_render()
-        self.status.setText(f"Баланс белого лица подобран автоматически • {value:+d}")
-
-    def _auto_white_balance(self) -> None:
-        if self.preview_original is None:
-            return
-        value = estimate_auto_temperature(self.preview_original)
-        self.temperature_slider.setValue(value)
-        self.status.setText(f"Автобаланс белого применён • температура {value:+d}")
-
     def _save_global_preset(self) -> None:
         name, accepted = QInputDialog.getText(self, "Сохранить пресет", "Название пресета:")
         name = name.strip()
@@ -1120,6 +1104,7 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self.global_presets[name] = {
             "temperature": self.temperature_slider.value(),
+            "tint": self.tint_slider.value(),
             "face_temperature": self.face_wb_temperature.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
@@ -1147,6 +1132,7 @@ class HumanProWindow(QMainWindow):
             saved = self._get_photo_settings(path)
             saved.update({
                 "temperature": int(preset.get("temperature", 0)),
+                "tint": int(preset.get("tint", 0)),
                 "lut_id": preset.get("lut_id"),
                 "lut_strength": int(preset.get("lut_strength", 0)),
                 "lut_mode": str(preset.get("lut_mode", "normal")),
@@ -1404,14 +1390,17 @@ class HumanProWindow(QMainWindow):
         self.temperature_slider.blockSignals(True)
         self.temperature_slider.setValue(int(photo_settings.get("temperature", 0)))
         self.temperature_slider.blockSignals(False)
+        self.tint_slider.blockSignals(True)
+        self.tint_slider.setValue(int(photo_settings.get("tint", 0)))
+        self.tint_slider.blockSignals(False)
         self.strength_percent.setText(f"{self.strength.value()}%")
         self.lut_strength_percent.setText(f"{self.lut_strength.value()}%")
-        self.temperature_percent.setText(f"{self.temperature_slider.value():+d}%")
+        self.temperature_percent.setText(f"{self.temperature_slider.value():+d}")
+        self.tint_percent.setText(f"{self.tint_slider.value():+d}")
         self.face_wb_temperature.blockSignals(True)
         self.face_wb_temperature.setValue(int(photo_settings.get("face_temperature", 0)))
         self.face_wb_temperature.blockSignals(False)
         self.face_wb_temperature.setEnabled(True)
-        self.face_wb_auto.setEnabled(True)
         self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
         self.ai_requested = False
         self.ai_toggle.setProperty("applied", False)
@@ -1623,7 +1612,9 @@ class HumanProWindow(QMainWindow):
                 saved.get("lut_id"), int(saved.get("lut_strength", 0)),
                 str(saved.get("lut_mode", "normal")),
             )
-            photo_tone_settings[str(path.resolve())] = int(saved.get("temperature", 0))
+            photo_tone_settings[str(path.resolve())] = (
+                int(saved.get("temperature", 0)), int(saved.get("tint", 0))
+            )
             batch_photo_strengths.setdefault(
                 str(path.resolve()), int(saved.get("retouch_strength", 65))
             )
@@ -1857,6 +1848,7 @@ class HumanProWindow(QMainWindow):
             "lut_strength": self.lut_strength.value(),
             "lut_mode": self.lut_mode_combo.currentData() or "normal",
             "temperature": self.temperature_slider.value(),
+            "tint": self.tint_slider.value(),
             "face_temperature": self.face_wb_temperature.value(),
         })
         self.settings.sync()
@@ -1950,10 +1942,10 @@ class HumanProWindow(QMainWindow):
                 self._render_lut_cache_key = lut_key
 
         # Stage 3: global white balance. Face white balance is independent.
-        wb_key = (lut_key, self.temperature_slider.value())
+        wb_key = (lut_key, self.temperature_slider.value(), self.tint_slider.value())
         if self._render_wb_cache is None or self._render_wb_cache_key != wb_key:
             self._render_wb_cache = apply_white_balance(
-                self._render_lut_cache, self.temperature_slider.value()
+                self._render_lut_cache, self.temperature_slider.value(), self.tint_slider.value()
             )
             self._render_wb_cache_key = wb_key
             self._render_face_wb_cache_key = None
@@ -2033,9 +2025,13 @@ class HumanProWindow(QMainWindow):
             self.temperature_slider.blockSignals(True)
             self.temperature_slider.setValue(0)
             self.temperature_slider.blockSignals(False)
+            self.tint_slider.blockSignals(True)
+            self.tint_slider.setValue(0)
+            self.tint_slider.blockSignals(False)
             self.strength_percent.setText("65%")
             self.lut_strength_percent.setText("0%")
-            self.temperature_percent.setText("+0%")
+            self.temperature_percent.setText("+0")
+            self.tint_percent.setText("+0")
             self.preset_combo.blockSignals(True)
             self.preset_combo.setCurrentIndex(0)
             self.preset_combo.blockSignals(False)
@@ -2093,6 +2089,7 @@ class HumanProWindow(QMainWindow):
             self.lut_strength.value(),
             self.temperature_slider.value(),
             self.lut_mode_combo.currentData() or "normal",
+            self.tint_slider.value(),
         )
         self.export_progress.setValue(0)
         self.export_progress.setFormat("%p% • подготовка")
