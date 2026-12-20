@@ -1,5 +1,9 @@
 # AP
 
+> **Rust rewrite status (2026-12-20): development build, not a finished release.**
+> The Rust branch currently provides a desktop shell, raster photo open/preview, XMP preset import, live basic tone/color adjustments and raster export. Portrait AI, 3D LUT rendering, RAW workflow, batch processing, full-resolution proxy rendering and the final filmstrip/editor workflow are not yet integrated end-to-end. The Python application below remains the behavioral reference and must not be confused with the current Rust executable. Do not treat an early preview ZIP as a complete HumanPro release.
+
+
 AP is a local-first Windows portrait editor. Images are processed on the user's computer; the application does not upload photos.
 
 ## Working application features
