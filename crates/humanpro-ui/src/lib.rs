@@ -19,14 +19,18 @@ pub struct HumanProApp {
 impl Default for HumanProApp {
     fn default() -> Self {
         let (sender, receiver) = mpsc::channel();
-        std::thread::Builder::new().name("humanpro-model-setup".into()).spawn(move || {
+        let worker = std::thread::Builder::new().name("humanpro-model-setup".into()).spawn(move || {
             let result = humanpro_models::ModelBundle::ensure_user_cache()
                 .map(|_| ())
                 .map_err(|error| error.to_string());
             let _ = sender.send(result);
-        }).expect("could not start model setup worker");
+        });
+        let (status, model_setup) = match worker {
+            Ok(_worker) => ("Preparing AI models in the background…".into(), Some(receiver)),
+            Err(error) => (format!("AI model setup could not start: {error}"), None),
+        };
         Self {
-            status: "Preparing AI models in the background…".into(),
+            status,
             edits: EditState::default(),
             preset_name: None,
             image_path: None,
@@ -34,7 +38,7 @@ impl Default for HumanProApp {
             image_texture: None,
             image_dimensions: None,
             rendered_signature: None,
-            model_setup: Some(receiver),
+            model_setup,
         }
     }
 }
