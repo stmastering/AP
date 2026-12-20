@@ -7,11 +7,13 @@ license.workspace = true
 [dependencies]
 thiserror.workspace = true
 image.workspace = true
-humanpro-models = { path = "../humanpro-models" }
+[dependencies.humanpro-models]
+path = "../humanpro-models"
+optional = true
 
 [features]
 default = []
-full-ai-runtime = ["mediapipe-runtime", "onnx-runtime", "litert-runtime"]
+full-ai-runtime = ["mediapipe-runtime", "onnx-runtime", "litert-runtime", "dep:humanpro-models"]
 mediapipe-runtime = ["dep:mediapipe"]
 onnx-runtime = ["dep:ort", "dep:ndarray"]
 litert-runtime = ["dep:litert", "dep:inpaint", "dep:ndarray16"]

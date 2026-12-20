@@ -6,7 +6,9 @@ use crate::{
     FACE_DEDUP_IOU, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE,
 };
 use image::{imageops, RgbImage};
+#[cfg(feature = "full-ai-runtime")]
 use std::path::Path;
+#[cfg(feature = "full-ai-runtime")]
 use humanpro_models::{ModelAssetId, ModelBundle};
 
 pub struct PortraitAiPipeline {
