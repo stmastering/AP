@@ -60,6 +60,8 @@ def sha256_file(path: Path) -> str:
 def _model_roots() -> list[Path]:
     if MODEL_DIR is not None:
         return [MODEL_DIR]
+    if not getattr(sys, "frozen", False):
+        return [Path(__file__).resolve().parents[2] / "models"]
     executable_dir = Path(sys.executable).resolve().parent
     roots = [executable_dir / "models"]
     meipass = getattr(sys, "_MEIPASS", None)
