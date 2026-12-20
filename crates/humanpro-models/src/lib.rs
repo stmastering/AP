@@ -266,7 +266,7 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         let digest = hex_digest(&Sha256::digest(bytes));
         let spec = ModelAssetSpec {
-            id: ModelAssetId::FaceLandmarker, filename: "asset.bin",
+            id: ModelAssetId::FaceLandmarker, filename: "asset.bin", source: "https://invalid", gzip: false,
             sha256: Box::leak(digest.into_boxed_str()), max_bytes: 1024, signature: Some(b"PK"),
         };
         assert!(verify_asset(&path, &spec).is_ok());
