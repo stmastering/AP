@@ -1,5 +1,6 @@
 //! Native LiteRT execution for the two bundled ABPN TFLite models.
 use crate::{AiError, RetouchEngine, RetouchRequest};
+use cv_core::MatLike;
 use cv_photo::InpaintMethod;
 use litert::{
     CompilationOptions, CompiledModel, ElementType, Environment, Model, TensorBuffer, TensorShape,
