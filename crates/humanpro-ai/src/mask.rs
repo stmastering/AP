@@ -162,7 +162,9 @@ fn reflect101(index:i32,length:i32)->usize{
 }
 fn gaussian_blur(src:&[f32],width:u32,height:u32,sigma:f32)->Result<Vec<f32>,MaskError>{
  if !sigma.is_finite()||sigma<=0.0{return Ok(src.to_vec());}
- let radius=(sigma*3.0).ceil().max(1.0) as i32;
+ let kernel_size=(sigma*8.0+1.0).round_ties_even() as i32|1;
+ let radius=(kernel_size-1)/2;
+ if radius<=0{return Ok(src.to_vec());}
  let mut kernel:Vec<f32>=(-radius..=radius).map(|i|(-0.5*(i as f32/sigma).powi(2)).exp()).collect();
  let sum:f32=kernel.iter().sum();for k in &mut kernel{*k/=sum;}
  let(w,h)=(width as usize,height as usize);let mut horizontal=vec![0.0f32;src.len()];
@@ -219,11 +221,26 @@ mod tests{
  #[test]fn ellipse_dilation_matches_morph_ellipse_support(){
   let mut source=vec![0u8;25];source[12]=255;
   let dilated=dilate_binary(&source,5,5,2).unwrap();
-  assert_eq!(dilated.iter().filter(|&&v|v>0).count(),17);
+  let expected=[
+   0,0,255,0,0,
+   255,255,255,255,255,
+   255,255,255,255,255,
+   255,255,255,255,255,
+   0,0,255,0,0,
+  ];
+  assert_eq!(dilated,expected);
  }
  #[test]fn convex_hull_removes_concave_points(){
   let hull=convex_hull(&[(0,0),(2,0),(1,1),(2,2),(0,2)]);
   assert_eq!(hull.len(),4);
+ }
+ #[test]
+ fn gaussian_blur_matches_opencv_sigma_2_2_kernel_and_reflect101(){
+  let source=[0.0f32,0.1,0.4,0.2,0.8,0.3,0.9,0.5,1.0];
+  let expected=[0.48028952f32,0.48051289,0.48073903,0.48102593,0.48124883,0.48147455,0.48176429,0.48198664,0.48221180];
+  let actual=gaussian_blur(&source,3,3,2.2).unwrap();
+  let max_difference=actual.iter().zip(expected).map(|(&a,b)|(a-b).abs()).fold(0.0f32,f32::max);
+  assert!(max_difference<=1e-6,"GaussianBlur differs from OpenCV by {max_difference}");
  }
  #[test]fn maps_bisenet_classes_and_protects_features(){
   let l=LabelMap::new(5,1,vec![1,7,10,2,14]).unwrap();

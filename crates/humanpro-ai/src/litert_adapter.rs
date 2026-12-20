@@ -389,7 +389,9 @@ fn reflect101(index: isize, length: usize) -> usize {
 
 fn gaussian_blur(src: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {
     if sigma <= 0.0 || !sigma.is_finite() { return src.to_vec(); }
-    let radius = (sigma * 3.0).ceil() as isize;
+    let kernel_size = (sigma * 8.0 + 1.0).round_ties_even() as isize | 1;
+    let radius = (kernel_size - 1) / 2;
+    if radius <= 0 { return src.to_vec(); }
     let mut kernel: Vec<f32> = (-radius..=radius).map(|i| (-0.5*(i as f32/sigma).powi(2)).exp()).collect();
     let sum: f32 = kernel.iter().sum();
     for k in &mut kernel { *k /= sum; }
@@ -676,6 +678,19 @@ mod tests {
         let actual = resize_plane_linear(&source, 4, 3, 7, 5);
         let max_difference = actual.iter().zip(expected).map(|(&a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         assert!(max_difference <= 1e-5, "float INTER_LINEAR differs from OpenCV by {max_difference}");
+    }
+
+    #[test]
+    fn gaussian_blur_matches_opencv_sigma_1_auto_kernel_and_reflect101() {
+        let source = [0.0f32, 0.1, 0.4, 0.2, 0.8, 0.3, 0.9, 0.5, 1.0];
+        let expected = [
+            0.36357859f32, 0.39820534, 0.42758003,
+            0.45552224, 0.48291129, 0.50617307,
+            0.54449058, 0.56492865, 0.58304769,
+        ];
+        let actual = gaussian_blur(&source, 3, 3, 1.0);
+        let max_difference = actual.iter().zip(expected).map(|(&a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max_difference <= 1e-6, "GaussianBlur differs from OpenCV by {max_difference}");
     }
 
     #[test]
