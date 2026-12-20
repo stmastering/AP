@@ -93,14 +93,15 @@ def estimate_auto_temperature(image: np.ndarray) -> int:
     return int(np.clip(np.rint(correction), -100, 100))
 
 
-def apply_white_balance(image: np.ndarray, temperature: int = 0) -> np.ndarray:
+def apply_white_balance(image: np.ndarray, temperature: int = 0, tint: int = 0) -> np.ndarray:
     """Apply a restrained warm/cool shift in linear-light RGB."""
     if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
         raise ValueError("White balance expects an 8-bit, three-channel BGR image")
     temp = float(np.clip(temperature, -100, 100)) / 100.0
+    tint_value = float(np.clip(tint, -100, 100)) / 100.0
     rgb = image[..., ::-1].astype(np.float32) / 255.0
     linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-    gains = np.array([1.0 + 0.22 * temp, 1.0, 1.0 - 0.22 * temp], dtype=np.float32)
+    gains = np.array([1.0 + 0.22 * temp, 1.0 - 0.18 * tint_value, 1.0 - 0.22 * temp], dtype=np.float32)
     linear *= gains
     linear = np.clip(linear, 0.0, 1.0)
     srgb = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * np.power(linear, 1 / 2.4) - 0.055)
