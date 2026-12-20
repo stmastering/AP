@@ -1027,6 +1027,7 @@ class HumanProWindow(QMainWindow):
         self.preview_result = None
         self.preset_combo.setEnabled(False)
         self.lut_strength.setEnabled(False)
+        self.auto_tone_button.setEnabled(False)
         self.preview_mask = None
         self.preview_boxes = []
         self.preview_smooth = None
@@ -1430,6 +1431,7 @@ class HumanProWindow(QMainWindow):
         self.preset_combo.setEnabled(True)
         self.lut_strength.setEnabled(True)
         self.lut_mode_combo.setEnabled(True)
+        self.auto_tone_button.setEnabled(True)
         self.render()
         self.current_preview_cache_key = self._preview_cache_key(path)
         self.queue.set_photo_progress(str(path), -1)
@@ -1746,6 +1748,7 @@ class HumanProWindow(QMainWindow):
         self.preset_combo.setEnabled(not busy and self.original is not None)
         self.lut_strength.setEnabled(not busy and self.original is not None)
         self.lut_mode_combo.setEnabled(not busy and self.original is not None)
+        self.auto_tone_button.setEnabled(not busy and self.original is not None)
         self.auto_tone_button.setEnabled(not busy and self.original is not None)
         self.run_button.setEnabled(
             not busy and self._checked_photo_count() > 0 and self.output_dir is not None
