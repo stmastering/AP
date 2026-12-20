@@ -48,7 +48,7 @@ from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
-from humanpro.model_manager import download_asset
+from humanpro.model_manager import download_asset, ensure_required_models
 from humanpro.onnx_runtime import runtime_diagnostics
 from humanpro.session_cache import SessionPreviewCache
 from humanpro.portrait_ai import (
@@ -2304,6 +2304,9 @@ class HumanProWindow(QMainWindow):
             self.export_worker.wait()
         if self.ai_worker is not None and self.ai_worker.isRunning():
             self.ai_worker.wait()
+        model_worker = getattr(self, "model_worker", None)
+        if model_worker is not None and model_worker.isRunning():
+            model_worker.wait()
         self.session_cache.close()
         event.accept()
 
@@ -2390,52 +2393,47 @@ def main() -> int:
     app.setApplicationDisplayName("Auto-Portraits")
     app.setOrganizationName("AP")
 
-    model_progress = QProgressDialog(
-        "Проверка и загрузка AI-моделей. При первом запуске это может занять несколько минут.",
-        "Отмена", 0, 4,
-    )
-    model_progress.setWindowTitle("Подготовка Auto-Portraits")
-    model_progress.setMinimumDuration(0)
-    model_progress.setWindowModality(Qt.WindowModality.ApplicationModal)
-    model_progress.setAutoClose(False)
-    model_progress.setAutoReset(False)
+    window = HumanProWindow()
+    window.show()
+
+    class StartupModelWorker(QThread):
+        progress = Signal(str, int, int)
+        completed = Signal()
+        failed = Signal(str)
+
+        def run(self) -> None:
+            try:
+                ensure_required_models(
+                    progress=lambda asset_id, done, total: self.progress.emit(asset_id, done, total)
+                )
+                self.completed.emit()
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.failed.emit(f"{type(exc).__name__}: {exc}")
+
     model_names = {
         "face_landmarker": "Face Landmarker",
         "face_parsing": "BiSeNet Face Parsing",
         "abpn_smooth": "ABPN Skin Smoothing",
         "abpn_blemish": "ABPN Blemish Detection",
     }
-    completed = 0
-
-    def update_model_progress(asset_id: str, done: int, total: int) -> None:
-        nonlocal completed
-        model_progress.setLabelText(
-            f"Модель: {model_names.get(asset_id, asset_id)}\\n"
-            f"Загружено: {done / 1024 / 1024:.1f} МБ"
-            + (f" из {total / 1024 / 1024:.1f} МБ" if total else "")
+    window.status.setText("Подготовка AI-моделей в фоновом режиме. Остальные функции уже доступны.")
+    window.model_worker = StartupModelWorker(window)
+    def show_model_progress(asset_id: str, done: int, total: int) -> None:
+        amount = f"{done / 1024 / 1024:.1f} МБ"
+        if total:
+            amount += f" / {total / 1024 / 1024:.1f} МБ"
+        window.status.setText(f"Загрузка {model_names.get(asset_id, asset_id)}: {amount}")
+    def models_ready() -> None:
+        window.status.setText("AI-модели готовы. Можно использовать AI-ретушь.")
+    def models_failed(message: str) -> None:
+        window.status.setText(f"Не удалось загрузить AI-модели: {message}. Повторная попытка будет при запуске AI-функции.")
+        QMessageBox.warning(
+            window, "AI-модели не загружены",
+            f"Основная программа продолжает работать, но AI-ретушь пока недоступна.\\n\\n{message}\\n\\n"
+            "Проверьте подключение к интернету. При следующем запуске или обращении к AI загрузка повторится.",
         )
-        app.processEvents()
-
-    try:
-        for asset_id in ("face_landmarker", "face_parsing", "abpn_smooth", "abpn_blemish"):
-            if model_progress.wasCanceled():
-                return 1
-            download_asset(asset_id, progress=lambda done, total, key=asset_id: update_model_progress(key, done, total))
-            completed += 1
-            model_progress.setValue(completed)
-            model_progress.setLabelText(f"Проверена модель: {model_names[asset_id]}")
-            app.processEvents()
-    except (OSError, RuntimeError, ValueError) as exc:
-        model_progress.close()
-        QMessageBox.critical(
-            None, "Не удалось подготовить AI-модели",
-            f"Программа не может запустить AI-обработку, пока модели не загружены и не проверены.\\n\\n{exc}\\n\\n"
-            "Проверьте подключение к интернету и попробуйте запустить программу снова.",
-        )
-        return 2
-    finally:
-        model_progress.close()
-
-    window = HumanProWindow()
-    window.show()
+    window.model_worker.progress.connect(show_model_progress)
+    window.model_worker.completed.connect(models_ready)
+    window.model_worker.failed.connect(models_failed)
+    window.model_worker.start()
     return app.exec()
