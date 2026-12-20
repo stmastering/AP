@@ -1,5 +1,5 @@
 //! Native LiteRT execution for the two bundled ABPN TFLite models.
-use crate::{AiError, FaceBox, RetouchEngine};
+use crate::{AiError, FaceBox, RetouchEngine, RetouchRequest};
 use inpaint::telea_inpaint;
 use litert::{
     CompilationOptions, CompiledModel, ElementType, Environment, Model, TensorBuffer, TensorShape,
@@ -118,10 +118,8 @@ impl LiteRtAbpnRetouchEngine {
 }
 
 impl RetouchEngine for LiteRtAbpnRetouchEngine {
-    fn retouch(
-        &self, bgr: &[u8], width: u32, height: u32, face_mask: &[u8],
-        face_boxes: &[FaceBox], strength: f32,
-    ) -> Result<Vec<u8>, AiError> {
+    fn retouch(&self, request: RetouchRequest<'_>) -> Result<Vec<u8>, AiError> {
+        let RetouchRequest { bgr, width, height, face_mask, face_boxes, strength } = request;
         let pixels = (width as usize).checked_mul(height as usize)
             .ok_or_else(|| AiError::Inference("image dimensions overflow".into()))?;
         let expected_bytes = pixels.checked_mul(3)

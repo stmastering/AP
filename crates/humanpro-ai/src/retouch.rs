@@ -20,9 +20,18 @@ impl Default for AbpnModelContract{
  fn default()->Self{Self{smooth_input:[1,512,512,3],smooth_output:[1,512,512,3],
  blemish_input:[1,768,768,3],blemish_output:[1,768,768,1]}}
 }
-pub trait RetouchEngine:Send+Sync{
- /// Packed BGR8 input/output; soft 8-bit alpha mask; pixel-coordinate face boxes; strength in [0,1].
- fn retouch(&self,bgr:&[u8],width:u32,height:u32,face_mask:&[u8],face_boxes:&[FaceBox],strength:f32)->Result<Vec<u8>,AiError>;
+pub struct RetouchRequest<'a> {
+    pub bgr: &'a [u8],
+    pub width: u32,
+    pub height: u32,
+    pub face_mask: &'a [u8],
+    pub face_boxes: &'a [FaceBox],
+    pub strength: f32,
+}
+
+pub trait RetouchEngine: Send + Sync {
+    /// Packed BGR8 image, soft 8-bit alpha mask and source-pixel face boxes.
+    fn retouch(&self, request: RetouchRequest<'_>) -> Result<Vec<u8>, AiError>;
 }
 impl From<RetouchError> for AiError{fn from(v:RetouchError)->Self{AiError::Inference(v.to_string())}}
 #[cfg(test)]mod tests{

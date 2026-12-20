@@ -2,7 +2,7 @@
 use crate::{
     build_face_skin_mask, composite_face_mask, deduplicate_faces, detection_plan,
     map_tile_landmarks, segmentation_crop, AiError, DetectionPass, FaceBox, FaceMaskContext, TileTransform,
-    FaceLandmarker, FaceLandmarks, FaceParser, RetouchEngine,
+    FaceLandmarker, FaceLandmarks, FaceParser, RetouchEngine, RetouchRequest,
     FACE_DEDUP_IOU, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE,
 };
 use image::{imageops, RgbImage};
@@ -104,7 +104,7 @@ impl PortraitAiPipeline {
             return Err(AiError::Inference("RGB/BGR image buffers differ in size".into()));
         }
         let (mask, boxes) = self.build_skin_mask(rgb_for_detection, width, height)?;
-        self.retouch.retouch(bgr, width, height, &mask, &boxes, strength)
+        self.retouch.retouch(RetouchRequest { bgr, width, height, face_mask: &mask, face_boxes: &boxes, strength })
     }
 }
 
@@ -236,9 +236,8 @@ mod tests {
     }
     struct FakeRetouch;
     impl RetouchEngine for FakeRetouch {
-        fn retouch(&self, bgr: &[u8], _width: u32, _height: u32, _mask: &[u8],
-            _boxes: &[FaceBox], _strength: f32) -> Result<Vec<u8>, AiError> {
-            Ok(bgr.to_vec())
+        fn retouch(&self, request: RetouchRequest<'_>) -> Result<Vec<u8>, AiError> {
+            Ok(request.bgr.to_vec())
         }
     }
 

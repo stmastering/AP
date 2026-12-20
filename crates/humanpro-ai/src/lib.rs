@@ -12,7 +12,7 @@ pub mod onnx_adapter;
 pub mod litert_adapter;
 pub use face::{deduplicate_faces, detection_plan, map_tile_landmarks, segmentation_crop, tile_starts, DetectionPass, FaceBox, FaceCropRect, FaceLandmarks, NormalizedPoint, TileTransform, FACE_DEDUP_IOU, FACE_TILE_OVERLAP, FACE_TILE_SIZE, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE};
 pub use mask::{build_skin_mask, convex_hull, rasterize_polygon, resize_label_map_nearest, LabelMap, MaskError, BISENET_EAR_CLASSES, BISENET_PROTECTED_CLASSES, BISENET_SKIN_CLASSES};
-pub use retouch::{AbpnModelContract, RetouchError, RetouchEngine, BLEMISH_INPUT_SIZE, SMOOTH_INPUT_SIZE};
+pub use retouch::{AbpnModelContract, RetouchError, RetouchEngine, RetouchRequest, BLEMISH_INPUT_SIZE, SMOOTH_INPUT_SIZE};
 use std::path::Path;
 use thiserror::Error;
 #[derive(Debug, Error)]
