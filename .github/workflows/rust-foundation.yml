@@ -26,7 +26,8 @@ jobs:
           $cache = Join-Path $env:LOCALAPPDATA "litert-sys\v0.10.2\x86_64-pc-windows-msvc"
           $dll = Join-Path $cache "libLiteRt.dll"
           if (!(Test-Path $dll)) { throw "LiteRT runtime DLL was not downloaded to $cache" }
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          $vswhere = Join-Path $programFilesX86 "Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -products '*' -property installationPath
           if (!$vsPath) { throw "Visual Studio installation was not found" }
           $msvc = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") -Directory | Sort-Object Name -Descending | Select-Object -First 1
@@ -40,10 +41,7 @@ jobs:
           & $dumpbin /nologo /exports $dll | Set-Content -Encoding ascii $exportsFile
           if ($LASTEXITCODE -ne 0) { throw "dumpbin failed to inspect libLiteRt.dll" }
           $symbols = Get-Content $exportsFile | ForEach-Object {
-            if ($_ -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)\s*        run: cargo test --workspace --all-features
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-) { $Matches[1] }
+            if ($_ -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)\s*$') { $Matches[1] }
           }
           if (!$symbols) { throw "No named exports found in libLiteRt.dll" }
           @("LIBRARY libLiteRt.dll", "EXPORTS") + $symbols | Set-Content -Encoding ascii $def
