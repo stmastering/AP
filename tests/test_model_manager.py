@@ -103,3 +103,75 @@ def test_explicit_model_directory_is_used_without_fallback(tmp_path: Path, monke
     with pytest.raises(urllib.error.URLError):
         download_asset("face_landmarker", tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+
+def test_download_verifies_and_atomically_installs_model(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import urllib.request
+
+    payload = b"PK\\x03\\x04verified-model-payload"
+    asset = {
+        "filename": "mock.task",
+        "url": "https://example.invalid/mock.task",
+        "compressed": False,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "max_bytes": 1024,
+        "signature": b"PK",
+    }
+
+    class FakeResponse(io.BytesIO):
+        headers = {"Content-Length": str(len(payload))}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setitem(ASSETS, "mock_asset", asset)
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: FakeResponse(payload),
+    )
+
+    destination = download_asset("mock_asset", tmp_path)
+
+    assert destination == tmp_path / "mock.task"
+    assert destination.read_bytes() == payload
+    assert _is_valid(destination, asset)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["mock.task"]
+
+
+def test_failed_gzip_download_cleans_all_temporary_files(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import urllib.request
+
+    compressed = b"not-a-gzip-stream"
+    asset = {
+        "filename": "mock.tflite",
+        "url": "https://example.invalid/mock.tflite.gz",
+        "compressed": True,
+        "sha256": hashlib.sha256(b"unused").hexdigest(),
+        "max_bytes": 1024,
+        "signature": b"TFL3",
+    }
+
+    class FakeResponse(io.BytesIO):
+        headers = {"Content-Length": str(len(compressed))}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setitem(ASSETS, "mock_gzip", asset)
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda request, timeout: FakeResponse(compressed),
+    )
+
+    with pytest.raises((OSError, EOFError)):
+        download_asset("mock_gzip", tmp_path)
+    assert list(tmp_path.iterdir()) == []
