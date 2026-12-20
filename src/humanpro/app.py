@@ -1188,6 +1188,10 @@ class HumanProWindow(QMainWindow):
                 "lut_id": preset.get("lut_id"),
                 "lut_strength": int(preset.get("lut_strength", 0)),
                 "lut_mode": str(preset.get("lut_mode", "normal")),
+                "exposure": int(preset.get("exposure", 0)),
+                "highlights": int(preset.get("highlights", 0)),
+                "shadows": int(preset.get("shadows", 0)),
+                "contrast": int(preset.get("contrast", 0)),
             })
             self.settings.setValue(self._photo_settings_key(path), saved)
         self.settings.sync()
@@ -1201,6 +1205,11 @@ class HumanProWindow(QMainWindow):
                 self.temperature_slider.blockSignals(True)
                 self.temperature_slider.setValue(int(preset.get("temperature", 0)))
                 self.temperature_slider.blockSignals(False)
+                for key, slider in (("exposure", self.exposure_slider), ("highlights", self.highlights_slider), ("shadows", self.shadows_slider), ("contrast", self.contrast_slider)):
+                    slider.blockSignals(True)
+                    slider.setValue(int(preset.get(key, 0)))
+                    slider.blockSignals(False)
+                self.exposure_value.setText(f"{self.exposure_slider.value() / 10:+.1f} EV")
                 self.preset_combo.blockSignals(True)
                 lut_index = self.preset_combo.findData(preset.get("lut_id"))
                 self.preset_combo.setCurrentIndex(max(0, lut_index))
@@ -1669,7 +1678,11 @@ class HumanProWindow(QMainWindow):
                 saved.get("lut_id"), int(saved.get("lut_strength", 0)),
                 str(saved.get("lut_mode", "normal")),
             )
-            photo_tone_settings[str(path.resolve())] = int(saved.get("temperature", 0))
+            photo_tone_settings[str(path.resolve())] = (
+                int(saved.get("temperature", 0)), int(saved.get("exposure", 0)),
+                int(saved.get("highlights", 0)), int(saved.get("shadows", 0)),
+                int(saved.get("contrast", 0)),
+            )
             batch_photo_strengths.setdefault(
                 str(path.resolve()), int(saved.get("retouch_strength", 65))
             )
@@ -1733,6 +1746,7 @@ class HumanProWindow(QMainWindow):
         self.preset_combo.setEnabled(not busy and self.original is not None)
         self.lut_strength.setEnabled(not busy and self.original is not None)
         self.lut_mode_combo.setEnabled(not busy and self.original is not None)
+        self.auto_tone_button.setEnabled(not busy and self.original is not None)
         self.run_button.setEnabled(
             not busy and self._checked_photo_count() > 0 and self.output_dir is not None
         )
