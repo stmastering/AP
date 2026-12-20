@@ -19,6 +19,20 @@ impl LabelMap{
  }
 }
 /// Skin/nose/neck classes are full strength, ears are 28%, and eye/brow/lip/mouth classes are protected.
+/// Convex hull used by the legacy cv2.fillPoly protection contours.
+pub fn convex_hull(points:&[(i32,i32)])->Vec<(i32,i32)>{
+ let mut points=points.to_vec();points.sort_unstable();points.dedup();
+ if points.len()<=2{return points;}
+ fn cross(o:(i32,i32),a:(i32,i32),b:(i32,i32))->i64{
+  (a.0-o.0)as i64*(b.1-o.1)as i64-(a.1-o.1)as i64*(b.0-o.0)as i64
+ }
+ let mut lower:Vec<(i32,i32)>=Vec::new();
+ for &p in &points{while lower.len()>=2&&cross(lower[lower.len()-2],lower[lower.len()-1],p)<=0{lower.pop();}lower.push(p);}
+ let mut upper:Vec<(i32,i32)>=Vec::new();
+ for &p in points.iter().rev(){while upper.len()>=2&&cross(upper[upper.len()-2],upper[upper.len()-1],p)<=0{upper.pop();}upper.push(p);}
+ lower.pop();upper.pop();lower.extend(upper);lower
+}
+
 /// Resize semantic class IDs with nearest-neighbor sampling; labels are never interpolated.
 pub fn resize_label_map_nearest(src:&LabelMap,width:u32,height:u32)->Result<LabelMap,MaskError>{
  if width==0||height==0{return Err(MaskError::EmptyDimensions);}
@@ -40,14 +54,20 @@ pub fn rasterize_polygon(width:u32,height:u32,points:&[(i32,i32)])->Result<Vec<u
  let n=(width as usize).checked_mul(height as usize).ok_or(MaskError::DimensionOverflow)?;
  let mut mask=vec![0u8;n];
  if points.len()<3{return Ok(mask);}
- let min_x=points.iter().map(|p|p.0).min().unwrap().clamp(0,width as i32-1);
- let max_x=points.iter().map(|p|p.0).max().unwrap().clamp(0,width as i32-1);
- let min_y=points.iter().map(|p|p.1).min().unwrap().clamp(0,height as i32-1);
- let max_y=points.iter().map(|p|p.1).max().unwrap().clamp(0,height as i32-1);
+ let raw_min_x=points.iter().map(|p|p.0).min().unwrap();let raw_max_x=points.iter().map(|p|p.0).max().unwrap();
+ let raw_min_y=points.iter().map(|p|p.1).min().unwrap();let raw_max_y=points.iter().map(|p|p.1).max().unwrap();
+ if raw_max_x<0||raw_max_y<0||raw_min_x>=width as i32||raw_min_y>=height as i32{return Ok(mask);}
+ let min_x=raw_min_x.clamp(0,width as i32-1);
+ let max_x=raw_max_x.clamp(0,width as i32-1);
+ let min_y=raw_min_y.clamp(0,height as i32-1);
+ let max_y=raw_max_y.clamp(0,height as i32-1);
  for y in min_y..=max_y { for x in min_x..=max_x {
   let mut inside=false; let mut j=points.len()-1;
   for i in 0..points.len(){
    let (xi,yi)=points[i];let(xj,yj)=points[j];
+   let cross=(x as i64-xi as i64)*(yj as i64-yi as i64)-(y as i64-yi as i64)*(xj as i64-xi as i64);
+   let on_edge=cross==0&&(x>=xi.min(xj))&&(x<=xi.max(xj))&&(y>=yi.min(yj))&&(y<=yi.max(yj));
+   if on_edge{inside=true;break;}
    let crosses=(yi>y)!=(yj>y);
    if crosses {
     let x_cross=(xj-xi) as f32*(y-yi) as f32/(yj-yi) as f32+xi as f32;
@@ -105,6 +125,10 @@ fn gaussian_blur(src:&[u8],width:u32,height:u32,sigma:f32)->Result<Vec<u8>,MaskE
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn convex_hull_removes_concave_points(){
+  let hull=convex_hull(&[(0,0),(2,0),(1,1),(2,2),(0,2)]);
+  assert_eq!(hull.len(),4);
+ }
  #[test]fn maps_bisenet_classes_and_protects_features(){
   let l=LabelMap::new(5,1,vec![1,7,10,2,14]).unwrap();
   assert_eq!(build_skin_mask(&l,None,0,0.0).unwrap(),vec![255,71,255,0,255]);

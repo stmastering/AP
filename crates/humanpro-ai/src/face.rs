@@ -128,7 +128,7 @@ pub fn map_tile_landmarks(points:&[NormalizedPoint], transform:TileTransform)->R
 pub fn deduplicate_faces(faces:Vec<FaceLandmarks>,iou_threshold:f32,limit:usize)->Vec<FaceLandmarks>{
     if limit == 0 { return Vec::new(); }
     let threshold=iou_threshold.clamp(0.0,1.0);
-    let mut candidates:Vec<_>=faces.into_iter().filter_map(|f|f.bounds().map(|b|(f,b))).collect();
+    let mut candidates:Vec<_>=faces.into_iter().filter(|f|f.is_mediapipe_face()).filter_map(|f|f.bounds().map(|b|(f,b))).collect();
     candidates.sort_by(|a,b|b.1.area().total_cmp(&a.1.area()));
     let mut accepted:Vec<(FaceLandmarks,FaceBox)>=Vec::new();
     for (face,bounds) in candidates {
