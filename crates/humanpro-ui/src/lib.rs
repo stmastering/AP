@@ -38,7 +38,7 @@ impl HumanProApp {
         match decode_path(&path) {
             Ok(decoded) => {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
-                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo");
+                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
                 self.source_pixels = Some(decoded.pixels);
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path);
