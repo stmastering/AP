@@ -3,6 +3,8 @@
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    io::Write,
+    sync::Mutex,
     env,
     fmt::Write as FmtWrite,
     fs::File,
@@ -23,6 +25,8 @@ pub enum ModelAssetId {
 pub struct ModelAssetSpec {
     pub id: ModelAssetId,
     pub filename: &'static str,
+    pub source: &'static str,
+    pub gzip: bool,
     pub sha256: &'static str,
     pub max_bytes: u64,
     pub signature: Option<&'static [u8]>,
@@ -32,6 +36,8 @@ pub const MODEL_ASSETS: [ModelAssetSpec; 4] = [
     ModelAssetSpec {
         id: ModelAssetId::FaceLandmarker,
         filename: "face_landmarker.task",
+        source: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+        gzip: false,
         sha256: "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
         max_bytes: 30 * 1024 * 1024,
         signature: Some(b"PK"),
@@ -39,6 +45,8 @@ pub const MODEL_ASSETS: [ModelAssetSpec; 4] = [
     ModelAssetSpec {
         id: ModelAssetId::FaceParsing,
         filename: "resnet18_v2.onnx",
+        source: "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18_v2.onnx",
+        gzip: false,
         sha256: "e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16",
         max_bytes: 60 * 1024 * 1024,
         signature: None,
@@ -46,6 +54,8 @@ pub const MODEL_ASSETS: [ModelAssetSpec; 4] = [
     ModelAssetSpec {
         id: ModelAssetId::AbpnSmooth,
         filename: "skin-smooth-512-gpu.tflite",
+        source: "https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-smooth-512-gpu.tflite.gz",
+        gzip: true,
         sha256: "c50b14b594f5136bccbf35ff11ea20c075f681ad4d088ecbc24466cdab52b043",
         max_bytes: 100 * 1024 * 1024,
         signature: Some(b"TFL3"),
@@ -53,6 +63,8 @@ pub const MODEL_ASSETS: [ModelAssetSpec; 4] = [
     ModelAssetSpec {
         id: ModelAssetId::AbpnBlemish,
         filename: "skin-blemish-768-gpu.tflite",
+        source: "https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-blemish-768-gpu.tflite.gz",
+        gzip: true,
         sha256: "8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5",
         max_bytes: 100 * 1024 * 1024,
         signature: Some(b"TFL3"),
@@ -91,6 +103,49 @@ impl ModelBundle {
         let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models");
         roots.push(source_root);
         Self::from_roots(&roots)
+    }
+
+    /// Download missing models and verify SHA-256 before atomic installation.
+    pub fn ensure_downloaded(directory: impl AsRef<Path>) -> Result<Self, ModelBundleError> {
+        static DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = DOWNLOAD_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let directory = directory.as_ref();
+        std::fs::create_dir_all(directory).map_err(|source| ModelBundleError::Io { path: directory.to_path_buf(), source })?;
+        for spec in MODEL_ASSETS {
+            let target = directory.join(spec.filename);
+            if target.is_file() && verify_asset(&target, &spec).is_ok() { continue; }
+            let temp = directory.join(format!(".{}.{}.download", spec.filename, std::process::id()));
+            let result = (|| -> Result<(), String> {
+                let response = ureq::get(spec.source).call().map_err(|e| e.to_string())?;
+                let reader = response.into_reader();
+                let mut output = File::create(&temp).map_err(|e| e.to_string())?;
+                if spec.gzip {
+                    let mut decoder = flate2::read::GzDecoder::new(reader);
+                    std::io::copy(&mut decoder, &mut output).map_err(|e| e.to_string())?;
+                } else {
+                    let mut reader = reader;
+                    std::io::copy(&mut reader, &mut output).map_err(|e| e.to_string())?;
+                }
+                output.flush().map_err(|e| e.to_string())?;
+                drop(output);
+                verify_asset(&temp, &spec)?;
+                if target.exists() { std::fs::remove_file(&target).map_err(|e| e.to_string())?; }
+                std::fs::rename(&temp, &target).map_err(|e| e.to_string())?;
+                Ok(())
+            })();
+            if let Err(reason) = result {
+                let _ = std::fs::remove_file(&temp);
+                return Err(ModelBundleError::Invalid { asset: spec.id, path: temp, reason });
+            }
+        }
+        Self::from_directory(directory)
+    }
+
+    /// Download models into the standard per-user cache on first launch.
+    pub fn ensure_user_cache() -> Result<Self, ModelBundleError> {
+        let base = env::var_os("LOCALAPPDATA").or_else(|| env::var_os("APPDATA"))
+            .map(PathBuf::from).unwrap_or_else(env::temp_dir);
+        Self::ensure_downloaded(base.join("HumanPro").join("models"))
     }
 
     pub fn from_directory(directory: impl AsRef<Path>) -> Result<Self, ModelBundleError> {
@@ -193,7 +248,7 @@ mod tests {
         let path = root.join("asset.bin");
         fs::write(&path, b"not-a-model").unwrap();
         let spec = ModelAssetSpec {
-            id: ModelAssetId::FaceLandmarker, filename: "asset.bin",
+            id: ModelAssetId::FaceLandmarker, filename: "asset.bin", source: "https://invalid", gzip: false,
             sha256: "00", max_bytes: 1024, signature: Some(b"PK"),
         };
         assert!(verify_asset(&path, &spec).unwrap_err().contains("signature"));
