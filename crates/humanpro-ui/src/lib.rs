@@ -161,7 +161,7 @@ fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
     let warmth = ((edits.temperature - 6500.0) / 43500.0).clamp(-1.0, 1.0);
     let tint = (edits.tint / 150.0).clamp(-1.0, 1.0);
     let mut data = source.data.clone();
-    for pixel in data.chunks_exact_mut(3) {
+    for pixel in data.as_chunks_mut::<3>().0 {
         let mut r = pixel[0] as f32 / 255.0;
         let mut g = pixel[1] as f32 / 255.0;
         let mut b = pixel[2] as f32 / 255.0;
