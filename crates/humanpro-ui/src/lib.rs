@@ -2,7 +2,7 @@
 use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::mpsc::{self, Receiver}};
 
 pub struct HumanProApp {
     status: String,
@@ -13,12 +13,20 @@ pub struct HumanProApp {
     image_texture: Option<egui::TextureHandle>,
     image_dimensions: Option<[usize; 2]>,
     rendered_signature: Option<EditState>,
+    model_setup: Option<Receiver<Result<(), String>>>,
 }
 
 impl Default for HumanProApp {
     fn default() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::Builder::new().name("humanpro-model-setup".into()).spawn(move || {
+            let result = humanpro_models::ModelBundle::ensure_user_cache()
+                .map(|_| ())
+                .map_err(|error| error.to_string());
+            let _ = sender.send(result);
+        }).expect("could not start model setup worker");
         Self {
-            status: "Open a photo to begin editing.".into(),
+            status: "Preparing AI models in the background…".into(),
             edits: EditState::default(),
             preset_name: None,
             image_path: None,
@@ -26,6 +34,7 @@ impl Default for HumanProApp {
             image_texture: None,
             image_dimensions: None,
             rendered_signature: None,
+            model_setup: Some(receiver),
         }
     }
 }
@@ -195,6 +204,23 @@ fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
 
 impl eframe::App for HumanProApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(receiver) = &self.model_setup {
+            match receiver.try_recv() {
+                Ok(Ok(())) => {
+                    self.status = "AI model files are downloaded and verified.".into();
+                    self.model_setup = None;
+                }
+                Ok(Err(error)) => {
+                    self.status = format!("AI models unavailable (network/download error): {error}");
+                    self.model_setup = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.status = "AI model setup worker stopped unexpectedly.".into();
+                    self.model_setup = None;
+                }
+            }
+        }
         egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
