@@ -62,3 +62,30 @@ jobs:
         run: cargo test --workspace --all-features
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Build Windows release executable
+        run: cargo build --release -p humanpro-app --all-features
+      - name: Package Windows preview
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'target\release\humanpro-app.exe'
+          if (!(Test-Path $exe)) { throw "Windows executable was not produced: $exe" }
+          $bundle = Join-Path $env:RUNNER_TEMP 'HumanPro-Windows-preview'
+          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+          Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
+          @'
+          HumanPro Windows preview
+
+          Run HumanPro.exe on Windows 10/11 x64.
+          This is an early Rust foundation build. Current UI includes
+          Lightroom XMP preset import and Develop controls; image loading
+          and the full portrait-retouch workflow are not yet integrated.
+          '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
+          Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
+      - name: Upload Windows preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: HumanPro-Windows-preview
+          path: HumanPro-Windows-preview.zip
+          if-no-files-found: error
+          retention-days: 14
