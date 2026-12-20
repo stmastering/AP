@@ -322,7 +322,8 @@ class BatchWorker(QThread):
         self, files: list[Path], output_dir: Path, strengths: dict[str, int],
         ai_enabled_paths: set[str], preset_id: str | None = None,
         lut_strength: int = 100,
-        photo_lut_settings: dict[str, tuple[str | None, int]] | None = None,
+        lut_mode: str = "normal",
+        photo_lut_settings: dict[str, tuple[str | None, int, str]] | None = None,
         photo_tone_settings: dict[str, int] | None = None,
     ) -> None:
         super().__init__()
@@ -332,6 +333,7 @@ class BatchWorker(QThread):
         self.ai_enabled_paths = ai_enabled_paths
         self.preset_id = preset_id
         self.lut_strength = lut_strength
+        self.lut_mode = lut_mode
         self.photo_lut_settings = photo_lut_settings or {}
         self.photo_tone_settings = photo_tone_settings or {}
         self._cancel_requested = False
@@ -381,12 +383,12 @@ class BatchWorker(QThread):
                                 self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • LUT продолжает работу")
                         except (RuntimeError, OSError, ValueError, cv2.error) as exc:
                             self.photo_progress.emit(str(source_path), 20, f"AI пропущен • {exc}")
-                    lut_id, lut_amount = self.photo_lut_settings.get(
-                        str(source_path.resolve()), (self.preset_id, self.lut_strength)
+                    lut_id, lut_amount, photo_mode = self.photo_lut_settings.get(
+                        str(source_path.resolve()), (self.preset_id, self.lut_strength, self.lut_mode)
                     )
                     if lut_id:
                         self.photo_progress.emit(str(source_path), 92, "Применение LUT")
-                        result = apply_color_lut(result, lut_id, lut_amount)
+                        result = apply_color_lut(result, lut_id, lut_amount, photo_mode)
                     temperature = self.photo_tone_settings.get(
                         str(source_path.resolve()), 0
                     )
@@ -460,6 +462,7 @@ class ExportWorker(QThread):
         preset_id: str | None = None, retouch_enabled: bool = False,
         lut_strength: int = 100,
         tone_settings: int = 0,
+        lut_mode: str = "normal",
     ) -> None:
         super().__init__()
         self.image = image
@@ -469,6 +472,7 @@ class ExportWorker(QThread):
         self.retouch_enabled = retouch_enabled
         self.lut_strength = lut_strength
         self.tone_settings = tone_settings
+        self.lut_mode = lut_mode
 
     def run(self) -> None:
         masker = None
@@ -495,7 +499,7 @@ class ExportWorker(QThread):
                     self.progress.emit(30, f"AI пропущен • {exc}")
             if self.preset_id:
                 self.progress.emit(90, "Применение LUT")
-                result = apply_color_lut(result, self.preset_id, self.lut_strength)
+                result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
             result = apply_white_balance(result, self.tone_settings)
             self.progress.emit(95, "Сохранение файла")
             extension = self.destination.suffix.lower() or ".jpg"
@@ -697,6 +701,11 @@ class HumanProWindow(QMainWindow):
             lambda value: self.lut_strength_percent.setText(f"{value}%")
         )
         self.preset_combo = QComboBox()
+        self.lut_mode_combo = QComboBox()
+        for mode_id, mode_label in (("normal", "Normal"), ("soft_light", "Soft Light"), ("color", "Color"), ("luminosity", "Luminosity")):
+            self.lut_mode_combo.addItem(mode_label, mode_id)
+        self.lut_mode_combo.setToolTip("Режим смешивания результата LUT с фотографией")
+        self.lut_mode_combo.currentIndexChanged.connect(self._preset_changed)
         self.preset_combo.addItem("Без LUT", None)
         self._reload_lut_presets()
         self.preset_combo.setToolTip("Цветовые профили .cube • только преобразование цвета")
@@ -726,6 +735,7 @@ class HumanProWindow(QMainWindow):
         self.apply_look_button.clicked.connect(self._apply_global_preset_to_checked)
         self.add_lut_button.clicked.connect(self.import_lut_dialog)
         self.preset_combo.setEnabled(False)
+        self.lut_mode_combo.setEnabled(False)
         self.preset_combo.currentIndexChanged.connect(self._preset_changed)
 
         self.open_button = QPushButton("Открыть фото")
@@ -794,6 +804,7 @@ class HumanProWindow(QMainWindow):
         lut_strength_row = QHBoxLayout()
         lut_strength_row.addWidget(self.lut_strength, 1)
         lut_strength_row.addWidget(self.lut_strength_percent)
+        lut_strength_row.addWidget(self.lut_mode_combo)
         color_layout.addLayout(lut_strength_row)
         color_layout.addWidget(self.add_lut_button)
         color_layout.addWidget(QLabel("Баланс белого • температура"))
@@ -1112,6 +1123,7 @@ class HumanProWindow(QMainWindow):
             "face_temperature": self.face_wb_temperature.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
+            "lut_mode": self.lut_mode_combo.currentData() or "normal",
         }
         self.settings.setValue("global_presets", self.global_presets)
         self.settings.sync()
@@ -1137,6 +1149,7 @@ class HumanProWindow(QMainWindow):
                 "temperature": int(preset.get("temperature", 0)),
                 "lut_id": preset.get("lut_id"),
                 "lut_strength": int(preset.get("lut_strength", 0)),
+                "lut_mode": str(preset.get("lut_mode", "normal")),
             })
             self.settings.setValue(self._photo_settings_key(path), saved)
         self.settings.sync()
@@ -1157,6 +1170,10 @@ class HumanProWindow(QMainWindow):
                 self.lut_strength.blockSignals(True)
                 self.lut_strength.setValue(int(preset.get("lut_strength", 0)))
                 self.lut_strength.blockSignals(False)
+                self.lut_mode_combo.blockSignals(True)
+                mode_index = self.lut_mode_combo.findData(preset.get("lut_mode", "normal"))
+                self.lut_mode_combo.setCurrentIndex(max(0, mode_index))
+                self.lut_mode_combo.blockSignals(False)
                 self.render()
 
     def _highlight_queue_selection(self, *_: object) -> None:
@@ -1365,6 +1382,7 @@ class HumanProWindow(QMainWindow):
         self.preview.processed_border = False
         self.preset_combo.setEnabled(True)
         self.lut_strength.setEnabled(True)
+        self.lut_mode_combo.setEnabled(True)
         self.render()
         self.current_preview_cache_key = self._preview_cache_key(path)
         self.queue.set_photo_progress(str(path), -1)
@@ -1379,6 +1397,10 @@ class HumanProWindow(QMainWindow):
         self.lut_strength.blockSignals(True)
         self.lut_strength.setValue(int(photo_settings.get("lut_strength", 0)))
         self.lut_strength.blockSignals(False)
+        self.lut_mode_combo.blockSignals(True)
+        mode_index = self.lut_mode_combo.findData(photo_settings.get("lut_mode", "normal"))
+        self.lut_mode_combo.setCurrentIndex(max(0, mode_index))
+        self.lut_mode_combo.blockSignals(False)
         self.temperature_slider.blockSignals(True)
         self.temperature_slider.setValue(int(photo_settings.get("temperature", 0)))
         self.temperature_slider.blockSignals(False)
@@ -1598,7 +1620,8 @@ class HumanProWindow(QMainWindow):
         for path in selected_files:
             saved = self._get_photo_settings(path)
             photo_lut_settings[str(path.resolve())] = (
-                saved.get("lut_id"), int(saved.get("lut_strength", 0))
+                saved.get("lut_id"), int(saved.get("lut_strength", 0)),
+                str(saved.get("lut_mode", "normal")),
             )
             photo_tone_settings[str(path.resolve())] = int(saved.get("temperature", 0))
             batch_photo_strengths.setdefault(
@@ -1607,7 +1630,8 @@ class HumanProWindow(QMainWindow):
         self.worker = BatchWorker(
             selected_files, self.output_dir, batch_photo_strengths,
             set(self.ai_enabled_paths) | (ai_for_files or set()), self.preset_combo.currentData(),
-            self.lut_strength.value(), photo_lut_settings, photo_tone_settings,
+            self.lut_strength.value(), self.lut_mode_combo.currentData() or "normal",
+            photo_lut_settings, photo_tone_settings,
         )
         self.export_progress.setRange(0, 1000)
         self.export_progress.setValue(0)
@@ -1662,6 +1686,7 @@ class HumanProWindow(QMainWindow):
         self.queue.setEnabled(not busy)
         self.preset_combo.setEnabled(not busy and self.original is not None)
         self.lut_strength.setEnabled(not busy and self.original is not None)
+        self.lut_mode_combo.setEnabled(not busy and self.original is not None)
         self.run_button.setEnabled(
             not busy and self._checked_photo_count() > 0 and self.output_dir is not None
         )
@@ -1830,6 +1855,7 @@ class HumanProWindow(QMainWindow):
             "retouch_strength": self.strength.value(),
             "lut_id": self.preset_combo.currentData(),
             "lut_strength": self.lut_strength.value(),
+            "lut_mode": self.lut_mode_combo.currentData() or "normal",
             "temperature": self.temperature_slider.value(),
             "face_temperature": self.face_wb_temperature.value(),
         })
@@ -1906,12 +1932,13 @@ class HumanProWindow(QMainWindow):
 
         # Stage 2: LUT. Temperature and face-temperature changes reuse this.
         preset_id = self.preset_combo.currentData()
-        lut_key = (base_key, preset_id, self.lut_strength.value())
+        lut_mode = self.lut_mode_combo.currentData() or "normal"
+        lut_key = (base_key, preset_id, self.lut_strength.value(), lut_mode)
         if self._render_lut_cache is None or self._render_lut_cache_key != lut_key:
             try:
                 self._render_lut_cache = (
                     apply_color_lut(
-                        self._render_base_cache, preset_id, self.lut_strength.value()
+                        self._render_base_cache, preset_id, self.lut_strength.value(), lut_mode
                     ) if preset_id else self._render_base_cache
                 )
                 self._render_lut_cache_key = lut_key
@@ -1999,6 +2026,9 @@ class HumanProWindow(QMainWindow):
             self.strength.blockSignals(False)
             self.lut_strength.blockSignals(True)
             self.lut_strength.setValue(0)
+            self.lut_mode_combo.blockSignals(True)
+            self.lut_mode_combo.setCurrentIndex(0)
+            self.lut_mode_combo.blockSignals(False)
             self.lut_strength.blockSignals(False)
             self.temperature_slider.blockSignals(True)
             self.temperature_slider.setValue(0)
@@ -2062,6 +2092,7 @@ class HumanProWindow(QMainWindow):
             str(self.image_path.resolve()) in self.ai_enabled_paths,
             self.lut_strength.value(),
             self.temperature_slider.value(),
+            self.lut_mode_combo.currentData() or "normal",
         )
         self.export_progress.setValue(0)
         self.export_progress.setFormat("%p% • подготовка")
@@ -2090,6 +2121,7 @@ class HumanProWindow(QMainWindow):
         self.strength.setEnabled(True)
         self.ai_toggle.setEnabled(bool(self.preview_boxes))
         self.lut_strength.setEnabled(True)
+        self.lut_mode_combo.setEnabled(self.original is not None)
         self._update_run_state()
 
     def _export_succeeded(self, message: str) -> None:

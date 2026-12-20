@@ -6,6 +6,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 
@@ -123,7 +124,7 @@ def import_lut(source: str | Path) -> str:
     _load_cube.cache_clear()
     return target.stem
 
-def apply_lut(image: np.ndarray, lut_id: str | None, strength: int = 100) -> np.ndarray:
+def apply_lut(image: np.ndarray, lut_id: str | None, strength: int = 100, mode: str = "normal") -> np.ndarray:
     """Apply a 3D .cube LUT to BGR uint8 pixels at 0–100 percent strength."""
     if not lut_id:
         return image
@@ -152,6 +153,28 @@ def apply_lut(image: np.ndarray, lut_id: str | None, strength: int = 100) -> np.
     c01,c11 = c001*(1-fr)+c101*fr,c011*(1-fr)+c111*fr
     c0,c1 = c00*(1-fg)+c10*fg,c01*(1-fg)+c11*fg
     out = c0*(1-fb)+c1*fb
+    mode = (mode or "normal").strip().casefold().replace("-", "_").replace(" ", "_")
+    if mode == "normal":
+        blended = out
+    elif mode == "soft_light":
+        base, blend = rgb, out
+        low = base - (1.0 - 2.0 * blend) * base * (1.0 - base)
+        d = np.where(base <= 0.25, ((16.0 * base - 12.0) * base + 4.0) * base, np.sqrt(base))
+        high = base + (2.0 * blend - 1.0) * (d - base)
+        blended = np.where(blend <= 0.5, low, high)
+    elif mode in {"color", "luminosity"}:
+        base_hls = cv2.cvtColor(image, cv2.COLOR_BGR2HLS).astype(np.float32) / 255.0
+        lut_bgr = np.clip(np.rint(out[..., ::-1] * 255.0), 0, 255).astype(np.uint8)
+        lut_hls = cv2.cvtColor(lut_bgr, cv2.COLOR_BGR2HLS).astype(np.float32) / 255.0
+        mixed_hls = base_hls.copy()
+        if mode == "color":
+            mixed_hls[..., 0] = lut_hls[..., 0]
+            mixed_hls[..., 2] = lut_hls[..., 2]
+        else:
+            mixed_hls[..., 1] = lut_hls[..., 1]
+        blended = cv2.cvtColor(np.clip(np.rint(mixed_hls * 255.0), 0, 255).astype(np.uint8), cv2.COLOR_HLS2BGR)[..., ::-1].astype(np.float32) / 255.0
+    else:
+        raise ValueError(f"Unsupported LUT blend mode: {mode}")
     amount = float(np.clip(strength, 0, 100)) / 100.0
-    mixed = rgb + (out - rgb) * amount
+    mixed = rgb + (blended - rgb) * amount
     return np.clip(np.rint(mixed*255),0,255).astype(np.uint8)[...,::-1].copy()
