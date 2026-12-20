@@ -125,7 +125,8 @@ impl RawDecoder for LibRawDecoder {
         let mut context = LibRawContext::new()?;
         context.open(path)?;
         if profile == RawOutputProfile::Srgb
-            && let Some(thumbnail) = context.try_jpeg_thumbnail().filter(|_| prefers_embedded_jpeg_thumbnail(path))
+            && prefers_embedded_jpeg_thumbnail(path)
+            && let Some(thumbnail) = context.try_jpeg_thumbnail()
         {
             return Ok(thumbnail);
         }
