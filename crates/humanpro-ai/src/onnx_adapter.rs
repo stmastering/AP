@@ -144,6 +144,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bilinear_resize_matches_opencv_golden_fixture_with_one_level_tolerance() {
+        let mut source = Vec::with_capacity(4 * 3 * 3);
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                source.extend_from_slice(&[
+                    x * 47 + y * 19 + 3,
+                    x * 13 + y * 61 + 7,
+                    x * 29 + y * 37 + 11,
+                ]);
+            }
+        }
+        let expected: [u8; 105] = [
+            3,7,11, 20,12,21, 47,19,38, 73,26,54, 100,34,71, 127,41,88, 144,46,98,
+            11,31,26, 27,36,36, 54,43,53, 81,51,69, 108,58,86, 135,66,102, 151,70,113,
+            22,68,48, 39,73,58, 66,80,75, 93,88,92, 119,95,108, 146,102,125, 163,107,135,
+            33,104,70, 50,109,80, 77,117,97, 104,124,114, 131,131,130, 157,139,147, 174,144,157,
+            41,129,85, 58,134,95, 84,141,112, 111,148,128, 138,156,145, 165,163,162, 182,168,172,
+        ];
+        let actual = resize_rgb_linear(&source, 4, 3, 7, 5).unwrap();
+        let max_difference = actual.iter().zip(expected).map(|(&a, b)| a.abs_diff(b)).max().unwrap_or(0);
+        assert!(max_difference <= 1, "BiSeNet INTER_LINEAR differs from OpenCV by {max_difference} levels");
+    }
+
+    #[test]
     fn bilinear_resize_keeps_constant_rgb_exact() {
         let src = [42, 100, 220].repeat(6);
         let out = resize_rgb_linear(&src, 2, 3, 512, 512).unwrap();
