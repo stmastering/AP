@@ -21,3 +21,13 @@ the full feature matrix, platform support, and contributor guide.
 Licensed under the Apache License, Version 2.0. The vendored C headers and
 the downloaded prebuilt binaries are Apache-2.0 © Google LLC; see
 [`NOTICE`](https://github.com/offbit-ai/LiteRT/blob/main/NOTICE).
+
+## HumanPro compatibility patch
+
+This vendored copy is based on upstream LiteRT-rs `litert-sys 0.2.1`
+(commit `a1e05b53f7736b89f282708972a02a517374e6f4`). The Windows x64
+pre-generated binding includes four bytes of explicit padding after the
+bitfield so `LiteRtLayout.dimensions` and `strides` match the MSVC C ABI
+(offsets 8 and 40; structure size 72 bytes). This is required by the pinned
+LiteRT 2.1.4 runtime, whose C header uses adjacent `unsigned int` and `bool`
+bitfields. A synthetic ABI test guards the layout.
