@@ -197,22 +197,19 @@ impl HumanProApp {
 
     fn receive_preview(&mut self, ctx: &egui::Context) {
         let mut latest = None;
-        loop {
-            match self.preview_rx.try_recv() {
-                Ok(result) => latest = Some(result),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-            }
+        while let Ok(result) = self.preview_rx.try_recv() {
+            latest = Some(result);
         }
-        if let Some(result) = latest {
-            if result.id == self.preview_job_id {
-                let size = [result.pixels.width as usize, result.pixels.height as usize];
-                let image = egui::ColorImage::from_rgb(size, &result.pixels.data);
-                self.preview_pending = false;
-                if let Some(texture) = &mut self.image_texture {
-                    texture.set(image, egui::TextureOptions::LINEAR);
-                } else {
-                    self.image_texture = Some(ctx.load_texture("humanpro-preview", image, egui::TextureOptions::LINEAR));
-                }
+        if let Some(result) = latest
+            && result.id == self.preview_job_id
+        {
+            let size = [result.pixels.width as usize, result.pixels.height as usize];
+            let image = egui::ColorImage::from_rgb(size, &result.pixels.data);
+            self.preview_pending = false;
+            if let Some(texture) = &mut self.image_texture {
+                texture.set(image, egui::TextureOptions::LINEAR);
+            } else {
+                self.image_texture = Some(ctx.load_texture("humanpro-preview", image, egui::TextureOptions::LINEAR));
             }
         }
     }
