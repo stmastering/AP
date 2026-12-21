@@ -3,7 +3,10 @@ use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
-use std::{path::PathBuf, sync::{Arc, mpsc::{self, Receiver}}};
+use std::{path::PathBuf, sync::{Arc, mpsc::{self, Receiver, Sender, TryRecvError}}};
+
+struct PreviewJob { id: u64, source: PixelBuffer, edits: EditState }
+struct PreviewResult { id: u64, pixels: PixelBuffer }
 
 struct FilmstripItem {
     path: PathBuf,
@@ -138,17 +141,36 @@ impl HumanProApp {
         }
     }
 
-    fn refresh_preview(&mut self, ctx: &egui::Context) {
+    fn refresh_preview(&mut self, _ctx: &egui::Context) {
         let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
-        let rendered = render_develop(source, &self.edits);
-        let size = [rendered.width as usize, rendered.height as usize];
-        let image = egui::ColorImage::from_rgb(size, &rendered.data);
-        if let Some(texture) = &mut self.image_texture {
-            texture.set(image, egui::TextureOptions::LINEAR);
+        self.preview_job_id = self.preview_job_id.wrapping_add(1);
+        let job = PreviewJob { id: self.preview_job_id, source: source.clone(), edits: self.edits.clone() };
+        if self.preview_tx.send(job).is_ok() {
+            self.rendered_signature = Some(self.edits.clone());
         } else {
-            self.image_texture = Some(ctx.load_texture("humanpro-preview", image, egui::TextureOptions::LINEAR));
+            self.status = "Preview worker is unavailable.".into();
         }
-        self.rendered_signature = Some(self.edits.clone());
+    }
+
+    fn receive_preview(&mut self, ctx: &egui::Context) {
+        let mut latest = None;
+        loop {
+            match self.preview_rx.try_recv() {
+                Ok(result) => latest = Some(result),
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        if let Some(result) = latest {
+            if result.id == self.preview_job_id {
+                let size = [result.pixels.width as usize, result.pixels.height as usize];
+                let image = egui::ColorImage::from_rgb(size, &result.pixels.data);
+                if let Some(texture) = &mut self.image_texture {
+                    texture.set(image, egui::TextureOptions::LINEAR);
+                } else {
+                    self.image_texture = Some(ctx.load_texture("humanpro-preview", image, egui::TextureOptions::LINEAR));
+                }
+            }
+        }
     }
 
     fn save_image(&mut self) {
@@ -349,6 +371,7 @@ impl eframe::App for HumanProApp {
                 }
             }
         }
+        self.receive_preview(ctx);
         egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
