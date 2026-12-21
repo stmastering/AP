@@ -4,13 +4,14 @@ version = "0.2.1"
 edition = "2021"
 rust-version = "1.75"
 license = "Apache-2.0"
+license-file = "LICENSE"
 description = "Patched raw FFI bindings to Google's LiteRT C API (MSVC ABI layout fix)"
 repository = "https://github.com/offbit-ai/LiteRT"
 homepage = "https://github.com/offbit-ai/LiteRT"
 documentation = "https://docs.rs/litert-sys"
 readme = "README.md"
 links = "LiteRt"
-include = ["Cargo.toml", "README.md", "build.rs", "wrapper.h", "src/**/*.rs"]
+include = ["Cargo.toml", "README.md", "LICENSE", "build.rs", "wrapper.h", "src/**/*.rs"]
 
 [features]
 default = []
