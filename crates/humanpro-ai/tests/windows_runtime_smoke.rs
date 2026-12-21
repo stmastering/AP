@@ -52,7 +52,8 @@ fn packaged_models_and_native_runtimes_execute_real_inference() {
         bundle.path(humanpro_models::ModelAssetId::AbpnSmooth),
         bundle.path(humanpro_models::ModelAssetId::AbpnBlemish),
     ).expect("initialize both LiteRT ABPN models");
-    let bgr: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let (rgb_pixels, _) = rgb.as_chunks::<3>();
+    let bgr: Vec<u8> = rgb_pixels.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
     let mask = vec![255u8; width as usize * height as usize];
     let face_boxes = [FaceBox { left: 64.0, top: 48.0, right: 192.0, bottom: 208.0 }];
     let output = retouch.retouch(RetouchRequest {
