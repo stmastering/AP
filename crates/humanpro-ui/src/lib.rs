@@ -3,9 +3,9 @@ use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
-use std::{path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver, Sender, TryRecvError}}};
+use std::{path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver, TryRecvError}}};
 
-struct PreviewJob { id: u64, source: PixelBuffer, edits: EditState }
+struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
 
 struct FilmstripItem {
@@ -23,14 +23,14 @@ pub struct HumanProApp {
     edits: EditState,
     preset_name: Option<String>,
     image_path: Option<PathBuf>,
-    source_pixels: Option<PixelBuffer>,
+    source_pixels: Option<Arc<PixelBuffer>>,
     image_texture: Option<egui::TextureHandle>,
     image_dimensions: Option<[usize; 2]>,
     rendered_signature: Option<EditState>,
     ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
     retouch_result: Option<Receiver<Result<PixelBuffer, String>>>,
-    retouched_pixels: Option<PixelBuffer>,
+    retouched_pixels: Option<Arc<PixelBuffer>>,
     preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
     preview_rx: Receiver<PreviewResult>,
     preview_job_id: u64,
@@ -50,7 +50,7 @@ impl Default for HumanProApp {
                     while pending.is_none() {
                         pending = match wake.wait(pending) { Ok(value) => value, Err(_) => return };
                     }
-                    pending.take().expect("preview job was checked")
+                    match pending.take() { Some(job) => job, None => continue }
                 };
                 let pixels = render_develop(&job.source, &job.edits);
                 if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
@@ -127,7 +127,7 @@ impl HumanProApp {
             }
         }
         if let Some((path, pixels, size)) = first_image {
-            self.source_pixels = Some(pixels);
+            self.source_pixels = Some(Arc::new(pixels));
             self.retouched_pixels = None;
             self.retouch_result = None;
             self.image_dimensions = Some(size);
@@ -150,7 +150,7 @@ impl HumanProApp {
             Ok(decoded) => {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
-                self.source_pixels = Some(decoded.pixels);
+                self.source_pixels = Some(Arc::new(decoded.pixels));
                 self.retouched_pixels = None;
                 self.retouch_result = None;
                 self.image_dimensions = Some(size);
@@ -169,7 +169,7 @@ impl HumanProApp {
     fn refresh_preview(&mut self, _ctx: &egui::Context) {
         let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
         self.preview_job_id = self.preview_job_id.wrapping_add(1);
-        let job = PreviewJob { id: self.preview_job_id, source: source.clone(), edits: self.edits.clone() };
+        let job = PreviewJob { id: self.preview_job_id, source: Arc::clone(source), edits: self.edits.clone() };
         let (lock, wake) = &*self.preview_mailbox;
         match lock.lock() {
             Ok(mut pending) => {
@@ -385,7 +385,7 @@ impl eframe::App for HumanProApp {
         if let Some(receiver) = &self.retouch_result {
             match receiver.try_recv() {
                 Ok(Ok(pixels)) => {
-                    self.retouched_pixels = Some(pixels);
+                    self.retouched_pixels = Some(Arc::new(pixels));
                     self.retouch_result = None;
                     self.rendered_signature = None;
                     self.refresh_preview(ctx);
