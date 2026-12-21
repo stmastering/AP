@@ -270,8 +270,9 @@ impl eframe::App for HumanProApp {
                 let can_retouch = self.ai_pipeline.is_some()
                     && self.source_pixels.is_some()
                     && self.retouch_result.is_none();
-                if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
-                    if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
+                if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked()
+                    && let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone())
+                {
                         let (sender, receiver) = mpsc::channel();
                         self.retouch_result = Some(receiver);
                         self.status = "AI skin retouch is running in the background…".into();
@@ -281,12 +282,12 @@ impl eframe::App for HumanProApp {
                                     return Err(format!("AI retouch requires RGB8 input; got {} channels", source.channels));
                                 }
                                 let mut bgr = source.data.clone();
-                                for pixel in bgr.chunks_exact_mut(3) { pixel.swap(0, 2); }
+                                for pixel in bgr.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
                                 let output_bgr = pipeline.retouch(
                                     &bgr, &source.data, source.width, source.height, 0.75,
                                 ).map_err(|error| error.to_string())?;
                                 let mut output_rgb = output_bgr;
-                                for pixel in output_rgb.chunks_exact_mut(3) { pixel.swap(0, 2); }
+                                for pixel in output_rgb.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
                                 PixelBuffer::new(source.width, source.height, 3, output_rgb)
                                     .map_err(|error| error.to_string())
                             })();
@@ -296,7 +297,6 @@ impl eframe::App for HumanProApp {
                             self.retouch_result = None;
                             self.status = format!("AI retouch worker could not start: {error}");
                         }
-                    }
                 }
                 ui.separator();
                 ui.label(&self.status);
