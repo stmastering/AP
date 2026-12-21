@@ -5,7 +5,7 @@ concurrency:
   cancel-in-progress: true
 on:
   push:
-    branches: [main, feature/rust-rewrite-foundation]
+    branches: [main, feature/rust-rewrite-foundation, feature/rust-ai-ui-integration]
   pull_request:
     branches: [main]
 jobs:
@@ -66,8 +66,6 @@ jobs:
       - name: Build self-contained Windows release executable
         shell: pwsh
         run: |
-          # Statically link the MSVC C runtime so users do not need to install
-          # the Visual C++ Redistributable just to start the preview.
           $env:RUSTFLAGS = "-C target-feature=+crt-static"
           cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
       - name: Package Windows preview
@@ -75,7 +73,6 @@ jobs:
         run: |
           $exe = Join-Path $env:GITHUB_WORKSPACE 'target\x86_64-pc-windows-msvc\release\humanpro-app.exe'
           if (!(Test-Path $exe)) { throw "Windows executable was not produced: $exe" }
-          # Verify the generated binary is a 64-bit Windows PE.
           $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
           $vswhere = Join-Path $programFilesX86 "Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -products '*' -property installationPath
@@ -86,20 +83,12 @@ jobs:
           $bundle = Join-Path $env:RUNNER_TEMP 'HumanPro-Windows-preview'
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
-          # Bundle any non-system DLLs emitted beside the release executable.
           $releaseDir = Split-Path $exe -Parent
-          Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object {
-            Copy-Item $_.FullName $bundle
-          }
-          # Inspect direct PE imports so missing runtime DLLs are visible in CI logs.
+          Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $bundle }
           & $dumpbin /nologo /dependents (Join-Path $bundle 'HumanPro.exe')
           if ($LASTEXITCODE -ne 0) { throw "Could not inspect executable DLL dependencies" }
-          # LiteRT is dynamically loaded by the optional AI runtime. Include its
-          # actual runtime DLL (not just the MSVC import library used at link time).
           $liteRtDll = Join-Path $env:LOCALAPPDATA 'litert-sys\v0.10.2\x86_64-pc-windows-msvc\libLiteRt.dll'
-          if (Test-Path $liteRtDll) {
-            Copy-Item $liteRtDll $bundle
-          }
+          if (Test-Path $liteRtDll) { Copy-Item $liteRtDll $bundle }
           @'
           HumanPro Windows preview (x64)
 
@@ -115,7 +104,7 @@ jobs:
           Known limitations of this Rust preview:
           - Texture, Clarity and Dehaze controls are not yet implemented.
           - The four pinned AI model files are downloaded on first launch to
-            %LOCALAPPDATA%\\HumanPro\\models and SHA-256 verified.
+            %LOCALAPPDATA%\HumanPro\models and SHA-256 verified.
           - AI inference is not yet connected to the editor controls; model
             download is implemented, but does not itself enable AI retouch.
           - RAW decoding, LUT application, batch processing, project history and
@@ -133,8 +122,6 @@ jobs:
           cd /d "%~dp0"
           start "" "%~dp0HumanPro.exe"
           '@ | Set-Content -Encoding ascii (Join-Path $bundle 'Start-HumanPro.bat')
-          # Smoke-test the actual packaged executable from its final directory.
-          # A successful link/PE check alone does not catch missing DLLs or startup panics.
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $process = Start-Process -FilePath (Join-Path $bundle 'HumanPro.exe') -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
