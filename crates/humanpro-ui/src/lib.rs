@@ -14,6 +14,7 @@ struct FilmstripItem {
 pub struct HumanProApp {
     filmstrip: Vec<FilmstripItem>,
     selected_filmstrip_index: Option<usize>,
+    reduce_motion: bool,
     status: String,
     ai_status: String,
     edits: EditState,
@@ -51,6 +52,7 @@ impl Default for HumanProApp {
             ai_status,
             filmstrip: Vec::new(),
             selected_filmstrip_index: None,
+            reduce_motion: false,
             edits: EditState::default(),
             preset_name: None,
             image_path: None,
@@ -303,6 +305,12 @@ fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
 
 impl eframe::App for HumanProApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Keep UI motion short and make it user-configurable. egui owns the
+        // animation clock; slider values themselves remain directly controlled
+        // by pointer input and are never spring-animated while dragging.
+        ctx.style_mut(|style| {
+            style.animation_time = if self.reduce_motion { 0.0 } else { 0.16 };
+        });
         if let Some(receiver) = &self.ai_setup {
             match receiver.try_recv() {
                 Ok(Ok(pipeline)) => {
@@ -344,6 +352,7 @@ impl eframe::App for HumanProApp {
         egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
+                ui.checkbox(&mut self.reduce_motion, "Reduce motion").on_hover_text("Disable interface animations for a calmer, more immediate interface");
                 ui.separator();
                 if ui.button("Open photos").clicked() { self.open_image(ctx, false); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
