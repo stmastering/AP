@@ -441,7 +441,7 @@ impl eframe::App for HumanProApp {
                                 if response.clicked() { clicked = Some(index); }
                                 if selected {
                                     ui.painter().rect_stroke(response.rect.expand(2.0), 2.0,
-                                        egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 165, 255)),
+                                        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 165, 255)),
                                         egui::StrokeKind::Outside);
                                 }
                                 let name = item.path.file_name().and_then(|n| n.to_str()).unwrap_or("Photo");
