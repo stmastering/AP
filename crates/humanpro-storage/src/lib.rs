@@ -93,8 +93,7 @@ mod tests {
     #[test]
     fn saves_using_current_recipe_version_and_round_trips() {
         let path = test_path();
-        let mut recipe = Recipe::default();
-        recipe.format_version = 1;
+        let recipe = Recipe { format_version: 1, ..Recipe::default() };
         save_recipe(&path, &recipe).unwrap();
         let loaded = load_recipe(&path).unwrap();
         assert_eq!(loaded.format_version, RECIPE_FORMAT_VERSION);
