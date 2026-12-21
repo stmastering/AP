@@ -588,19 +588,18 @@ impl eframe::App for HumanProApp {
                 let image_size = texture.size_vec2();
                 let fit_scale = (canvas.rect.width() / image_size.x)
                     .min(canvas.rect.height() / image_size.y)
-                    .min(1.0)
-                    .max(0.01);
+                    .clamp(0.01, 1.0);
                 if canvas.hovered() {
                     let scroll_y = ctx.input(|input| input.raw_scroll_delta.y);
-                    if scroll_y.abs() > 0.0 {
-                        if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
-                            let old_center = canvas.rect.center() + self.view_offset;
-                            let factor = (scroll_y * 0.0015).exp().clamp(0.5, 2.0);
-                            let next_zoom = (self.view_zoom * factor).clamp(0.1, 16.0);
-                            let applied_factor = next_zoom / self.view_zoom;
-                            self.view_offset += (pointer - old_center) * (1.0 - applied_factor);
-                            self.view_zoom = next_zoom;
-                        }
+                    if scroll_y.abs() > 0.0
+                        && let Some(pointer) = ctx.input(|input| input.pointer.hover_pos())
+                    {
+                        let old_center = canvas.rect.center() + self.view_offset;
+                        let factor = (scroll_y * 0.0015).exp().clamp(0.5, 2.0);
+                        let next_zoom = (self.view_zoom * factor).clamp(0.1, 16.0);
+                        let applied_factor = next_zoom / self.view_zoom;
+                        self.view_offset += (pointer - old_center) * (1.0 - applied_factor);
+                        self.view_zoom = next_zoom;
                     }
                 }
                 if canvas.dragged() {
