@@ -2441,9 +2441,9 @@ def main() -> int:
             f"Загрузка модели {index + 1}/4 — {model_names.get(asset_id, asset_id)}: {amount}"
         )
     def models_ready() -> None:
-        window.model_progress.setRange(0, 400)
-        window.model_progress.setValue(400)
-        window.model_progress.setFormat("Модели загружены")
+        # The startup download is complete: remove the progress widget entirely
+        # rather than leaving a full progress bar in the status area.
+        window.model_progress.hide()
         window.status.setText("AI-модели готовы. Можно использовать AI-ретушь.")
     def models_failed(message: str) -> None:
         window.model_progress.hide()
