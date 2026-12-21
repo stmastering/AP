@@ -7,6 +7,7 @@ use std::{path::PathBuf, sync::{Arc, mpsc::{self, Receiver}}};
 
 pub struct HumanProApp {
     status: String,
+    ai_status: String,
     edits: EditState,
     preset_name: Option<String>,
     image_path: Option<PathBuf>,
@@ -33,12 +34,13 @@ impl Default for HumanProApp {
                 });
             let _ = sender.send(result);
         });
-        let (status, ai_setup) = match worker {
-            Ok(_worker) => ("Preparing AI models and runtimes in the background…".into(), Some(receiver)),
-            Err(error) => (format!("AI setup could not start: {error}"), None),
+        let (status, ai_status, ai_setup) = match worker {
+            Ok(_worker) => ("Ready".into(), "Preparing AI models and runtimes in the background…".into(), Some(receiver)),
+            Err(error) => ("AI setup could not start".into(), format!("AI setup could not start: {error}"), None),
         };
         Self {
             status,
+            ai_status,
             edits: EditState::default(),
             preset_name: None,
             image_path: None,
@@ -226,16 +228,16 @@ impl eframe::App for HumanProApp {
             match receiver.try_recv() {
                 Ok(Ok(pipeline)) => {
                     self.ai_pipeline = Some(pipeline);
-                    self.status = "AI runtimes and models are ready. Select a photo and run skin retouch.".into();
+                    self.ai_status = "AI ready: runtimes and all models loaded.".into();
                     self.ai_setup = None;
                 }
                 Ok(Err(error)) => {
-                    self.status = format!("AI unavailable: {error}");
+                    self.ai_status = format!("AI unavailable: {error}");
                     self.ai_setup = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.status = "AI setup worker stopped unexpectedly.".into();
+                    self.ai_status = "AI unavailable: setup worker stopped unexpectedly.".into();
                     self.ai_setup = None;
                 }
             }
@@ -247,16 +249,16 @@ impl eframe::App for HumanProApp {
                     self.retouch_result = None;
                     self.rendered_signature = None;
                     self.refresh_preview(ctx);
-                    self.status = "AI skin retouch complete. Original photo remains unchanged.".into();
+                    self.ai_status = "AI retouch complete. Original photo remains unchanged.".into();
                 }
                 Ok(Err(error)) => {
                     self.retouch_result = None;
-                    self.status = format!("AI retouch failed; original photo preserved: {error}");
+                    self.ai_status = format!("AI retouch failed; original photo preserved: {error}");
                 }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.retouch_result = None;
-                    self.status = "AI retouch worker stopped unexpectedly; original photo preserved.".into();
+                    self.ai_status = "AI retouch worker stopped unexpectedly; original photo preserved.".into();
                 }
             }
         }
@@ -275,7 +277,7 @@ impl eframe::App for HumanProApp {
                 {
                         let (sender, receiver) = mpsc::channel();
                         self.retouch_result = Some(receiver);
-                        self.status = "AI skin retouch is running in the background…".into();
+                        self.ai_status = "AI skin retouch is running in the background…".into();
                         let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
                             let result = (|| -> Result<PixelBuffer, String> {
                                 if source.channels != 3 {
@@ -295,11 +297,13 @@ impl eframe::App for HumanProApp {
                         });
                         if let Err(error) = worker {
                             self.retouch_result = None;
-                            self.status = format!("AI retouch worker could not start: {error}");
+                            self.ai_status = format!("AI retouch worker could not start: {error}");
                         }
                 }
                 ui.separator();
                 ui.label(&self.status);
+                ui.separator();
+                ui.label(&self.ai_status).on_hover_text(&self.ai_status);
             });
         });
         self.show_develop_panel(ctx);
