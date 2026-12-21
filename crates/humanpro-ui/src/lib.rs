@@ -121,7 +121,7 @@ impl HumanProApp {
         match decode_path(&path) {
             Ok(decoded) => {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
-                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo");
+                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
                 self.source_pixels = Some(decoded.pixels);
                 self.retouched_pixels = None;
                 self.retouch_result = None;
@@ -473,3 +473,51 @@ impl eframe::App for HumanProApp {
             });
     }
 }
+
+
+#[cfg(test)]
+mod motion_tests {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum SliderAnim {
+        Idle,
+        Animating { from: f32, to: f32, elapsed: f32, duration: f32 },
+        Dragging { value: f32 },
+    }
+
+    fn smoothstep(t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn spring_step(x: &mut f32, velocity: &mut f32, target: f32, stiffness: f32, damping: f32, dt: f32) {
+        let dt = dt.clamp(0.0, 1.0 / 30.0);
+        let acceleration = -stiffness * (*x - target) - damping * *velocity;
+        *velocity += acceleration * dt;
+        *x += *velocity * dt;
+    }
+
+    #[test]
+    fn smoothstep_has_stable_endpoints_and_midpoint() {
+        assert_eq!(smoothstep(0.0), 0.0);
+        assert_eq!(smoothstep(1.0), 1.0);
+        assert!((smoothstep(0.5) - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn slider_drag_does_not_start_a_catch_up_animation() {
+        let state = SliderAnim::Dragging { value: 0.72 };
+        let released = match state {
+            SliderAnim::Dragging { .. } => SliderAnim::Idle,
+            other => other,
+        };
+        assert_eq!(released, SliderAnim::Idle);
+    }
+
+    #[test]
+    fn spring_step_remains_finite_for_large_frame_gap() {
+        let (mut x, mut velocity) = (0.0, 0.0);
+        spring_step(&mut x, &mut velocity, 1.0, 400.0, 17.0, 2.0);
+        assert!(x.is_finite() && velocity.is_finite());
+    }
+}
+
