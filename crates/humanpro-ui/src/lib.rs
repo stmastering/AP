@@ -360,6 +360,10 @@ fn render_preview(source: &PixelBuffer, edits: &EditState, interactive: bool) ->
     }
 }
 
+fn is_current_retouch_job(job_id: u64, current_job_id: u64) -> bool {
+    job_id == current_job_id
+}
+
 fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
     let exposure = 2.0_f32.powf(edits.exposure_ev);
     let contrast = 1.0 + edits.contrast / 100.0;
@@ -430,7 +434,7 @@ impl eframe::App for HumanProApp {
             match receiver.try_recv() {
                 Ok((job_id, result)) => {
                     self.retouch_result = None;
-                    if job_id == self.retouch_job_id {
+                    if is_current_retouch_job(job_id, self.retouch_job_id) {
                         match result {
                             Ok(pixels) => {
                                 self.retouched_pixels = Some(Arc::new(pixels));
@@ -600,6 +604,12 @@ mod motion_tests {
         let acceleration = -stiffness * (*x - target) - damping * *velocity;
         *velocity += acceleration * dt;
         *x += *velocity * dt;
+    }
+
+    #[test]
+    fn stale_ai_retouch_results_are_rejected_after_source_changes() {
+        assert!(super::is_current_retouch_job(7, 7));
+        assert!(!super::is_current_retouch_job(6, 7));
     }
 
     #[test]
