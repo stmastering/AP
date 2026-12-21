@@ -46,7 +46,7 @@ fn packaged_models_and_native_runtimes_execute_real_inference() {
         runtime_dir.join("onnxruntime.dll"),
     ).expect("initialize ONNX Runtime with BiSeNet model");
     let labels = parser.parse(&rgb, width, height).expect("execute BiSeNet inference");
-    assert_eq!((labels.width(), labels.height()), (512, 512));
+    assert_eq!((labels.width, labels.height), (512, 512));
 
     let retouch = LiteRtAbpnRetouchEngine::load(
         bundle.path(humanpro_models::ModelAssetId::AbpnSmooth),
