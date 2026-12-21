@@ -3,7 +3,7 @@ use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
-use std::{path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver, TryRecvError}}};
+use std::{path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
 struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
