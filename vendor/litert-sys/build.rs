@@ -442,6 +442,73 @@ fn download_and_verify(url: &str, p: &Prebuilt, dir: &Path) {
     fs::write(dir.join(format!("{}.verified", p.name)), p.oid).expect("write verified marker");
 }
 
+#[cfg(test)]
+mod cache_verification_tests {
+    use super::{aar_output_ok, file_ok, Prebuilt};
+    use std::{fs, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}};
+
+    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "litert-sys-cache-test-{}-{id}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).expect("create test cache");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn prebuilt_cache_requires_matching_digest_marker() {
+        let dir = TestDir::new();
+        let artifact = Prebuilt {
+            name: "LiteRt.dll",
+            oid: "0123456789abcdef",
+            size: 4,
+        };
+        fs::write(dir.0.join(artifact.name), b"data").unwrap();
+        fs::write(dir.0.join("LiteRt.dll.verified"), "wrong-digest").unwrap();
+        assert!(!file_ok(&dir.0, &artifact));
+
+        fs::write(dir.0.join("LiteRt.dll.verified"), artifact.oid).unwrap();
+        assert!(file_ok(&dir.0, &artifact));
+
+        fs::remove_file(dir.0.join("LiteRt.dll")).unwrap();
+        assert!(!file_ok(&dir.0, &artifact));
+    }
+
+    #[test]
+    fn extracted_android_library_cache_checks_file_digest() {
+        use sha2::{Digest, Sha256};
+
+        let dir = TestDir::new();
+        let name = "libLiteRt.so";
+        let bytes = b"verified library";
+        fs::write(dir.0.join(name), bytes).unwrap();
+        let digest = super::hex(&Sha256::digest(bytes));
+        fs::write(dir.0.join(format!("{name}.verified")), &digest).unwrap();
+        assert!(aar_output_ok(&dir.0, name));
+
+        fs::write(dir.0.join(name), b"tampered library").unwrap();
+        assert!(!aar_output_ok(&dir.0, name));
+
+        fs::write(dir.0.join(name), bytes).unwrap();
+        fs::write(dir.0.join(format!("{name}.verified")), "stale-digest").unwrap();
+        assert!(!aar_output_ok(&dir.0, name));
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
