@@ -20,6 +20,39 @@ jobs:
         run: cargo fmt --all
       - name: Compile workspace
         run: cargo check --workspace --all-targets --all-features
+      - name: Prepare pinned Windows AI runtimes
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'HumanPro-runtime'
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+
+          # MediaPipe 0.10.35 wheel and digest are pinned by mediapipe 0.1.0.
+          $mpWheel = Join-Path $env:RUNNER_TEMP 'mediapipe-0.10.35-win_amd64.whl'
+          Invoke-WebRequest -Uri 'https://files.pythonhosted.org/packages/5b/f6/763477e9aeed98accc984ed6ee3f11a21a0c5fd1d1c6586b8d07067748ff/mediapipe-0.10.35-py3-none-win_amd64.whl' -OutFile $mpWheel
+          $mpHash = (Get-FileHash -Algorithm SHA256 $mpWheel).Hash.ToLowerInvariant()
+          if ($mpHash -ne 'b08f001cf3c3cd0d88d9ed68f3368dc8a4913f568281a93117f083115aa672ba') { throw "MediaPipe wheel SHA-256 mismatch: $mpHash" }
+          $mpExtract = Join-Path $env:RUNNER_TEMP 'mediapipe-wheel'
+          Expand-Archive -LiteralPath $mpWheel -DestinationPath $mpExtract -Force
+          $mpDlls = @(Get-ChildItem $mpExtract -Filter 'libmediapipe.dll' -File -Recurse)
+          if ($mpDlls.Count -ne 1) { throw "Expected one libmediapipe.dll in the pinned MediaPipe wheel; found $($mpDlls.Count)" }
+          Copy-Item $mpDlls[0].FullName (Join-Path $runtime 'libmediapipe.dll')
+
+          # ort 2.0.0-rc.13 enables API 27; use the matching ONNX Runtime 1.28.0.
+          $ortZip = Join-Path $env:RUNNER_TEMP 'onnxruntime-win-x64-1.28.0.zip'
+          Invoke-WebRequest -Uri 'https://github.com/microsoft/onnxruntime/releases/download/v1.28.0/onnxruntime-win-x64-1.28.0.zip' -OutFile $ortZip
+          $ortHash = (Get-FileHash -Algorithm SHA256 $ortZip).Hash.ToLowerInvariant()
+          if ($ortHash -ne 'abef733dacbe2f571547a7150b479b5cb9cc0df22f96c24983a42cadb1b4f8bc') { throw "ONNX Runtime archive SHA-256 mismatch: $ortHash" }
+          $ortExtract = Join-Path $env:RUNNER_TEMP 'onnxruntime'
+          Expand-Archive -LiteralPath $ortZip -DestinationPath $ortExtract -Force
+          $ortDlls = @(Get-ChildItem $ortExtract -Filter 'onnxruntime.dll' -File -Recurse)
+          if ($ortDlls.Count -ne 1) { throw "Expected one onnxruntime.dll in the pinned ONNX Runtime archive; found $($ortDlls.Count)" }
+          Copy-Item $ortDlls[0].FullName (Join-Path $runtime 'onnxruntime.dll')
+
+          $liteRtDll = Join-Path $env:LOCALAPPDATA 'litert-sys\v0.10.2\x86_64-pc-windows-msvc\libLiteRt.dll'
+          if (!(Test-Path $liteRtDll)) { throw "LiteRT runtime DLL was not downloaded to $liteRtDll" }
+          Copy-Item $liteRtDll (Join-Path $runtime 'libLiteRt.dll')
+          Get-ChildItem $runtime -File | ForEach-Object { Write-Host "$($_.Name): $($_.Length) bytes" }
+          Add-Content -Path $env:GITHUB_ENV -Value "HUMANPRO_RUNTIME_STAGING=$runtime"
       - name: Generate LiteRT MSVC import library
         shell: pwsh
         run: |
@@ -89,6 +122,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not inspect executable DLL dependencies" }
           $liteRtDll = Join-Path $env:LOCALAPPDATA 'litert-sys\v0.10.2\x86_64-pc-windows-msvc\libLiteRt.dll'
           if (Test-Path $liteRtDll) { Copy-Item $liteRtDll $bundle }
+          foreach ($runtimeName in @('libmediapipe.dll', 'onnxruntime.dll', 'libLiteRt.dll')) {
+            $runtimeFile = Join-Path $env:HUMANPRO_RUNTIME_STAGING $runtimeName
+            if (!(Test-Path $runtimeFile)) { throw "Pinned AI runtime is missing from staging: $runtimeFile" }
+            Copy-Item $runtimeFile $bundle
+          }
           @'
           HumanPro Windows preview (x64)
 
@@ -105,8 +143,11 @@ jobs:
           - Texture, Clarity and Dehaze controls are not yet implemented.
           - The four pinned AI model files are downloaded on first launch to
             %LOCALAPPDATA%\HumanPro\models and SHA-256 verified.
-          - AI inference is not yet connected to the editor controls; model
-            download is implemented, but does not itself enable AI retouch.
+          - MediaPipe 0.10.35, ONNX Runtime 1.28.0 and LiteRT native runtime
+            DLLs are bundled beside the executable and version/checksum pinned
+            by the build workflow.
+          - AI inference is not yet connected to the editor controls; bundled
+            runtimes and downloaded models do not themselves enable AI retouch.
           - RAW decoding, LUT application, batch processing, project history and
             a multi-image filmstrip are not yet integrated into the UI.
           - Preview rendering currently runs synchronously on the UI thread.
