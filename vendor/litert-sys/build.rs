@@ -388,20 +388,21 @@ fn aar_is_verified(aar_path: &Path) -> bool {
     if meta.len() != ANDROID_AAR_SIZE {
         return false;
     }
-    aar_path
-        .parent()
-        .map(|p| p.join(".aar.verified").exists())
-        .unwrap_or(false)
+    let Some(parent) = aar_path.parent() else {
+        return false;
+    };
+    fs::read_to_string(parent.join(".aar.verified"))
+        .is_ok_and(|marker| marker.trim() == ANDROID_AAR_SHA256)
 }
 
 fn file_ok(dir: &Path, p: &Prebuilt) -> bool {
-    // A `.verified` marker is written only after the bytes matched the
-    // pinned SHA-256. Its presence (alongside the file) is authoritative —
-    // we don't re-check file length here because post-download mutations
-    // like install_name_tool may legitimately change the byte count on
-    // macOS. Absent the marker, the file is treated as missing and
-    // re-downloaded from scratch.
-    dir.join(p.name).exists() && dir.join(format!("{}.verified", p.name)).exists()
+    // The marker records the exact pinned digest. Checking its contents
+    // prevents a stale marker for another artifact/version from blessing
+    // an unrelated cached file. The file itself may be modified by
+    // install_name_tool on macOS, so its original byte hash is not repeated.
+    dir.join(p.name).is_file()
+        && fs::read_to_string(dir.join(format!("{}.verified", p.name)))
+            .is_ok_and(|marker| marker.trim() == p.oid)
 }
 
 fn download_and_verify(url: &str, p: &Prebuilt, dir: &Path) {
