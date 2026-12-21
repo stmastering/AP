@@ -25,7 +25,7 @@ impl Default for HumanProApp {
     fn default() -> Self {
         let (sender, receiver) = mpsc::channel();
         let worker = std::thread::Builder::new().name("humanpro-ai-setup".into()).spawn(move || {
-            let result = humanpro_models::ModelBundle::ensure_user_cache()
+            let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
                 .map_err(|error| error.to_string())
                 .and_then(|bundle| {
                     PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
@@ -303,7 +303,7 @@ impl eframe::App for HumanProApp {
                         self.ai_setup = Some(receiver);
                         self.ai_status = "Retrying AI model and runtime initialization…".into();
                         let worker = std::thread::Builder::new().name("humanpro-ai-setup-retry".into()).spawn(move || {
-                            let result = humanpro_models::ModelBundle::ensure_user_cache()
+                            let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
                                 .map_err(|error| error.to_string())
                                 .and_then(|bundle| {
                                     PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
