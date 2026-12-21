@@ -35,6 +35,7 @@ pub struct HumanProApp {
     preview_rx: Receiver<PreviewResult>,
     preview_job_id: u64,
     preview_pending: bool,
+    preview_worker_error: Option<String>,
 }
 
 impl Default for HumanProApp {
@@ -42,7 +43,7 @@ impl Default for HumanProApp {
         let preview_mailbox = Arc::new((Mutex::new(None::<PreviewJob>), Condvar::new()));
         let worker_mailbox = Arc::clone(&preview_mailbox);
         let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
-        let _preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
+        let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
             loop {
                 let job = {
                     let (lock, wake) = &*worker_mailbox;
@@ -56,6 +57,7 @@ impl Default for HumanProApp {
                 if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
             }
         });
+        let preview_worker_error = preview_worker.err().map(|error| error.to_string());
         let (sender, receiver) = mpsc::channel();
         let worker = std::thread::Builder::new().name("humanpro-ai-setup".into()).spawn(move || {
             let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
@@ -92,6 +94,7 @@ impl Default for HumanProApp {
             preview_rx,
             preview_job_id: 0,
             preview_pending: false,
+            preview_worker_error,
         }
     }
 }
@@ -167,6 +170,11 @@ impl HumanProApp {
     }
 
     fn refresh_preview(&mut self, _ctx: &egui::Context) {
+        if let Some(error) = &self.preview_worker_error {
+            self.preview_pending = false;
+            self.status = format!("Preview worker could not start: {error}");
+            return;
+        }
         let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
         self.preview_job_id = self.preview_job_id.wrapping_add(1);
         let job = PreviewJob { id: self.preview_job_id, source: Arc::clone(source), edits: self.edits.clone() };
