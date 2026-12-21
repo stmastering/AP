@@ -269,12 +269,9 @@ impl eframe::App for HumanProApp {
                 if ui.button("Open photo").clicked() { self.open_image(ctx); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 if ui.button("Export image").clicked() { self.save_image(); }
-                let can_retouch = self.ai_pipeline.is_some()
-                    && self.source_pixels.is_some()
-                    && self.retouch_result.is_none();
-                if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked()
-                    && let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone())
-                {
+                let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
+                if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
+                    if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
                         let (sender, receiver) = mpsc::channel();
                         self.retouch_result = Some(receiver);
                         self.ai_status = "AI skin retouch is running in the background…".into();
@@ -299,6 +296,27 @@ impl eframe::App for HumanProApp {
                             self.retouch_result = None;
                             self.ai_status = format!("AI retouch worker could not start: {error}");
                         }
+                    } else if self.ai_setup.is_some() {
+                        self.ai_status = "AI models are still loading. Wait for the result, then click AI skin retouch again.".into();
+                    } else {
+                        let (sender, receiver) = mpsc::channel();
+                        self.ai_setup = Some(receiver);
+                        self.ai_status = "Retrying AI model and runtime initialization…".into();
+                        let worker = std::thread::Builder::new().name("humanpro-ai-setup-retry".into()).spawn(move || {
+                            let result = humanpro_models::ModelBundle::ensure_user_cache()
+                                .map_err(|error| error.to_string())
+                                .and_then(|bundle| {
+                                    PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
+                                        .map(Arc::new)
+                                        .map_err(|error| error.to_string())
+                                });
+                            let _ = sender.send(result);
+                        });
+                        if let Err(error) = worker {
+                            self.ai_setup = None;
+                            self.ai_status = format!("AI initialization retry could not start: {error}");
+                        }
+                    }
                 }
                 ui.separator();
                 ui.label(&self.status);
