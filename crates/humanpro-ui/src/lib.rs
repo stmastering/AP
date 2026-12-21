@@ -29,7 +29,8 @@ pub struct HumanProApp {
     rendered_signature: Option<EditState>,
     ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
-    retouch_result: Option<Receiver<Result<PixelBuffer, String>>>,
+    retouch_result: Option<Receiver<(u64, Result<PixelBuffer, String>)>>,
+    retouch_job_id: u64,
     retouched_pixels: Option<Arc<PixelBuffer>>,
     preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
     preview_rx: Receiver<PreviewResult>,
@@ -91,6 +92,7 @@ impl Default for HumanProApp {
             ai_setup,
             ai_pipeline: None,
             retouch_result: None,
+            retouch_job_id: 0,
             retouched_pixels: None,
             preview_mailbox,
             preview_rx,
@@ -135,6 +137,7 @@ impl HumanProApp {
         }
         if let Some((path, pixels, size)) = first_image {
             self.source_pixels = Some(Arc::new(pixels));
+            self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
             self.retouched_pixels = None;
             self.retouch_result = None;
             self.image_dimensions = Some(size);
@@ -158,6 +161,7 @@ impl HumanProApp {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
                 self.source_pixels = Some(Arc::new(decoded.pixels));
+                self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
                 self.retouched_pixels = None;
                 self.retouch_result = None;
                 self.image_dimensions = Some(size);
@@ -424,16 +428,21 @@ impl eframe::App for HumanProApp {
         }
         if let Some(receiver) = &self.retouch_result {
             match receiver.try_recv() {
-                Ok(Ok(pixels)) => {
-                    self.retouched_pixels = Some(Arc::new(pixels));
+                Ok((job_id, result)) => {
                     self.retouch_result = None;
-                    self.rendered_signature = None;
-                    self.refresh_preview(ctx);
-                    self.ai_status = "AI retouch complete. Original photo remains unchanged.".into();
-                }
-                Ok(Err(error)) => {
-                    self.retouch_result = None;
-                    self.ai_status = format!("AI retouch failed; original photo preserved: {error}");
+                    if job_id == self.retouch_job_id {
+                        match result {
+                            Ok(pixels) => {
+                                self.retouched_pixels = Some(Arc::new(pixels));
+                                self.rendered_signature = None;
+                                self.refresh_preview(ctx);
+                                self.ai_status = "AI retouch complete. Original photo remains unchanged.".into();
+                            }
+                            Err(error) => {
+                                self.ai_status = format!("AI retouch failed; original photo preserved: {error}");
+                            }
+                        }
+                    }
                 }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -456,6 +465,7 @@ impl eframe::App for HumanProApp {
                 if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
                     if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
                         let (sender, receiver) = mpsc::channel();
+                        let job_id = self.retouch_job_id;
                         self.retouch_result = Some(receiver);
                         self.ai_status = "AI skin retouch is running in the background…".into();
                         let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
@@ -473,7 +483,7 @@ impl eframe::App for HumanProApp {
                                 PixelBuffer::new(source.width, source.height, 3, output_rgb)
                                     .map_err(|error| error.to_string())
                             })();
-                            let _ = sender.send(result);
+                            let _ = sender.send((job_id, result));
                         });
                         if let Err(error) = worker {
                             self.retouch_result = None;
