@@ -12,9 +12,7 @@
 //!   `LITERT_NO_DOWNLOAD`   — fail hard if the cache is empty (air-gapped CI).
 //!   `LITERT_CACHE_DIR`     — override the cache location.
 //!
-//! Maintainer feature:
-//!   `--features generate-bindings` — re-run bindgen on `wrapper.h` against
-//!                                     the vendored headers (needs libclang).
+//! Bindings are pre-generated for supported targets; no libclang is required.
 
 use std::{
     env, fs,
@@ -27,8 +25,6 @@ use sha2::{Digest, Sha256};
 const LITERT_LM_TAG: &str = "v0.10.2";
 const LITERT_MAVEN_VERSION: &str = "2.1.4";
 
-#[cfg(feature = "generate-bindings")]
-const LITERT_HEADERS_VERSION: &str = "2.1.4";
 
 /// A single prebuilt file pinned by SHA-256 (which is the Git LFS OID, so the
 /// same string serves as both the content address for the download request
@@ -200,12 +196,6 @@ fn main() {
     emit_link_directives(&target, lib_dir.as_deref());
 }
 
-#[cfg(feature = "generate-bindings")]
-fn emit_bindings(_target: &str, out_dir: &Path) {
-    generate_bindings(out_dir);
-}
-
-#[cfg(not(feature = "generate-bindings"))]
 fn emit_bindings(target: &str, out_dir: &Path) {
     let pregenerated = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
@@ -215,46 +205,11 @@ fn emit_bindings(target: &str, out_dir: &Path) {
     if !pregenerated.exists() {
         panic!(
             "litert-sys: no pre-generated bindings for target `{target}`.\n\
-             Run with `--features generate-bindings` (needs libclang) or add \
-             src/bindings/{target}.rs.",
+             Add src/bindings/{target}.rs for this target.",
         );
     }
     fs::copy(&pregenerated, out_dir.join("bindings.rs")).expect("copy pre-generated bindings");
     println!("cargo:rerun-if-changed={}", pregenerated.display());
-}
-
-#[cfg(feature = "generate-bindings")]
-fn generate_bindings(out_dir: &Path) {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let headers_dir = manifest_dir
-        .join("third_party")
-        .join(format!("litert-v{LITERT_HEADERS_VERSION}"));
-    assert!(
-        headers_dir.join("litert/c/litert_common.h").exists(),
-        "vendored headers not found at {}",
-        headers_dir.display()
-    );
-
-    bindgen::Builder::default()
-        .header(manifest_dir.join("wrapper.h").to_string_lossy())
-        .clang_arg(format!("-I{}", headers_dir.display()))
-        // LiteRT uses `typedef enum : int8_t { ... }` (C23 typed enums) in a
-        // few headers — e.g. litert_logging.h. Default C dialect rejects it.
-        .clang_arg("-std=gnu2x")
-        .allowlist_function("LiteRt.*")
-        .allowlist_type("LiteRt.*")
-        .allowlist_type("kLiteRt.*")
-        .allowlist_var("kLiteRt.*")
-        .allowlist_var("LITERT_.*")
-        .prepend_enum_name(false)
-        .layout_tests(false)
-        .derive_default(true)
-        .derive_debug(true)
-        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
-        .generate()
-        .expect("bindgen failed")
-        .write_to_file(out_dir.join("bindings.rs"))
-        .expect("write bindings.rs");
 }
 
 // ---------------------------------------------------------------------------
