@@ -53,6 +53,39 @@ jobs:
           Copy-Item $liteRtDll (Join-Path $runtime 'libLiteRt.dll')
           Get-ChildItem $runtime -File | ForEach-Object { Write-Host "$($_.Name): $($_.Length) bytes" }
           Add-Content -Path $env:GITHUB_ENV -Value "HUMANPRO_RUNTIME_STAGING=$runtime"
+      - name: Prepare pinned AI model bundle
+        shell: pwsh
+        run: |
+          $models = Join-Path $env:RUNNER_TEMP 'HumanPro-models'
+          New-Item -ItemType Directory -Force -Path $models | Out-Null
+          $assets = @(
+            @{ name='face_landmarker.task'; url='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'; sha='64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff'; gzip=$false },
+            @{ name='resnet18_v2.onnx'; url='https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18_v2.onnx'; sha='e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16'; gzip=$false },
+            @{ name='skin-smooth-512-gpu.tflite'; url='https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-smooth-512-gpu.tflite.gz'; sha='c50b14b594f5136bccbf35ff11ea20c075f681ad4d088ecbc24466cdab52b043'; gzip=$true },
+            @{ name='skin-blemish-768-gpu.tflite'; url='https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-blemish-768-gpu.tflite.gz'; sha='8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5'; gzip=$true }
+          )
+          foreach ($asset in $assets) {
+            $target = Join-Path $models $asset.name
+            $download = Join-Path $env:RUNNER_TEMP ($asset.name + '.download')
+            Invoke-WebRequest -Uri $asset.url -OutFile $download
+            if ($asset.gzip) {
+              $input = [System.IO.File]::OpenRead($download)
+              try {
+                $gzip = [System.IO.Compression.GzipStream]::new($input, [System.IO.Compression.CompressionMode]::Decompress)
+                try {
+                  $output = [System.IO.File]::Create($target)
+                  try { $gzip.CopyTo($output) } finally { $output.Dispose() }
+                } finally { $gzip.Dispose() }
+              } finally { $input.Dispose() }
+            } else {
+              Move-Item -Force $download $target
+            }
+            if (Test-Path $download) { Remove-Item $download -Force }
+            $actual = (Get-FileHash -Algorithm SHA256 $target).Hash.ToLowerInvariant()
+            if ($actual -ne $asset.sha) { throw "Model SHA-256 mismatch for $($asset.name): $actual" }
+            Write-Host "$($asset.name): $((Get-Item $target).Length) bytes, SHA-256 verified"
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "HUMANPRO_MODEL_STAGING=$models"
       - name: Generate LiteRT MSVC import library
         shell: pwsh
         run: |
@@ -116,6 +149,7 @@ jobs:
           $bundle = Join-Path $env:RUNNER_TEMP 'HumanPro-Windows-preview'
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
+          Copy-Item $env:HUMANPRO_MODEL_STAGING (Join-Path $bundle 'models') -Recurse
           $releaseDir = Split-Path $exe -Parent
           Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $bundle }
           & $dumpbin /nologo /dependents (Join-Path $bundle 'HumanPro.exe')
@@ -141,8 +175,9 @@ jobs:
 
           Known limitations of this Rust preview:
           - Texture, Clarity and Dehaze controls are not yet implemented.
-          - The four pinned AI model files are downloaded on first launch to
-            %LOCALAPPDATA%\HumanPro\models and SHA-256 verified.
+          - All four pinned AI model files are included in the models folder
+            and SHA-256 verified during the build; first-run model downloads
+            are not required.
           - MediaPipe 0.10.35, ONNX Runtime 1.28.0 and LiteRT native runtime
             DLLs are bundled beside the executable and version/checksum pinned
             by the build workflow.
@@ -154,9 +189,8 @@ jobs:
           - RAW decoding, LUT application, batch processing, project history and
             a multi-image filmstrip are not yet integrated into the UI.
           - Preview rendering currently runs synchronously on the UI thread.
-          - CI launches the packaged executable for a short startup smoke test;
-            it does not automate interactive editing. First-run model download
-            requires HTTPS access.
+          - CI verifies the packaged model files and launches the executable,
+            but does not yet automate interactive AI inference on a portrait.
 
           Windows x64 is required. If startup fails, send the exact Windows
           error text and your Windows version.
