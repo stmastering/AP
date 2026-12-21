@@ -14,8 +14,16 @@ impl MediaPipeFaceLandmarker {
         model_path: impl AsRef<Path>,
         runtime_library: impl AsRef<Path>,
     ) -> Result<Self, AiError> {
+        let runtime_library = runtime_library.as_ref();
+        if !runtime_library.is_file() {
+            return Err(AiError::ModelUnavailable(format!(
+                "MediaPipe native runtime DLL is missing: {}",
+                runtime_library.display()
+            )));
+        }
         // MediaPipe resolves its C API library from this process environment variable.
-        unsafe { std::env::set_var("MEDIAPIPE_LIB", runtime_library.as_ref()); }
+        // Set it before constructing any MediaPipe task/runtime in this process.
+        unsafe { std::env::set_var("MEDIAPIPE_LIB", runtime_library); }
         Self::load(model_path)
     }
 
