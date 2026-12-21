@@ -5,7 +5,15 @@ use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
 use std::{path::PathBuf, sync::{Arc, mpsc::{self, Receiver}}};
 
+struct FilmstripItem {
+    path: PathBuf,
+    thumbnail: egui::TextureHandle,
+    dimensions: [usize; 2],
+}
+
 pub struct HumanProApp {
+    filmstrip: Vec<FilmstripItem>,
+    selected_filmstrip_index: Option<usize>,
     status: String,
     ai_status: String,
     edits: EditState,
@@ -41,6 +49,8 @@ impl Default for HumanProApp {
         Self {
             status,
             ai_status,
+            filmstrip: Vec::new(),
+            selected_filmstrip_index: None,
             edits: EditState::default(),
             preset_name: None,
             image_path: None,
@@ -58,25 +68,69 @@ impl Default for HumanProApp {
 
 impl HumanProApp {
     fn open_image(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(paths) = rfd::FileDialog::new()
             .add_filter("Images", &["jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp"])
-            .pick_file() else { return; };
+            .pick_files() else { return; };
+        if paths.is_empty() { return; }
+
+        self.filmstrip.clear();
+        self.selected_filmstrip_index = None;
+        let mut first_image = None;
+        for path in paths {
+            match decode_path(&path) {
+                Ok(decoded) => {
+                    let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
+                    let thumbnail = make_thumbnail(&decoded.pixels, 112);
+                    let texture = ctx.load_texture(
+                        format!("filmstrip-{}", path.display()),
+                        thumbnail,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.filmstrip.push(FilmstripItem { path: path.clone(), thumbnail: texture, dimensions: size });
+                    if first_image.is_none() {
+                        first_image = Some((path, decoded.pixels, size));
+                    }
+                }
+                Err(error) => self.status = format!("Skipped {}: {error}", path.display()),
+            }
+        }
+        if let Some((path, pixels, size)) = first_image {
+            self.source_pixels = Some(pixels);
+            self.retouched_pixels = None;
+            self.retouch_result = None;
+            self.image_dimensions = Some(size);
+            self.image_path = Some(path.clone());
+            self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
+            self.edits = EditState::default();
+            self.preset_name = None;
+            self.rendered_signature = None;
+            self.refresh_preview(ctx);
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo");
+            self.status = format!("{} photos · {name} · {} × {}", self.filmstrip.len(), size[0], size[1]);
+        } else {
+            self.status = "No supported photos could be opened.".into();
+        }
+    }
+
+    fn select_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(path) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
         match decode_path(&path) {
             Ok(decoded) => {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
-                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
+                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo");
                 self.source_pixels = Some(decoded.pixels);
                 self.retouched_pixels = None;
                 self.retouch_result = None;
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path);
+                self.selected_filmstrip_index = Some(index);
                 self.edits = EditState::default();
                 self.preset_name = None;
                 self.rendered_signature = None;
                 self.refresh_preview(ctx);
                 self.status = format!("{name} · {} × {}", size[0], size[1]);
             }
-            Err(error) => self.status = format!("Could not open image: {error}"),
+            Err(error) => self.status = format!("Could not open photo: {error}"),
         }
     }
 
@@ -180,6 +234,29 @@ impl HumanProApp {
                 });
             });
     }
+}
+
+fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
+    let width = source.width as usize;
+    let height = source.height as usize;
+    let scale = (max_edge as f32 / width.max(height) as f32).min(1.0);
+    let tw = ((width as f32 * scale).round() as usize).max(1);
+    let th = ((height as f32 * scale).round() as usize).max(1);
+    let mut rgb = Vec::with_capacity(tw * th * 3);
+    for y in 0..th {
+        let sy = (y * height / th).min(height - 1);
+        for x in 0..tw {
+            let sx = (x * width / tw).min(width - 1);
+            let offset = (sy * width + sx) * source.channels as usize;
+            let pixel = &source.data[offset..offset + source.channels as usize];
+            match source.channels {
+                1 => rgb.extend_from_slice(&[pixel[0], pixel[0], pixel[0]]),
+                2 => rgb.extend_from_slice(&[pixel[0], pixel[0], pixel[0]]),
+                _ => rgb.extend_from_slice(&pixel[..3]),
+            }
+        }
+    }
+    egui::ColorImage::from_rgb([tw, th], &rgb)
 }
 
 fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
@@ -328,16 +405,44 @@ impl eframe::App for HumanProApp {
         if self.rendered_signature.as_ref() != Some(&self.edits) {
             self.refresh_preview(ctx);
         }
-        egui::TopBottomPanel::bottom("filmstrip").resizable(false).default_height(42.0).show(ctx, |ui| {
-            ui.horizontal_centered(|ui| {
-                if let Some(path) = &self.image_path {
-                    ui.label(path.file_name().and_then(|name| name.to_str()).unwrap_or("Photo"));
-                } else { ui.weak("Filmstrip · open a photo to get started"); }
-                if let Some([width, height]) = self.image_dimensions {
-                    ui.separator();
-                    ui.weak(format!("{width} × {height}"));
-                }
+        egui::TopBottomPanel::bottom("filmstrip").resizable(true).default_height(118.0).min_height(88.0).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("FILMSTRIP");
+                ui.weak(format!("{} photos", self.filmstrip.len()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("＋ Add photos").clicked() { self.open_image(ctx); }
+                });
             });
+            ui.separator();
+            if self.filmstrip.is_empty() {
+                ui.centered_and_justified(|ui| ui.weak("Open a folder selection of photos to build your filmstrip"));
+            } else {
+                egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut clicked = None;
+                        for (index, item) in self.filmstrip.iter().enumerate() {
+                            let selected = self.selected_filmstrip_index == Some(index);
+                            ui.vertical(|ui| {
+                                let image = egui::Image::new((item.thumbnail.id(), egui::vec2(104.0, 68.0)))
+                                    .fit_to_exact_size(egui::vec2(104.0, 68.0))
+                                    .sense(egui::Sense::click());
+                                let response = ui.add(image);
+                                if response.clicked() { clicked = Some(index); }
+                                if selected {
+                                    ui.painter().rect_stroke(response.rect.expand(2.0), 2.0,
+                                        egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 165, 255)),
+                                        egui::StrokeKind::Outside);
+                                }
+                                let name = item.path.file_name().and_then(|n| n.to_str()).unwrap_or("Photo");
+                                ui.add_sized([108.0, 16.0], egui::Label::new(egui::RichText::new(name).small()).truncate());
+                                ui.weak(format!("{}×{}", item.dimensions[0], item.dimensions[1]));
+                            });
+                            ui.add_space(6.0);
+                        }
+                        if let Some(index) = clicked { self.select_filmstrip_photo(ctx, index); }
+                    });
+                });
+            }
         });
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
