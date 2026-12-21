@@ -597,6 +597,24 @@ mod motion_tests {
     }
 
     #[test]
+    fn interactive_preview_is_bounded_and_full_preview_keeps_source_resolution() {
+        let source = super::PixelBuffer::new(2400, 1200, 3, vec![96; 2400 * 1200 * 3]).unwrap();
+        let edits = super::EditState::default();
+        let interactive = super::render_preview(&source, &edits, true);
+        assert_eq!((interactive.width, interactive.height), (1200, 600));
+        assert_eq!(interactive.channels, 3);
+        let full = super::render_preview(&source, &edits, false);
+        assert_eq!((full.width, full.height), (2400, 1200));
+        assert_eq!(full.data, source.data);
+    }
+
+    #[test]
+    fn interactive_preview_does_not_upscale_small_sources() {
+        let source = super::PixelBuffer::new(640, 480, 3, vec![128; 640 * 480 * 3]).unwrap();
+        let preview = super::render_preview(&source, &super::EditState::default(), true);
+        assert_eq!((preview.width, preview.height), (640, 480));
+    }
+    #[test]
     fn smoothstep_has_stable_endpoints_and_midpoint() {
         assert_eq!(smoothstep(0.0), 0.0);
         assert_eq!(smoothstep(1.0), 1.0);
