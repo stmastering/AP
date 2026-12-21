@@ -12,3 +12,4 @@ humanpro-imaging = { path = "../humanpro-imaging" }
 rfd = "0.15"
 
 humanpro-models = { path = "../humanpro-models" }
+humanpro-ai = { path = "../humanpro-ai", features = ["full-ai-runtime"] }
