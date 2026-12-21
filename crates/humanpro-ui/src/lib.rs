@@ -109,7 +109,7 @@ impl HumanProApp {
             self.preset_name = None;
             self.rendered_signature = None;
             self.refresh_preview(ctx);
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo");
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
             self.status = format!("{} photos · {name} · {} × {}", self.filmstrip.len(), size[0], size[1]);
         } else {
             self.status = "No supported photos could be opened.".into();
