@@ -2,7 +2,8 @@
 use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
-use std::{path::PathBuf, sync::mpsc::{self, Receiver}};
+use humanpro_ai::PortraitAiPipeline;
+use std::{path::PathBuf, sync::{Arc, mpsc::{self, Receiver}}};
 
 pub struct HumanProApp {
     status: String,
@@ -13,21 +14,28 @@ pub struct HumanProApp {
     image_texture: Option<egui::TextureHandle>,
     image_dimensions: Option<[usize; 2]>,
     rendered_signature: Option<EditState>,
-    model_setup: Option<Receiver<Result<(), String>>>,
+    ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
+    ai_pipeline: Option<Arc<PortraitAiPipeline>>,
+    retouch_result: Option<Receiver<Result<PixelBuffer, String>>>,
+    retouched_pixels: Option<PixelBuffer>,
 }
 
 impl Default for HumanProApp {
     fn default() -> Self {
         let (sender, receiver) = mpsc::channel();
-        let worker = std::thread::Builder::new().name("humanpro-model-setup".into()).spawn(move || {
+        let worker = std::thread::Builder::new().name("humanpro-ai-setup".into()).spawn(move || {
             let result = humanpro_models::ModelBundle::ensure_user_cache()
-                .map(|_| ())
-                .map_err(|error| error.to_string());
+                .map_err(|error| error.to_string())
+                .and_then(|bundle| {
+                    PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
+                        .map(Arc::new)
+                        .map_err(|error| error.to_string())
+                });
             let _ = sender.send(result);
         });
-        let (status, model_setup) = match worker {
-            Ok(_worker) => ("Preparing AI models in the background…".into(), Some(receiver)),
-            Err(error) => (format!("AI model setup could not start: {error}"), None),
+        let (status, ai_setup) = match worker {
+            Ok(_worker) => ("Preparing AI models and runtimes in the background…".into(), Some(receiver)),
+            Err(error) => (format!("AI setup could not start: {error}"), None),
         };
         Self {
             status,
@@ -38,7 +46,10 @@ impl Default for HumanProApp {
             image_texture: None,
             image_dimensions: None,
             rendered_signature: None,
-            model_setup,
+            ai_setup,
+            ai_pipeline: None,
+            retouch_result: None,
+            retouched_pixels: None,
         }
     }
 }
@@ -53,6 +64,8 @@ impl HumanProApp {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
                 self.source_pixels = Some(decoded.pixels);
+                self.retouched_pixels = None;
+                self.retouch_result = None;
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path);
                 self.edits = EditState::default();
@@ -66,7 +79,7 @@ impl HumanProApp {
     }
 
     fn refresh_preview(&mut self, ctx: &egui::Context) {
-        let Some(source) = &self.source_pixels else { return; };
+        let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
         let rendered = render_develop(source, &self.edits);
         let size = [rendered.width as usize, rendered.height as usize];
         let image = egui::ColorImage::from_rgb(size, &rendered.data);
@@ -89,7 +102,8 @@ impl HumanProApp {
             .add_filter("PNG", &["png"])
             .add_filter("TIFF", &["tif", "tiff"])
             .pick_file() else { return; };
-        let rendered = render_develop(source, &self.edits);
+        let base = self.retouched_pixels.as_ref().unwrap_or(source);
+        let rendered = render_develop(base, &self.edits);
         match encode_path(&path, &rendered) {
             Ok(()) => self.status = format!("Exported: {}", path.display()),
             Err(error) => self.status = format!("Export failed: {error}"),
@@ -208,20 +222,41 @@ fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
 
 impl eframe::App for HumanProApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Some(receiver) = &self.model_setup {
+        if let Some(receiver) = &self.ai_setup {
             match receiver.try_recv() {
-                Ok(Ok(())) => {
-                    self.status = "AI model files are downloaded and verified.".into();
-                    self.model_setup = None;
+                Ok(Ok(pipeline)) => {
+                    self.ai_pipeline = Some(pipeline);
+                    self.status = "AI runtimes and models are ready. Select a photo and run skin retouch.".into();
+                    self.ai_setup = None;
                 }
                 Ok(Err(error)) => {
-                    self.status = format!("AI models unavailable (network/download error): {error}");
-                    self.model_setup = None;
+                    self.status = format!("AI unavailable: {error}");
+                    self.ai_setup = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.status = "AI model setup worker stopped unexpectedly.".into();
-                    self.model_setup = None;
+                    self.status = "AI setup worker stopped unexpectedly.".into();
+                    self.ai_setup = None;
+                }
+            }
+        }
+        if let Some(receiver) = &self.retouch_result {
+            match receiver.try_recv() {
+                Ok(Ok(pixels)) => {
+                    self.retouched_pixels = Some(pixels);
+                    self.retouch_result = None;
+                    self.rendered_signature = None;
+                    self.refresh_preview(ctx);
+                    self.status = "AI skin retouch complete. Original photo remains unchanged.".into();
+                }
+                Ok(Err(error)) => {
+                    self.retouch_result = None;
+                    self.status = format!("AI retouch failed; original photo preserved: {error}");
+                }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.retouch_result = None;
+                    self.status = "AI retouch worker stopped unexpectedly; original photo preserved.".into();
                 }
             }
         }
@@ -232,6 +267,37 @@ impl eframe::App for HumanProApp {
                 if ui.button("Open photo").clicked() { self.open_image(ctx); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 if ui.button("Export image").clicked() { self.save_image(); }
+                let can_retouch = self.ai_pipeline.is_some()
+                    && self.source_pixels.is_some()
+                    && self.retouch_result.is_none();
+                if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
+                    if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
+                        let (sender, receiver) = mpsc::channel();
+                        self.retouch_result = Some(receiver);
+                        self.status = "AI skin retouch is running in the background…".into();
+                        let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
+                            let result = (|| -> Result<PixelBuffer, String> {
+                                if source.channels != 3 {
+                                    return Err(format!("AI retouch requires RGB8 input; got {} channels", source.channels));
+                                }
+                                let mut bgr = source.data.clone();
+                                for pixel in bgr.chunks_exact_mut(3) { pixel.swap(0, 2); }
+                                let output_bgr = pipeline.retouch(
+                                    &bgr, &source.data, source.width, source.height, 0.75,
+                                ).map_err(|error| error.to_string())?;
+                                let mut output_rgb = output_bgr;
+                                for pixel in output_rgb.chunks_exact_mut(3) { pixel.swap(0, 2); }
+                                PixelBuffer::new(source.width, source.height, 3, output_rgb)
+                                    .map_err(|error| error.to_string())
+                            })();
+                            let _ = sender.send(result);
+                        });
+                        if let Err(error) = worker {
+                            self.retouch_result = None;
+                            self.status = format!("AI retouch worker could not start: {error}");
+                        }
+                    }
+                }
                 ui.separator();
                 ui.label(&self.status);
             });
