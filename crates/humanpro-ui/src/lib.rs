@@ -275,7 +275,7 @@ impl HumanProApp {
                 .on_hover_text("Drag to edit; hold Shift or Alt for fine adjustment");
             dragging |= value_response.dragged();
             dragging
-        });
+        }).inner
     }
 
     fn show_develop_panel(&mut self, ctx: &egui::Context) {
