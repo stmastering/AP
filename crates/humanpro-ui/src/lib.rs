@@ -3,7 +3,7 @@ use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
-use std::{path::PathBuf, sync::{Arc, mpsc::{self, Receiver, Sender, TryRecvError}}};
+use std::{path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver, Sender, TryRecvError}}};
 
 struct PreviewJob { id: u64, source: PixelBuffer, edits: EditState }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
@@ -31,7 +31,7 @@ pub struct HumanProApp {
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
     retouch_result: Option<Receiver<Result<PixelBuffer, String>>>,
     retouched_pixels: Option<PixelBuffer>,
-    preview_tx: Sender<PreviewJob>,
+    preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
     preview_rx: Receiver<PreviewResult>,
     preview_job_id: u64,
     preview_pending: bool,
@@ -39,11 +39,19 @@ pub struct HumanProApp {
 
 impl Default for HumanProApp {
     fn default() -> Self {
-        let (preview_tx, preview_jobs) = mpsc::channel::<PreviewJob>();
+        let preview_mailbox = Arc::new((Mutex::new(None::<PreviewJob>), Condvar::new()));
+        let worker_mailbox = Arc::clone(&preview_mailbox);
         let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
-        let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
-            while let Ok(mut job) = preview_jobs.recv() {
-                while let Ok(newer) = preview_jobs.try_recv() { job = newer; }
+        let _preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
+            loop {
+                let job = {
+                    let (lock, wake) = &*worker_mailbox;
+                    let mut pending = match lock.lock() { Ok(value) => value, Err(_) => break };
+                    while pending.is_none() {
+                        pending = match wake.wait(pending) { Ok(value) => value, Err(_) => return };
+                    }
+                    pending.take().expect("preview job was checked")
+                };
                 let pixels = render_develop(&job.source, &job.edits);
                 if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
             }
@@ -80,7 +88,7 @@ impl Default for HumanProApp {
             ai_pipeline: None,
             retouch_result: None,
             retouched_pixels: None,
-            preview_tx,
+            preview_mailbox,
             preview_rx,
             preview_job_id: 0,
             preview_pending: false,
@@ -162,11 +170,15 @@ impl HumanProApp {
         let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
         self.preview_job_id = self.preview_job_id.wrapping_add(1);
         let job = PreviewJob { id: self.preview_job_id, source: source.clone(), edits: self.edits.clone() };
-        if self.preview_tx.send(job).is_ok() {
-            self.preview_pending = true;
-            self.rendered_signature = Some(self.edits.clone());
-        } else {
-            self.status = "Preview worker is unavailable.".into();
+        let (lock, wake) = &*self.preview_mailbox;
+        match lock.lock() {
+            Ok(mut pending) => {
+                *pending = Some(job);
+                wake.notify_one();
+                self.preview_pending = true;
+                self.rendered_signature = Some(self.edits.clone());
+            }
+            Err(_) => self.status = "Preview worker mailbox is unavailable.".into(),
         }
     }
 
