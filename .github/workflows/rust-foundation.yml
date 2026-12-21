@@ -172,7 +172,7 @@ jobs:
           @'
           HumanPro Windows preview (x64)
 
-          Start HumanPro.exe (or Start-HumanPro.bat). Keep the files together.
+          Start HumanPro.exe. Keep the executable, models folder and runtime DLLs together.
           No Rust toolchain is required. The MSVC C runtime is statically linked.
 
           Included in this preview:
@@ -203,11 +203,6 @@ jobs:
           Windows x64 is required. If startup fails, send the exact Windows
           error text and your Windows version.
           '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
-          @'
-          @echo off
-          cd /d "%~dp0"
-          start "" "%~dp0HumanPro.exe"
-          '@ | Set-Content -Encoding ascii (Join-Path $bundle 'Start-HumanPro.bat')
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $process = Start-Process -FilePath (Join-Path $bundle 'HumanPro.exe') -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
