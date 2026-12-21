@@ -56,7 +56,11 @@ pub fn save_recipe(path: &Path, recipe: &Recipe) -> Result<(), StorageError> {
 
 fn temporary_path(path: &Path) -> PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!(".{name}.{}.tmp", std::process::id()))
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    path.with_file_name(format!(".{name}.{}.{nonce}.tmp", std::process::id()))
 }
 
 #[cfg(test)]
@@ -87,6 +91,17 @@ mod tests {
         let path = test_path();
         fs::write(&path, r#"{"format_version":999,"edits":{}}"#).unwrap();
         assert!(matches!(load_recipe(&path), Err(StorageError::UnsupportedVersion(999))));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn overwrites_an_existing_recipe() {
+        let path = test_path();
+        fs::write(&path, r#"{"format_version":1,"edits":{"exposure_ev":-2.0}}"#).unwrap();
+        let mut recipe = Recipe::default();
+        recipe.edits.exposure_ev = 1.25;
+        save_recipe(&path, &recipe).unwrap();
+        assert_eq!(load_recipe(&path).unwrap().edits.exposure_ev, 1.25);
         fs::remove_file(path).unwrap();
     }
 
