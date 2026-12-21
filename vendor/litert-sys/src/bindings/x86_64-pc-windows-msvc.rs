@@ -421,10 +421,10 @@ impl Default for LiteRtAny {
 #[derive(Debug, Default, Copy, Clone)]
 pub struct LiteRtLayout {
     pub _bitfield_align_1: [u8; 0],
-    pub _bitfield_1: __BindgenBitfieldUnit<[u8; 1usize]>,
-    // MSVC allocates the bool bitfield in a separate 4-byte unit.
-    // Keep the following fields at the native LiteRT ABI offsets.
-    pub _msvc_bitfield_padding: [u8; 4usize],
+    // MSVC gives the unsigned-int and bool bitfields separate storage units.
+    pub _bitfield_1: __BindgenBitfieldUnit<[u8; 4usize]>,
+    pub _bitfield_2: __BindgenBitfieldUnit<[u8; 1usize]>,
+    pub _msvc_padding: [u8; 3usize],
     pub dimensions: [i32; 8usize],
     pub strides: [u32; 8usize],
 }
@@ -442,26 +442,32 @@ impl LiteRtLayout {
     }
     #[inline]
     pub fn has_strides(&self) -> bool {
-        unsafe { ::std::mem::transmute(self._bitfield_1.get(7usize, 1u8) as u8) }
+        unsafe { ::std::mem::transmute(self._bitfield_2.get(0usize, 1u8) as u8) }
     }
     #[inline]
     pub fn set_has_strides(&mut self, val: bool) {
         unsafe {
             let val: u8 = ::std::mem::transmute(val);
-            self._bitfield_1.set(7usize, 1u8, val as u64)
+            self._bitfield_2.set(0usize, 1u8, val as u64)
         }
     }
     #[inline]
     pub fn new_bitfield_1(
         rank: ::std::os::raw::c_uint,
-        has_strides: bool,
-    ) -> __BindgenBitfieldUnit<[u8; 1usize]> {
-        let mut __bindgen_bitfield_unit: __BindgenBitfieldUnit<[u8; 1usize]> = Default::default();
+    ) -> __BindgenBitfieldUnit<[u8; 4usize]> {
+        let mut __bindgen_bitfield_unit: __BindgenBitfieldUnit<[u8; 4usize]> = Default::default();
         __bindgen_bitfield_unit.set(0usize, 7u8, {
             let rank: u32 = unsafe { ::std::mem::transmute(rank) };
             rank as u64
         });
-        __bindgen_bitfield_unit.set(7usize, 1u8, {
+        __bindgen_bitfield_unit
+    }
+    #[inline]
+    pub fn new_bitfield_2(
+        has_strides: bool,
+    ) -> __BindgenBitfieldUnit<[u8; 1usize]> {
+        let mut __bindgen_bitfield_unit: __BindgenBitfieldUnit<[u8; 1usize]> = Default::default();
+        __bindgen_bitfield_unit.set(0usize, 1u8, {
             let has_strides: u8 = unsafe { ::std::mem::transmute(has_strides) };
             has_strides as u64
         });
