@@ -4,6 +4,8 @@ mod mask;
 mod retouch;
 mod pipeline;
 pub use pipeline::PortraitAiPipeline;
+#[cfg(feature = "full-ai-runtime")]
+pub mod runtime;
 #[cfg(feature = "mediapipe-runtime")]
 pub mod mediapipe_adapter;
 #[cfg(feature = "onnx-runtime")]
