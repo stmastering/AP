@@ -26,8 +26,8 @@ the downloaded prebuilt binaries are Apache-2.0 © Google LLC; see
 
 This vendored copy is based on upstream LiteRT-rs `litert-sys 0.2.1`
 (commit `a1e05b53f7736b89f282708972a02a517374e6f4`). The Windows x64
-pre-generated binding includes four bytes of explicit padding after the
-bitfield so `LiteRtLayout.dimensions` and `strides` match the MSVC C ABI
-(offsets 8 and 40; structure size 72 bytes). This is required by the pinned
+pre-generated binding models the `unsigned int rank` and `bool has_strides` bitfields as separate
+storage units, followed by three bytes of alignment padding. This keeps
+`dimensions` and `strides` at MSVC C ABI offsets 8 and 40 (structure size 72 bytes). This is required by the pinned
 LiteRT 2.1.4 runtime, whose C header uses adjacent `unsigned int` and `bool`
 bitfields. A synthetic ABI test guards the layout.
