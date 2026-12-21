@@ -164,6 +164,8 @@ def ensure_required_models(
     for asset_id in ASSETS:
         callback = None
         if progress:
+            # Notify the UI before the first network chunk arrives.
+            progress(asset_id, 0, 0)
             callback = lambda done, total, key=asset_id: progress(key, done, total)
         last_error: OSError | None = None
         for attempt in range(3):
