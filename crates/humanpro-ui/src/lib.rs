@@ -3,10 +3,54 @@ use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
+use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
 struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
+
+/// Small in-memory LRU for expensive AI results. The byte budget prevents
+/// switching through a large filmstrip from retaining every full-resolution image.
+struct RetouchCache {
+    entries: HashMap<PathBuf, Arc<PixelBuffer>>,
+    lru: VecDeque<PathBuf>,
+    bytes: usize,
+}
+
+impl RetouchCache {
+    const MAX_ENTRIES: usize = 3;
+    const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+    fn new() -> Self {
+        Self { entries: HashMap::new(), lru: VecDeque::new(), bytes: 0 }
+    }
+
+    fn get(&mut self, path: &PathBuf) -> Option<Arc<PixelBuffer>> {
+        let pixels = self.entries.get(path).cloned()?;
+        self.lru.retain(|entry| entry != path);
+        self.lru.push_back(path.clone());
+        Some(pixels)
+    }
+
+    fn insert(&mut self, path: PathBuf, pixels: Arc<PixelBuffer>) {
+        let size = pixels.data.len();
+        if size > Self::MAX_BYTES { return; }
+        if let Some(previous) = self.entries.remove(&path) {
+            self.bytes = self.bytes.saturating_sub(previous.data.len());
+            self.lru.retain(|entry| entry != &path);
+        }
+        while self.entries.len() >= Self::MAX_ENTRIES
+            || self.bytes.saturating_add(size) > Self::MAX_BYTES
+        {
+            let Some(oldest) = self.lru.pop_front() else { break; };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.data.len());
+            }
+        }
+        self.bytes = self.bytes.saturating_add(size);
+        self.entries.insert(path.clone(), pixels);
+        self.lru.push_back(path);
+    }
+}
 
 struct FilmstripItem {
     path: PathBuf,
@@ -22,6 +66,7 @@ pub struct HumanProApp {
     ai_status: String,
     edits: EditState,
     photo_edits: HashMap<PathBuf, EditState>,
+    retouch_cache: RetouchCache,
     preset_name: Option<String>,
     image_path: Option<PathBuf>,
     source_pixels: Option<Arc<PixelBuffer>>,
@@ -87,6 +132,7 @@ impl Default for HumanProApp {
             reduce_motion: false,
             edits: EditState::default(),
             photo_edits: HashMap::new(),
+            retouch_cache: RetouchCache::new(),
             preset_name: None,
             image_path: None,
             source_pixels: None,
@@ -120,6 +166,9 @@ impl HumanProApp {
 
         if let Some(current_path) = self.image_path.as_ref() {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
+            if let Some(pixels) = self.retouched_pixels.as_ref() {
+                self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
+            }
         }
         if !append {
             self.filmstrip.clear();
@@ -149,7 +198,7 @@ impl HumanProApp {
             self.view_zoom = 1.0;
             self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-            self.retouched_pixels = None;
+            self.retouched_pixels = self.retouch_cache.get(&path);
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
             self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
@@ -168,6 +217,9 @@ impl HumanProApp {
         let Some(path) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
         if let Some(current_path) = self.image_path.as_ref() {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
+            if let Some(pixels) = self.retouched_pixels.as_ref() {
+                self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
+            }
         }
         match decode_path(&path) {
             Ok(decoded) => {
@@ -177,9 +229,9 @@ impl HumanProApp {
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-                self.retouched_pixels = None;
+                self.retouched_pixels = self.retouch_cache.get(&path);
                 self.image_dimensions = Some(size);
-                self.image_path = Some(path);
+                self.image_path = Some(path.clone());
                 self.selected_filmstrip_index = Some(index);
                 self.edits = self.photo_edits.get(&path).cloned().unwrap_or_default();
                 self.preset_name = None;
@@ -451,7 +503,11 @@ impl eframe::App for HumanProApp {
                     if is_current_retouch_job(job_id, self.retouch_job_id) {
                         match result {
                             Ok(pixels) => {
-                                self.retouched_pixels = Some(Arc::new(pixels));
+                                let pixels = Arc::new(pixels);
+                                if let Some(path) = self.image_path.as_ref() {
+                                    self.retouch_cache.insert(path.clone(), Arc::clone(&pixels));
+                                }
+                                self.retouched_pixels = Some(pixels);
                                 self.rendered_signature = None;
                                 self.refresh_preview(ctx);
                                 self.ai_status = "AI retouch complete. Original photo remains unchanged.".into();
@@ -644,6 +700,7 @@ impl eframe::App for HumanProApp {
 
 #[cfg(test)]
 mod motion_tests {
+    use std::{path::PathBuf, sync::Arc};
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum SliderAnim {
         Idle,
@@ -660,6 +717,33 @@ mod motion_tests {
         let acceleration = -stiffness * (*x - target) - damping * *velocity;
         *velocity += acceleration * dt;
         *x += *velocity * dt;
+    }
+
+
+    #[test]
+    fn retouch_cache_restores_results_and_evicts_least_recently_used() {
+        let mut cache = super::RetouchCache::new();
+        let pixels = |value| Arc::new(super::PixelBuffer::new(2, 2, 3, vec![value; 12]).unwrap());
+        cache.insert("a.jpg".into(), pixels(1));
+        cache.insert("b.jpg".into(), pixels(2));
+        assert_eq!(cache.get(&PathBuf::from("a.jpg")).unwrap().data[0], 1);
+        cache.insert("c.jpg".into(), pixels(3));
+        cache.insert("d.jpg".into(), pixels(4));
+        assert!(cache.get(&PathBuf::from("a.jpg")).is_some());
+        assert!(cache.get(&PathBuf::from("b.jpg")).is_none());
+        assert_eq!(cache.entries.len(), 3);
+    }
+
+    #[test]
+    fn retouch_cache_rejects_single_entries_over_memory_budget() {
+        let mut cache = super::RetouchCache::new();
+        let oversized = Arc::new(super::PixelBuffer {
+            width: 1, height: 1, channels: 3,
+            data: vec![0; super::RetouchCache::MAX_BYTES + 1],
+        });
+        cache.insert("large.jpg".into(), oversized);
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.bytes, 0);
     }
 
     #[test]
