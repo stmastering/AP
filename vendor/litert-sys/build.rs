@@ -516,7 +516,11 @@ fn emit_link_directives(target: &str, lib_dir: Option<&Path>) {
     if let Some(dir) = lib_dir {
         let dir = dir.display();
         println!("cargo:rustc-link-search=native={dir}");
-        println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+        // MSVC link.exe does not understand the GNU/Clang -Wl,-rpath syntax.
+        // Windows DLL discovery is handled by the app's runtime search path.
+        if target.contains("linux") || target.contains("apple") || target.contains("android") {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+        }
         println!("cargo:lib_dir={dir}");
     }
 
