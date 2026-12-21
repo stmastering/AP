@@ -378,7 +378,14 @@ fn assert_downloads_allowed<'a>(cache_dir: &Path, missing: impl Iterator<Item = 
 }
 
 fn aar_output_ok(cache_dir: &Path, name: &str) -> bool {
-    cache_dir.join(name).exists() && cache_dir.join(format!("{name}.verified")).exists()
+    let path = cache_dir.join(name);
+    let Ok(bytes) = fs::read(&path) else {
+        return false;
+    };
+    let Ok(marker) = fs::read_to_string(cache_dir.join(format!("{name}.verified"))) else {
+        return false;
+    };
+    marker.trim() == hex(&Sha256::digest(&bytes))
 }
 
 fn aar_is_verified(aar_path: &Path) -> bool {
