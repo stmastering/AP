@@ -14,11 +14,9 @@ include = ["Cargo.toml", "README.md", "build.rs", "wrapper.h", "src/**/*.rs"]
 
 [features]
 default = []
-generate-bindings = ["dep:bindgen"]
 skip-link = []
 
 [build-dependencies]
-bindgen = { version = "0.69", optional = true }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 sha2 = "0.10"
 dirs = "5"
