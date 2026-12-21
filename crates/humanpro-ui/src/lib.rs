@@ -139,7 +139,6 @@ impl HumanProApp {
             self.source_pixels = Some(Arc::new(pixels));
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
             self.retouched_pixels = None;
-            self.retouch_result = None;
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
             self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
@@ -163,7 +162,6 @@ impl HumanProApp {
                 self.source_pixels = Some(Arc::new(decoded.pixels));
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
                 self.retouched_pixels = None;
-                self.retouch_result = None;
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path);
                 self.selected_filmstrip_index = Some(index);
