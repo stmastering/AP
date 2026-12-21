@@ -39,6 +39,8 @@ pub struct HumanProApp {
     preview_worker_error: Option<String>,
     preview_interactive: bool,
     rendered_interactive: Option<bool>,
+    view_zoom: f32,
+    view_offset: egui::Vec2,
 }
 
 impl Default for HumanProApp {
@@ -101,6 +103,8 @@ impl Default for HumanProApp {
             preview_worker_error,
             preview_interactive: false,
             rendered_interactive: None,
+            view_zoom: 1.0,
+            view_offset: egui::Vec2::ZERO,
         }
     }
 }
@@ -137,6 +141,8 @@ impl HumanProApp {
         }
         if let Some((path, pixels, size)) = first_image {
             self.source_pixels = Some(Arc::new(pixels));
+            self.view_zoom = 1.0;
+            self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
             self.retouched_pixels = None;
             self.image_dimensions = Some(size);
@@ -160,6 +166,8 @@ impl HumanProApp {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
                 self.source_pixels = Some(Arc::new(decoded.pixels));
+                self.view_zoom = 1.0;
+                self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
                 self.retouched_pixels = None;
                 self.image_dimensions = Some(size);
@@ -460,7 +468,7 @@ impl eframe::App for HumanProApp {
                 ui.heading("HumanPro");
                 ui.checkbox(&mut self.reduce_motion, "Reduce motion").on_hover_text("Disable interface animations for a calmer, more immediate interface");
                 ui.separator();
-                if ui.button("Open photos").clicked() { self.open_image(ctx, false); }
+                if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 if ui.button("Export image").clicked() { self.save_image(); }
                 let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
@@ -576,9 +584,52 @@ impl eframe::App for HumanProApp {
                     return;
                 };
                 let available = ui.available_size();
+                let canvas = ui.allocate_response(available, egui::Sense::click_and_drag());
                 let image_size = texture.size_vec2();
-                let scale = (available.x / image_size.x).min(available.y / image_size.y).min(1.0);
-                ui.centered_and_justified(|ui| { ui.image((texture.id(), image_size * scale.max(0.01))); });
+                let fit_scale = (canvas.rect.width() / image_size.x)
+                    .min(canvas.rect.height() / image_size.y)
+                    .min(1.0)
+                    .max(0.01);
+                if canvas.hovered() {
+                    let scroll_y = ctx.input(|input| input.raw_scroll_delta.y);
+                    if scroll_y.abs() > 0.0 {
+                        if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
+                            let old_center = canvas.rect.center() + self.view_offset;
+                            let factor = (scroll_y * 0.0015).exp().clamp(0.5, 2.0);
+                            let next_zoom = (self.view_zoom * factor).clamp(0.1, 16.0);
+                            let applied_factor = next_zoom / self.view_zoom;
+                            self.view_offset += (pointer - old_center) * (1.0 - applied_factor);
+                            self.view_zoom = next_zoom;
+                        }
+                    }
+                }
+                if canvas.dragged() {
+                    self.view_offset += canvas.drag_delta();
+                }
+                if canvas.double_clicked() {
+                    self.view_zoom = 1.0;
+                    self.view_offset = egui::Vec2::ZERO;
+                }
+                let display_size = image_size * (fit_scale * self.view_zoom);
+                let image_rect = egui::Rect::from_center_size(
+                    canvas.rect.center() + self.view_offset,
+                    display_size,
+                );
+                ui.painter().with_clip_rect(canvas.rect).image(
+                    texture.id(),
+                    image_rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                let zoom_percent = self.view_zoom * 100.0;
+                let hint = format!("{zoom_percent:.0}% · Wheel: zoom · Drag: pan · Double-click: fit");
+                ui.painter().text(
+                    canvas.rect.left_bottom() + egui::vec2(12.0, -12.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    hint,
+                    egui::FontId::proportional(12.0),
+                    egui::Color32::from_gray(220),
+                );
             });
     }
 }
