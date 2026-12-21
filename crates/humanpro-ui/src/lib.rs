@@ -3,7 +3,7 @@ use eframe::egui;
 use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
-use std::{path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
 struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
@@ -21,6 +21,7 @@ pub struct HumanProApp {
     status: String,
     ai_status: String,
     edits: EditState,
+    photo_edits: HashMap<PathBuf, EditState>,
     preset_name: Option<String>,
     image_path: Option<PathBuf>,
     source_pixels: Option<Arc<PixelBuffer>>,
@@ -85,6 +86,7 @@ impl Default for HumanProApp {
             selected_filmstrip_index: None,
             reduce_motion: false,
             edits: EditState::default(),
+            photo_edits: HashMap::new(),
             preset_name: None,
             image_path: None,
             source_pixels: None,
@@ -116,6 +118,9 @@ impl HumanProApp {
             .pick_files() else { return; };
         if paths.is_empty() { return; }
 
+        if let Some(current_path) = self.image_path.as_ref() {
+            self.photo_edits.insert(current_path.clone(), self.edits.clone());
+        }
         if !append {
             self.filmstrip.clear();
             self.selected_filmstrip_index = None;
@@ -148,7 +153,7 @@ impl HumanProApp {
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
             self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
-            self.edits = EditState::default();
+            self.edits = self.photo_edits.get(&path).cloned().unwrap_or_default();
             self.preset_name = None;
             self.rendered_signature = None;
             self.refresh_preview(ctx);
@@ -161,6 +166,9 @@ impl HumanProApp {
 
     fn select_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
         let Some(path) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
+        if let Some(current_path) = self.image_path.as_ref() {
+            self.photo_edits.insert(current_path.clone(), self.edits.clone());
+        }
         match decode_path(&path) {
             Ok(decoded) => {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
@@ -173,7 +181,7 @@ impl HumanProApp {
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path);
                 self.selected_filmstrip_index = Some(index);
-                self.edits = EditState::default();
+                self.edits = self.photo_edits.get(&path).cloned().unwrap_or_default();
                 self.preset_name = None;
                 self.rendered_signature = None;
                 self.refresh_preview(ctx);
