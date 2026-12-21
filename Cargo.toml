@@ -17,3 +17,6 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 sha2 = "0.10"
 thiserror = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[patch.crates-io]
+litert-sys = { path = "vendor/litert-sys" }
