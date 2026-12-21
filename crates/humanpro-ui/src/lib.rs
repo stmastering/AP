@@ -67,14 +67,16 @@ impl Default for HumanProApp {
 }
 
 impl HumanProApp {
-    fn open_image(&mut self, ctx: &egui::Context) {
+    fn open_image(&mut self, ctx: &egui::Context, append: bool) {
         let Some(paths) = rfd::FileDialog::new()
             .add_filter("Images", &["jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp"])
             .pick_files() else { return; };
         if paths.is_empty() { return; }
 
-        self.filmstrip.clear();
-        self.selected_filmstrip_index = None;
+        if !append {
+            self.filmstrip.clear();
+            self.selected_filmstrip_index = None;
+        }
         let mut first_image = None;
         for path in paths {
             match decode_path(&path) {
@@ -343,7 +345,7 @@ impl eframe::App for HumanProApp {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
                 ui.separator();
-                if ui.button("Open photo").clicked() { self.open_image(ctx); }
+                if ui.button("Open photos").clicked() { self.open_image(ctx, false); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 if ui.button("Export image").clicked() { self.save_image(); }
                 let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
@@ -410,7 +412,7 @@ impl eframe::App for HumanProApp {
                 ui.strong("FILMSTRIP");
                 ui.weak(format!("{} photos", self.filmstrip.len()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("＋ Add photos").clicked() { self.open_image(ctx); }
+                    if ui.button("＋ Add photos").clicked() { self.open_image(ctx, true); }
                 });
             });
             ui.separator();
