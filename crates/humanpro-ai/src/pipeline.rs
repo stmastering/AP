@@ -20,6 +20,21 @@ pub struct PortraitAiPipeline {
 impl PortraitAiPipeline {
     /// Construct the complete production AI stack from the verified offline model bundle.
     #[cfg(feature = "full-ai-runtime")]
+    pub fn load_from_runtime_dir(
+        bundle: &ModelBundle,
+        runtime_directory: impl AsRef<Path>,
+    ) -> Result<Self, AiError> {
+        let runtimes = crate::runtime::RuntimeLibraries::from_dir(runtime_directory)?;
+        Self::load_from_bundle(bundle, &runtimes.mediapipe, &runtimes.onnx_runtime)
+    }
+
+    /// Discover a complete runtime bundle using HUMANPRO_RUNTIME_DIR or the app directory.
+    #[cfg(feature = "full-ai-runtime")]
+    pub fn load_from_discovered_runtimes(bundle: &ModelBundle) -> Result<Self, AiError> {
+        let runtimes = crate::runtime::RuntimeLibraries::discover()?;
+        Self::load_from_bundle(bundle, &runtimes.mediapipe, &runtimes.onnx_runtime)
+    }
+
     pub fn load_from_bundle(
         bundle: &ModelBundle,
         mediapipe_library: impl AsRef<Path>,
