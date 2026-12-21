@@ -124,6 +124,14 @@ jobs:
           curl.exe --fail --location --silent --show-error --output $nef 'https://raw.githubusercontent.com/letmaik/rawpy/728a5aaee1e01a6e65cbc14885fc0e9d4fc47986/test/iss030e122639.NEF'
           if ((Get-Item $nef).Length -lt 1000000) { throw "NEF thumbnail fixture download is incomplete" }
           Add-Content -Path $env:GITHUB_ENV -Value "HUMANPRO_RAW_NEF_THUMBNAIL_TEST_IMAGE=$nef"
+      - name: Run packaged Windows AI inference smoke test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:HUMANPRO_MODEL_DIR = $env:HUMANPRO_MODEL_STAGING
+          $env:HUMANPRO_RUNTIME_DIR = $env:HUMANPRO_RUNTIME_STAGING
+          $env:PATH = "$env:HUMANPRO_RUNTIME_STAGING;$env:PATH"
+          cargo test -p humanpro-ai --features full-ai-runtime --test windows_runtime_smoke -- --ignored --nocapture
       - name: Run tests
         run: cargo test --workspace --all-features
       - name: Clippy
