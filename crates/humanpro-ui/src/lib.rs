@@ -580,7 +580,6 @@ mod motion_tests {
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum SliderAnim {
         Idle,
-        Animating { from: f32, to: f32, elapsed: f32, duration: f32 },
         Dragging { value: f32 },
     }
 
