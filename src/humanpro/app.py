@@ -621,8 +621,13 @@ class HumanProWindow(QMainWindow):
 
         self.preview = ZoomableImageLabel()
         self.status = QLabel("")
-        self.status.hide()
         self.status.setStyleSheet("color:#b8c0ca;font-size:11px;padding:3px 4px;")
+        self.model_progress = QProgressBar()
+        self.model_progress.setRange(0, 400)
+        self.model_progress.setValue(0)
+        self.model_progress.setFormat("Загрузка моделей: %p%")
+        self.model_progress.setMaximumHeight(16)
+        self.model_progress.hide()
         self.queue_count = QLabel("Фотографий: 0")
         self.queue_count.setStyleSheet("color:#b8a18a;font-size:11px;font-weight:600;padding:3px 4px;")
         self.toggle_checks_button = QPushButton("Отметить всё")
@@ -895,6 +900,8 @@ class HumanProWindow(QMainWindow):
         layout.addLayout(top)
         layout.addWidget(self.workspace_splitter, 1)
         layout.addWidget(self.queue)
+        layout.addWidget(self.status)
+        layout.addWidget(self.model_progress)
         status_row = QHBoxLayout()
         status_row.setContentsMargins(2, 0, 2, 0)
         status_row.setSpacing(6)
@@ -2415,21 +2422,36 @@ def main() -> int:
         "abpn_smooth": "ABPN Skin Smoothing",
         "abpn_blemish": "ABPN Blemish Detection",
     }
+    window.status.show()
+    window.model_progress.show()
     window.status.setText("Подготовка AI-моделей в фоновом режиме. Остальные функции уже доступны.")
     window.model_worker = StartupModelWorker(window)
+    model_order = list(model_names)
     def show_model_progress(asset_id: str, done: int, total: int) -> None:
+        index = model_order.index(asset_id) if asset_id in model_order else 0
         amount = f"{done / 1024 / 1024:.1f} МБ"
         if total:
             amount += f" / {total / 1024 / 1024:.1f} МБ"
-        window.status.setText(f"Загрузка {model_names.get(asset_id, asset_id)}: {amount}")
+            file_percent = min(100, int(done * 100 / total))
+            window.model_progress.setRange(0, 400)
+            window.model_progress.setValue(index * 100 + file_percent)
+        else:
+            window.model_progress.setRange(0, 0)
+        window.status.setText(
+            f"Загрузка модели {index + 1}/4 — {model_names.get(asset_id, asset_id)}: {amount}"
+        )
     def models_ready() -> None:
+        window.model_progress.setRange(0, 400)
+        window.model_progress.setValue(400)
+        window.model_progress.setFormat("Модели загружены")
         window.status.setText("AI-модели готовы. Можно использовать AI-ретушь.")
     def models_failed(message: str) -> None:
-        window.status.setText(f"Не удалось загрузить AI-модели: {message}. Повторная попытка будет при запуске AI-функции.")
+        window.model_progress.hide()
+        window.status.setText("Не удалось загрузить AI-модели. AI-ретушь пока недоступна.")
         QMessageBox.warning(
-            window, "AI-модели не загружены",
+            window, "Не удалось загрузить AI-модели",
             f"Основная программа продолжает работать, но AI-ретушь пока недоступна.\\n\\n{message}\\n\\n"
-            "Проверьте подключение к интернету. При следующем запуске или обращении к AI загрузка повторится.",
+            "Проверьте подключение к интернету. Если загрузка не удаётся, попробуйте включить VPN и повторить попытку.",
         )
     window.model_worker.progress.connect(show_model_progress)
     window.model_worker.completed.connect(models_ready)
