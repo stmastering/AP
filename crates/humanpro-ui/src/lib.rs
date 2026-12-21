@@ -31,10 +31,23 @@ pub struct HumanProApp {
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
     retouch_result: Option<Receiver<Result<PixelBuffer, String>>>,
     retouched_pixels: Option<PixelBuffer>,
+    preview_tx: Sender<PreviewJob>,
+    preview_rx: Receiver<PreviewResult>,
+    preview_job_id: u64,
+    preview_pending: bool,
 }
 
 impl Default for HumanProApp {
     fn default() -> Self {
+        let (preview_tx, preview_jobs) = mpsc::channel::<PreviewJob>();
+        let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
+        let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
+            while let Ok(mut job) = preview_jobs.recv() {
+                while let Ok(newer) = preview_jobs.try_recv() { job = newer; }
+                let pixels = render_develop(&job.source, &job.edits);
+                if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
+            }
+        });
         let (sender, receiver) = mpsc::channel();
         let worker = std::thread::Builder::new().name("humanpro-ai-setup".into()).spawn(move || {
             let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
@@ -67,6 +80,10 @@ impl Default for HumanProApp {
             ai_pipeline: None,
             retouch_result: None,
             retouched_pixels: None,
+            preview_tx,
+            preview_rx,
+            preview_job_id: 0,
+            preview_pending: false,
         }
     }
 }
@@ -146,6 +163,7 @@ impl HumanProApp {
         self.preview_job_id = self.preview_job_id.wrapping_add(1);
         let job = PreviewJob { id: self.preview_job_id, source: source.clone(), edits: self.edits.clone() };
         if self.preview_tx.send(job).is_ok() {
+            self.preview_pending = true;
             self.rendered_signature = Some(self.edits.clone());
         } else {
             self.status = "Preview worker is unavailable.".into();
@@ -164,6 +182,7 @@ impl HumanProApp {
             if result.id == self.preview_job_id {
                 let size = [result.pixels.width as usize, result.pixels.height as usize];
                 let image = egui::ColorImage::from_rgb(size, &result.pixels.data);
+                self.preview_pending = false;
                 if let Some(texture) = &mut self.image_texture {
                     texture.set(image, egui::TextureOptions::LINEAR);
                 } else {
@@ -372,6 +391,7 @@ impl eframe::App for HumanProApp {
             }
         }
         self.receive_preview(ctx);
+        if self.preview_pending { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
         egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
