@@ -19,9 +19,17 @@ mod msvc_abi_tests {
 
     #[test]
     fn layout_matches_litert_msvc_abi() {
+        assert_eq!(std::mem::offset_of!(LiteRtLayout, _bitfield_1), 0);
+        assert_eq!(std::mem::offset_of!(LiteRtLayout, _bitfield_2), 4);
         assert_eq!(std::mem::offset_of!(LiteRtLayout, dimensions), 8);
         assert_eq!(std::mem::offset_of!(LiteRtLayout, strides), 40);
         assert_eq!(std::mem::size_of::<LiteRtLayout>(), 72);
+
+        let mut layout = LiteRtLayout::default();
+        layout.set_rank(4);
+        layout.set_has_strides(true);
+        assert_eq!(layout.rank(), 4);
+        assert!(layout.has_strides());
         assert_eq!(std::mem::offset_of!(LiteRtRankedTensorType, layout), 4);
         assert_eq!(std::mem::size_of::<LiteRtRankedTensorType>(), 76);
     }
