@@ -5,7 +5,7 @@ use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
 use std::{path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver, TryRecvError}}};
 
-struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState }
+struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
 
 struct FilmstripItem {
@@ -36,6 +36,8 @@ pub struct HumanProApp {
     preview_job_id: u64,
     preview_pending: bool,
     preview_worker_error: Option<String>,
+    preview_interactive: bool,
+    rendered_interactive: Option<bool>,
 }
 
 impl Default for HumanProApp {
@@ -53,7 +55,7 @@ impl Default for HumanProApp {
                     }
                     match pending.take() { Some(job) => job, None => continue }
                 };
-                let pixels = render_develop(&job.source, &job.edits);
+                let pixels = render_preview(&job.source, &job.edits, job.interactive);
                 if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
             }
         });
@@ -95,6 +97,8 @@ impl Default for HumanProApp {
             preview_job_id: 0,
             preview_pending: false,
             preview_worker_error,
+            preview_interactive: false,
+            rendered_interactive: None,
         }
     }
 }
@@ -177,7 +181,7 @@ impl HumanProApp {
         }
         let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
         self.preview_job_id = self.preview_job_id.wrapping_add(1);
-        let job = PreviewJob { id: self.preview_job_id, source: Arc::clone(source), edits: self.edits.clone() };
+        let job = PreviewJob { id: self.preview_job_id, source: Arc::clone(source), edits: self.edits.clone(), interactive: self.preview_interactive };
         let (lock, wake) = &*self.preview_mailbox;
         match lock.lock() {
             Ok(mut pending) => {
@@ -185,6 +189,7 @@ impl HumanProApp {
                 wake.notify_one();
                 self.preview_pending = true;
                 self.rendered_signature = Some(self.edits.clone());
+                self.rendered_interactive = Some(self.preview_interactive);
             }
             Err(_) => self.status = "Preview worker mailbox is unavailable.".into(),
         }
@@ -252,7 +257,7 @@ impl HumanProApp {
     fn adjustment_slider(
         ui: &mut egui::Ui, label: &str, value: &mut f32,
         range: std::ops::RangeInclusive<f32>, default: f32, step: f64,
-    ) {
+    ) -> bool {
         let min = *range.start();
         let max = *range.end();
         ui.horizontal(|ui| {
@@ -262,11 +267,14 @@ impl HumanProApp {
                 egui::Slider::new(value, min..=max).show_value(false).step_by(step),
             ).on_hover_text("Double-click to reset");
             if response.double_clicked() { *value = default; }
+            let mut dragging = response.dragged();
             let fine = ui.input(|input| input.modifiers.shift || input.modifiers.alt);
-            ui.add(egui::DragValue::new(value)
+            let value_response = ui.add(egui::DragValue::new(value)
                 .speed(if fine { step * 0.1 } else { step })
                 .range(min..=max).fixed_decimals(2).min_decimals(0))
                 .on_hover_text("Drag to edit; hold Shift or Alt for fine adjustment");
+            dragging |= value_response.dragged();
+            dragging
         });
     }
 
@@ -275,27 +283,29 @@ impl HumanProApp {
             .resizable(true).default_width(330.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut dragging = false;
                     ui.heading("Develop");
                     if let Some(name) = &self.preset_name { ui.label(format!("Preset: {name}")); }
                     ui.separator();
                     ui.label("LIGHT");
-                    Self::adjustment_slider(ui, "Exposure (EV)", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
-                    Self::adjustment_slider(ui, "Contrast", &mut self.edits.contrast, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Highlights", &mut self.edits.highlights, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Shadows", &mut self.edits.shadows, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Whites", &mut self.edits.whites, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Blacks", &mut self.edits.blacks, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Exposure (EV)", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
+                    dragging |= Self::adjustment_slider(ui, "Contrast", &mut self.edits.contrast, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Highlights", &mut self.edits.highlights, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Shadows", &mut self.edits.shadows, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Whites", &mut self.edits.whites, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Blacks", &mut self.edits.blacks, -100.0..=100.0, 0.0, 1.0);
                     ui.separator();
                     ui.label("PRESENCE & COLOR");
-                    Self::adjustment_slider(ui, "Texture", &mut self.edits.texture, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Clarity", &mut self.edits.clarity, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Dehaze", &mut self.edits.dehaze, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Vibrance", &mut self.edits.vibrance, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Saturation", &mut self.edits.saturation, -100.0..=100.0, 0.0, 1.0);
-                    Self::adjustment_slider(ui, "Temperature", &mut self.edits.temperature, 2000.0..=50000.0, 6500.0, 10.0);
-                    Self::adjustment_slider(ui, "Tint", &mut self.edits.tint, -150.0..=150.0, 0.0, 0.1);
+                    dragging |= Self::adjustment_slider(ui, "Texture", &mut self.edits.texture, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Clarity", &mut self.edits.clarity, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Dehaze", &mut self.edits.dehaze, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Vibrance", &mut self.edits.vibrance, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Saturation", &mut self.edits.saturation, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Temperature", &mut self.edits.temperature, 2000.0..=50000.0, 6500.0, 10.0);
+                    dragging |= Self::adjustment_slider(ui, "Tint", &mut self.edits.tint, -150.0..=150.0, 0.0, 0.1);
                     ui.separator();
                     ui.weak("Live preview: Exposure, Contrast, tone and color controls are active. Texture, Clarity and Dehaze are not implemented yet.");
+                    self.preview_interactive = dragging;
                 });
             });
     }
@@ -322,6 +332,31 @@ fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
         }
     }
     egui::ColorImage::from_rgb([tw, th], &rgb)
+}
+
+fn render_preview(source: &PixelBuffer, edits: &EditState, interactive: bool) -> PixelBuffer {
+    const INTERACTIVE_MAX_EDGE: usize = 1200;
+    let max_edge = source.width.max(source.height) as usize;
+    if !interactive || max_edge <= INTERACTIVE_MAX_EDGE {
+        return render_develop(source, edits);
+    }
+    let scale = INTERACTIVE_MAX_EDGE as f32 / max_edge as f32;
+    let width = ((source.width as f32 * scale).round() as u32).max(1);
+    let height = ((source.height as f32 * scale).round() as u32).max(1);
+    let channels = source.channels as usize;
+    let mut data = Vec::with_capacity(width as usize * height as usize * channels);
+    for y in 0..height as usize {
+        let sy = (y * source.height as usize / height as usize).min(source.height as usize - 1);
+        for x in 0..width as usize {
+            let sx = (x * source.width as usize / width as usize).min(source.width as usize - 1);
+            let offset = (sy * source.width as usize + sx) * channels;
+            data.extend_from_slice(&source.data[offset..offset + channels]);
+        }
+    }
+    match PixelBuffer::new(width, height, source.channels, data) {
+        Ok(reduced) => render_develop(&reduced, edits),
+        Err(_) => render_develop(source, edits),
+    }
 }
 
 fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
@@ -476,7 +511,9 @@ impl eframe::App for HumanProApp {
             });
         });
         self.show_develop_panel(ctx);
-        if self.rendered_signature.as_ref() != Some(&self.edits) {
+        if self.rendered_signature.as_ref() != Some(&self.edits)
+            || self.rendered_interactive != Some(self.preview_interactive)
+        {
             self.refresh_preview(ctx);
         }
         egui::TopBottomPanel::bottom("filmstrip").resizable(true).default_height(118.0).min_height(88.0).show(ctx, |ui| {
