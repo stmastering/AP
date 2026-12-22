@@ -5,7 +5,7 @@ pub const RECIPE_FORMAT_VERSION: u32 = 2;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditState {
-    pub exposure_ev: f32,
+    pub tone_curves: ToneCurves,\n    pub exposure_ev: f32,
     pub contrast: f32,
     pub highlights: f32,
     pub shadows: f32,
@@ -70,7 +70,7 @@ mod tests {
     #[test]
     fn default_recipe_is_neutral_and_uses_valid_white_balance() {
         let edits = EditState::default();
-        assert_eq!(edits.temperature, 6500.0);
+        assert_eq!(edits.temperature, 6500.0);\n        assert_eq!(edits.tone_curves, ToneCurves::default());
         assert_eq!(edits.exposure_ev, 0.0);
         assert_eq!(edits.tint, 0.0);
         assert_eq!(edits.saturation, 0.0);
@@ -80,6 +80,6 @@ mod tests {
     fn older_recipe_without_temperature_uses_neutral_white_balance() {
         let recipe: Recipe = serde_json::from_str(r#"{"format_version":1,"edits":{"exposure_ev":0.5}}"#).unwrap();
         assert_eq!(recipe.edits.temperature, 6500.0);
-        assert_eq!(recipe.edits.exposure_ev, 0.5);
+        assert_eq!(recipe.edits.exposure_ev, 0.5);\n        assert_eq!(recipe.edits.tone_curves, ToneCurves::default());
     }
 }
