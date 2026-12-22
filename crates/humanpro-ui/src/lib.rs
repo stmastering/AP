@@ -242,6 +242,14 @@ impl HumanProApp {
         self.retouch_cache.remove(&removed);
         if was_current {
             self.selected_filmstrip_index = None;
+            self.image_path = None;
+            self.source_pixels = None;
+            self.retouched_pixels = None;
+            self.image_texture = None;
+            self.source_texture = None;
+            self.mask_texture = None;
+            self.show_mask = false;
+            self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
             if !self.filmstrip.is_empty() { self.select_filmstrip_photo(ctx, index.min(self.filmstrip.len() - 1)); }
         } else if let Some(selected) = self.selected_filmstrip_index && selected > index {
             self.selected_filmstrip_index = Some(selected - 1);
