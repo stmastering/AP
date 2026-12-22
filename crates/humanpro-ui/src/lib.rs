@@ -554,13 +554,12 @@ impl eframe::App for HumanProApp {
                     self.retouch_result = None;
                     if is_current_retouch_job(job_id, self.retouch_job_id) {
                         match result {
-                            Ok(pixels) => {
-                                let pixels = Arc::new(pixels);
+                            Ok((retouched, mask)) => {
+                                let retouched = Arc::new(retouched);
                                 if let Some(path) = self.image_path.as_ref() {
-                                    self.retouch_cache.insert(path.clone(), Arc::clone(&pixels));
+                                    self.retouch_cache.insert(path.clone(), Arc::clone(&retouched));
                                 }
-                                let (retouched, mask) = pixels;
-                                self.retouched_pixels = Some(Arc::new(retouched));
+                                self.retouched_pixels = Some(retouched);
                                 let [mask_width, mask_height] = self.image_dimensions.unwrap_or([1, 1]);
                                 let mask_rgb: Vec<u8> = mask.iter().flat_map(|value| [*value, *value, *value]).collect();
                                 self.mask_texture = Some(ctx.load_texture("humanpro-mask", egui::ColorImage::from_rgb([mask_width, mask_height], &mask_rgb), egui::TextureOptions::LINEAR));
@@ -611,7 +610,7 @@ impl eframe::App for HumanProApp {
                         if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
                         self.ai_status = "AI skin retouch is running in the background…".into();
                         let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
-                            let result = (|| -> Result<PixelBuffer, String> {
+                            let result = (|| -> Result<(PixelBuffer, Vec<u8>), String> {
                                 if source.channels != 3 {
                                     return Err(format!("AI retouch requires RGB8 input; got {} channels", source.channels));
                                 }
