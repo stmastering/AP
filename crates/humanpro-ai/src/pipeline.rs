@@ -76,33 +76,38 @@ impl PortraitAiPipeline {
             (frame, width, height)
         };
 
-        let mut candidates = Vec::new();
-        for pass in detection_plan(frame_width, frame_height) {
-            match pass {
-                DetectionPass::FullFrame => {
-                    let bytes = frame.as_raw();
-                    candidates.extend(self.landmarker.detect(bytes, frame_width, frame_height)?);
-                }
-                DetectionPass::SmallFaceRecovery => {
-                    let w = frame_width.saturating_mul(SMALL_FACE_UPSCALE as u32);
-                    let h = frame_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
-                    let enlarged = resize_image_cubic(&frame, w, h);
-                    candidates.extend(self.landmarker.detect(enlarged.as_raw(), w, h)?);
-                }
-                DetectionPass::Tile { x, y, width: tile_width, height: tile_height } => {
-                    let tile = imageops::crop_imm(&frame, x, y, tile_width, tile_height).to_image();
-                    let enlarged_width = tile_width.saturating_mul(SMALL_FACE_UPSCALE as u32);
-                    let enlarged_height = tile_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
-                    let enlarged = resize_image_cubic(&tile, enlarged_width, enlarged_height);
-                    let found = self.landmarker.detect(
-                        enlarged.as_raw(), enlarged_width, enlarged_height,
-                    )?;
-                    for face in found {
-                        candidates.push(map_tile_landmarks(&face.points, TileTransform {
-                            tile_x: x, tile_y: y, tile_width, tile_height,
-                            source_scale: SMALL_FACE_UPSCALE, frame_width, frame_height,
-                        })?);
+        let mut candidates = self.landmarker.detect(frame.as_raw(), frame_width, frame_height)?;
+        // Expensive enlarged passes are only needed when the full-frame pass found no
+        // faces or at least one face is small enough to be at risk of being missed.
+        let needs_small_face_recovery = candidates.is_empty() || candidates.iter().any(|face| {
+            face.bounds().is_some_and(|bounds| {
+                (bounds.right - bounds.left) * frame_width as f32 < 0.075 * FACE_TILE_SIZE as f32
+                    || (bounds.bottom - bounds.top) * frame_height as f32 < 0.075 * FACE_TILE_SIZE as f32
+            })
+        });
+        if needs_small_face_recovery {
+            for pass in detection_plan(frame_width, frame_height).into_iter().skip(1) {
+                match pass {
+                    DetectionPass::SmallFaceRecovery => {
+                        let w = frame_width.saturating_mul(SMALL_FACE_UPSCALE as u32);
+                        let h = frame_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
+                        let enlarged = resize_image_cubic(&frame, w, h);
+                        candidates.extend(self.landmarker.detect(enlarged.as_raw(), w, h)?);
                     }
+                    DetectionPass::Tile { x, y, width: tile_width, height: tile_height } => {
+                        let tile = imageops::crop_imm(&frame, x, y, tile_width, tile_height).to_image();
+                        let enlarged_width = tile_width.saturating_mul(SMALL_FACE_UPSCALE as u32);
+                        let enlarged_height = tile_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
+                        let enlarged = resize_image_cubic(&tile, enlarged_width, enlarged_height);
+                        let found = self.landmarker.detect(enlarged.as_raw(), enlarged_width, enlarged_height)?;
+                        for face in found {
+                            candidates.push(map_tile_landmarks(&face.points, TileTransform {
+                                tile_x: x, tile_y: y, tile_width, tile_height,
+                                source_scale: SMALL_FACE_UPSCALE, frame_width, frame_height,
+                            })?);
+                        }
+                    }
+                    DetectionPass::FullFrame => {}
                 }
             }
         }

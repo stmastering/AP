@@ -1004,7 +1004,6 @@ impl eframe::App for HumanProApp {
                                 }
                                 let name = item.path.file_name().and_then(|n| n.to_str()).unwrap_or("Photo");
                                 ui.add_sized([108.0, 16.0], egui::Label::new(egui::RichText::new(name).small()).truncate());
-                                ui.weak(format!("{}×{}", item.dimensions[0], item.dimensions[1]));
                             });
                             ui.add_space(6.0);
                         }
