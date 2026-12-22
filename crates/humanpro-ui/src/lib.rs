@@ -2,8 +2,28 @@
 use eframe::egui;
 use humanpro_core::{EditState, History, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer, RenderStage, StageCache, StageCacheKey};
+use humanpro_raw::{LibRawDecoder, RawDecoder, RawOutputProfile};
 use humanpro_ai::{FaceBox, PortraitAiPipeline};
-use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
+use std::{collections::{HashMap, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
+
+fn is_raw_photo_path(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
+        matches!(extension.to_ascii_lowercase().as_str(),
+            "3fr" | "ari" | "arw" | "bay" | "cap" | "cr2" | "cr3" | "crw" |
+            "dcs" | "dcr" | "dng" | "drf" | "eip" | "erf" | "fff" | "gpr" |
+            "iiq" | "k25" | "kdc" | "mdc" | "mef" | "mos" | "mrw" | "nef" |
+            "nrw" | "orf" | "pef" | "ptx" | "pxn" | "r3d" | "raf" | "raw" |
+            "rw2" | "rwl" | "rwz" | "sr2" | "srf" | "srw" | "x3f")
+    })
+}
+
+fn decode_photo(path: &Path) -> Result<PixelBuffer, String> {
+    if is_raw_photo_path(path) {
+        LibRawDecoder.decode(path, RawOutputProfile::Srgb).map_err(|error| error.to_string())
+    } else {
+        decode_path(path).map(|decoded| pixels).map_err(|error| error.to_string())
+    }
+}
 
 struct PreviewJob { id: u64, source_id: u64, source: Arc<PixelBuffer>, original: Arc<PixelBuffer>, edits: EditState, interactive: bool }
 
@@ -315,7 +335,7 @@ impl HumanProApp {
     }
     fn open_image(&mut self, ctx: &egui::Context, append: bool) {
         let Some(paths) = rfd::FileDialog::new()
-            .add_filter("Images", &["jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp"])
+            .add_filter("Images & RAW", &["jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp", "3fr", "ari", "arw", "bay", "cap", "cr2", "cr3", "crw", "dcs", "dcr", "dng", "drf", "eip", "erf", "fff", "gpr", "iiq", "k25", "kdc", "mdc", "mef", "mos", "mrw", "nef", "nrw", "orf", "pef", "ptx", "pxn", "r3d", "raf", "raw", "rw2", "rwl", "rwz", "sr2", "srf", "srw", "x3f"])
             .pick_files() else { return; };
         if paths.is_empty() { return; }
 
@@ -334,10 +354,10 @@ impl HumanProApp {
         }
         let mut first_image = None;
         for path in paths {
-            match decode_path(&path) {
-                Ok(decoded) => {
-                    let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
-                    let thumbnail = make_thumbnail(&decoded.pixels, 320);
+            match decode_photo(&path) {
+                Ok(pixels) => {
+                    let size = [pixels.width as usize, pixels.height as usize];
+                    let thumbnail = make_thumbnail(&pixels, 320);
                     let texture = ctx.load_texture(
                         format!("filmstrip-{}", path.display()),
                         thumbnail,
@@ -345,7 +365,7 @@ impl HumanProApp {
                     );
                     self.filmstrip.push(FilmstripItem { path: path.clone(), thumbnail: texture, dimensions: size });
                     if first_image.is_none() {
-                        first_image = Some((path, decoded.pixels, size));
+                        first_image = Some((path, pixels, size));
                     }
                 }
                 Err(error) => self.status = format!("Skipped {}: {error}", path.display()),
@@ -418,15 +438,15 @@ impl HumanProApp {
                 self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), self.raw_retouched_pixels.as_ref().cloned().unwrap_or_else(|| Arc::clone(pixels)));
             }
         }
-        match decode_path(&path) {
-            Ok(decoded) => {
-                let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
+        match decode_photo(&path) {
+            Ok(pixels) => {
+                let size = [pixels.width as usize, pixels.height as usize];
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
-                self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &decoded.pixels.data), egui::TextureOptions::LINEAR));
+                self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &pixels.data), egui::TextureOptions::LINEAR));
                 self.show_before = false;
                 self.show_mask = false;
                 self.mask_texture = None;
-                self.source_pixels = Some(Arc::new(decoded.pixels));
+                self.source_pixels = Some(Arc::new(pixels));
                 self.preview_source_id = self.preview_source_id.wrapping_add(1);
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
