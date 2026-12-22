@@ -1159,8 +1159,11 @@ fn render_color_transform(source: &PixelBuffer, edits: &EditState) -> PixelBuffe
     let exposure = 2.0_f32.powf(edits.exposure_ev.clamp(-10.0, 10.0));
     let contrast = 1.0 + edits.contrast.clamp(-100.0, 100.0) / 100.0;
     let kelvin = edits.temperature.clamp(2000.0, 50000.0);
-    let warmth = ((kelvin / 6500.0).ln()
-        / (50000.0_f32 / 6500.0).ln().max((6500.0_f32 / 2000.0).ln())).clamp(-1.0, 1.0);
+    let warmth = if kelvin >= 6500.0 {
+        (kelvin / 6500.0).ln() / (50000.0_f32 / 6500.0).ln()
+    } else {
+        -(6500.0_f32 / kelvin).ln() / (6500.0_f32 / 2000.0).ln()
+    }.clamp(-1.0, 1.0);
     let tint = (edits.tint / 150.0).clamp(-1.0, 1.0);
     let red_gain = 1.0 + warmth * 0.22;
     let green_gain = 1.0 - tint * 0.10;
@@ -1248,10 +1251,9 @@ fn apply_presence(image: &mut PixelBuffer, edits: &EditState) {
             blur5[index] = sum5 / 256.0;
         }
     }
-    for index in 0..count {
-        let detail = (luminance[index] - blur3[index]) * texture * 1.35
-            + (luminance[index] - blur5[index]) * clarity * 1.15;
-        let old_luma = luminance[index];
+    for (index, &old_luma) in luminance.iter().enumerate() {
+        let detail = (old_luma - blur3[index]) * texture * 1.35
+            + (old_luma - blur5[index]) * clarity * 1.15;
         let mut new_luma = (old_luma + detail).clamp(0.0, 1.0);
         if dehaze > 0.0 {
             let black = dehaze * 0.14;
@@ -1263,11 +1265,11 @@ fn apply_presence(image: &mut PixelBuffer, edits: &EditState) {
         let offset = index * 3;
         let scale = if old_luma > 1.0e-4 { new_luma / old_luma } else { 1.0 };
         let saturation_boost = 1.0 + dehaze.max(0.0) * 0.18;
-        for channel in 0..3 {
-            let original = image.data[offset + channel] as f32 / 255.0;
+        for output in &mut image.data[offset..offset + 3] {
+            let original = *output as f32 / 255.0;
             let value = (new_luma + (original * scale - new_luma) * saturation_boost)
                 .clamp(0.0, 1.0);
-            image.data[offset + channel] = (value * 255.0).round() as u8;
+            *output = (value * 255.0).round() as u8;
         }
     }
 }
