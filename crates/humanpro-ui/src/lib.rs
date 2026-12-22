@@ -1749,11 +1749,11 @@ mod motion_tests {
         ]).unwrap();
         let cache = super::StageCache::default();
         let first = super::EditState::default();
-        let rendered = super::render_preview_cached(&source, &first, false, &cache, 41);
+        let rendered = super::render_preview_cached(&source, &first, false, &cache, 41, None);
         assert_eq!(rendered.data, super::render_develop(&source, &first).data);
         let mut second = first;
         second.saturation = 24.0;
-        let _ = super::render_preview_cached(&source, &second, false, &cache, 41);
+        let _ = super::render_preview_cached(&source, &second, false, &cache, 41, None);
         let stats = cache.stats();
         assert_eq!(stats.entries, 3);
         assert_eq!(stats.hits, 1, "color transform should be reused");
@@ -1765,10 +1765,10 @@ mod motion_tests {
         let source = super::PixelBuffer::new(2400, 1, 3, vec![96; 2400 * 3]).unwrap();
         let cache = super::StageCache::default();
         let mut first = super::EditState::default();
-        let first_result = super::render_preview_cached(&source, &first, true, &cache, 91);
+        let first_result = super::render_preview_cached(&source, &first, true, &cache, 91, None);
         assert_eq!(first_result.width, 1200);
         first.saturation = 18.0;
-        let second_result = super::render_preview_cached(&source, &first, true, &cache, 91);
+        let second_result = super::render_preview_cached(&source, &first, true, &cache, 91, None);
         assert_eq!(second_result.width, 1200);
         let stats = cache.stats();
         assert_eq!(stats.hits, 2, "resized source and color transform should be reused");
@@ -1847,10 +1847,10 @@ mod motion_tests {
     fn interactive_preview_is_bounded_and_full_preview_keeps_source_resolution() {
         let source = super::PixelBuffer::new(2400, 1200, 3, vec![96; 2400 * 1200 * 3]).unwrap();
         let edits = super::EditState::default();
-        let interactive = super::render_preview_cached(&source, &edits, true, &super::StageCache::default(), 5);
+        let interactive = super::render_preview_cached(&source, &edits, true, &super::StageCache::default(), 5, None);
         assert_eq!((interactive.width, interactive.height), (1200, 600));
         assert_eq!(interactive.channels, 3);
-        let full = super::render_preview_cached(&source, &edits, false, &super::StageCache::default(), 5);
+        let full = super::render_preview_cached(&source, &edits, false, &super::StageCache::default(), 5, None);
         assert_eq!((full.width, full.height), (2400, 1200));
         assert_eq!(full.data, source.data);
     }
@@ -1858,7 +1858,7 @@ mod motion_tests {
     #[test]
     fn interactive_preview_does_not_upscale_small_sources() {
         let source = super::PixelBuffer::new(640, 480, 3, vec![128; 640 * 480 * 3]).unwrap();
-        let preview = super::render_preview_cached(&source, &super::EditState::default(), true, &super::StageCache::default(), 6);
+        let preview = super::render_preview_cached(&source, &super::EditState::default(), true, &super::StageCache::default(), 6, None);
         assert_eq!((preview.width, preview.height), (640, 480));
     }
     #[test]
