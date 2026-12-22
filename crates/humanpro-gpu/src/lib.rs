@@ -229,11 +229,9 @@ fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_>
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn uniform_tone_values_are_finite_for_supported_white_balance_range() {
-        for temperature in [2000.0, 6500.0, 50000.0] {
+    fn white_balance_temperature_mapping_is_finite_at_range_limits() {
+        for temperature in [2000.0_f32, 6500.0_f32, 50000.0_f32] {
             let kelvin = temperature.clamp(2000.0, 50000.0);
             let warmth = (if kelvin >= 6500.0 {
                 (kelvin / 6500.0).ln() / (50000.0_f32 / 6500.0).ln()
