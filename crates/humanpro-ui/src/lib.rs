@@ -1079,6 +1079,22 @@ mod motion_tests {
     }
 
     #[test]
+    fn interactive_source_resize_is_reused_across_adjustment_changes() {
+        let source = super::PixelBuffer::new(2400, 1, 3, vec![96; 2400 * 3]).unwrap();
+        let cache = super::StageCache::default();
+        let mut first = super::EditState::default();
+        let first_result = super::render_preview_cached(&source, &first, true, &cache, 91);
+        assert_eq!(first_result.width, 1200);
+        first.saturation = 18.0;
+        let second_result = super::render_preview_cached(&source, &first, true, &cache, 91);
+        assert_eq!(second_result.width, 1200);
+        let stats = cache.stats();
+        assert_eq!(stats.hits, 2, "resized source and color transform should be reused");
+        assert_eq!(stats.misses, 4, "only the second look stage should miss");
+        assert_eq!(stats.entries, 4);
+    }
+
+    #[test]
     fn stale_ai_retouch_results_are_rejected_after_source_changes() {
         assert!(super::is_current_retouch_job(7, 7));
         assert!(!super::is_current_retouch_job(6, 7));
