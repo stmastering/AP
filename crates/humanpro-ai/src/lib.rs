@@ -60,7 +60,7 @@ pub fn build_face_skin_mask(
             if src > 0 { *dst = 255; }
         }
     }
-    let odd_guard = ((crop_width.min(crop_height) as f32 * 0.012).round() as u32).max(3) | 1;
+    let odd_guard = ((crop_width.min(crop_height) as f32 * 0.012).round_ties_even() as u32).max(3) | 1;
     Ok(build_skin_mask(&labels, Some(&protected), odd_guard / 2, 2.2)?)
 }
 

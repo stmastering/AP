@@ -119,9 +119,18 @@ impl PortraitAiPipeline {
         for landmarks in &faces {
             let bounds = landmarks.bounds()
                 .ok_or_else(|| AiError::Inference("face has invalid landmarks".into()))?;
+            // Keep the raw landmark bounds for crop geometry. The stable Python
+            // FaceMasker builds its square crop before clipping it to the image;
+            // clamping first shifts and shrinks masks for faces near frame edges.
+            let crop_bounds = FaceBox {
+                left: bounds.left * width as f32,
+                top: bounds.top * height as f32,
+                right: bounds.right * width as f32,
+                bottom: bounds.bottom * height as f32,
+            };
             let pixel_bounds = bounds.to_pixels(width, height);
             boxes.push(pixel_bounds);
-            let crop = segmentation_crop(pixel_bounds);
+            let crop = segmentation_crop(crop_bounds);
             let crop_rgb = crop_replicate(rgb, width, height, crop);
             let crop_mask = build_face_skin_mask(
                 self.parser.as_ref(), &crop_rgb, landmarks,
