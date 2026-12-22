@@ -51,8 +51,8 @@ impl FaceLandmarkerContract for ScrfdFaceDetector {
             if score_values.len() != count || box_values.len() != count * 4 {
                 return Err(AiError::Inference(format!("unexpected SCRFD output size at stride {stride}: scores={}, boxes={}", score_values.len(), box_values.len())));
             }
-            for index in 0..count {
-                let score = score_values[index]; if !score.is_finite() || score < SCORE_THRESHOLD { continue; }
+            for (index, score) in score_values.iter().copied().enumerate() {
+                 if !score.is_finite() || score < SCORE_THRESHOLD { continue; }
                 let cell = index / 2; let cx = (cell % grid) as f32 * stride as f32; let cy = (cell / grid) as f32 * stride as f32;
                 let offset = index * 4;
                 let b = FaceBox {

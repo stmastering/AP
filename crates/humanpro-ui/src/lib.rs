@@ -282,6 +282,17 @@ impl Default for HumanProApp {
 }
 
 impl HumanProApp {
+    fn restore_cached_mask(&mut self, ctx: &egui::Context, source: &PixelBuffer) {
+        self.mask_texture = None;
+        self.show_mask = false;
+        let key = ai_mask_cache_key(source);
+        let entry = self.ai_mask_cache.lock().ok().and_then(|mut cache| cache.get(&key));
+        let Some(entry) = entry else { return; };
+        let size = [source.width as usize, source.height as usize];
+        if entry.mask.len() != size[0].saturating_mul(size[1]) { return; }
+        let rgb: Vec<u8> = entry.mask.iter().flat_map(|value| [*value, *value, *value]).collect();
+        self.mask_texture = Some(ctx.load_texture("humanpro-mask", egui::ColorImage::from_rgb(size, &rgb), egui::TextureOptions::LINEAR));
+    }
     fn open_image(&mut self, ctx: &egui::Context, append: bool) {
         let Some(paths) = rfd::FileDialog::new()
             .add_filter("Images", &["jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp"])
@@ -333,6 +344,7 @@ impl HumanProApp {
             self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
             self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)));
+            if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
             self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
@@ -398,6 +410,7 @@ impl HumanProApp {
                 self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
                 self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)));
+                if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path.clone());
                 self.selected_filmstrip_index = Some(index);
@@ -876,6 +889,7 @@ impl eframe::App for HumanProApp {
                         && let Some(cached) = self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(&source), 0.75))
                     {
                         self.retouched_pixels = Some(cached);
+                        if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
                         self.preview_source_id = self.preview_source_id.wrapping_add(1);
                         self.rendered_signature = None;
                         self.refresh_preview(ctx);
