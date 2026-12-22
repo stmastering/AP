@@ -35,10 +35,18 @@ impl RawDecoder for RawlerDecoder {
         }
         let expected = width.checked_mul(height).and_then(|n| n.checked_mul(channels))
             .ok_or_else(|| RawError::Decode("Developed RAW dimensions overflow".into()))?;
+        // Rawler's linearize() includes its Rescale step, which converts
+        // integer sensor samples to scene-linear f32. Do not guess a 16-bit
+        // divisor here: the source may have a different bit depth, and a
+        // second normalization would silently corrupt the working values.
         let samples: Vec<f32> = match &developed.data {
             RawImageData::Float(values) if values.len() == expected => values.clone(),
-            RawImageData::Integer(values) if values.len() == expected => values.iter().map(|v| *v as f32 / 65535.0).collect(),
-            _ => return Err(RawError::Decode("Rawler returned an unexpected developed sample layout".into())),
+            RawImageData::Float(_) => return Err(RawError::Decode(
+                "Rawler returned a developed float buffer with an unexpected length".into()
+            )),
+            RawImageData::Integer(_) => return Err(RawError::Decode(
+                "Rawler linearize returned integer samples; expected scene-linear f32 data".into()
+            )),
         };
 
         // Preserve scene-linear headroom and negative intermediate values. The
