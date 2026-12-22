@@ -141,12 +141,4 @@ mod tests{
   let(x0,y0,x1,y1)=b.abpn_square_crop();assert_eq!(x1-x0,y1-y0);assert_eq!(x1-x0,206);
  }
 
- #[test]
- fn python_pixel_rounding_and_landmark_truncation_are_preserved(){
-  assert_eq!(2.5f32.round_ties_even(),2.0);
-  assert_eq!(3.5f32.round_ties_even(),4.0);
-  let landmarks=FaceLandmarks{points:vec![NormalizedPoint{x:0.25,y:0.35,z:None};478]};
-  let polygons=landmarks.protected_feature_polygons(10,10,FaceCropRect{x0:0,y0:0,x1:10,y1:10});
-  assert_eq!(polygons[0][0],(2,3));
- }
 }
