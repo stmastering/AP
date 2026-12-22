@@ -627,12 +627,20 @@ impl eframe::App for HumanProApp {
                 if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 let can_undo = self.edit_history.can_undo();
-                if ui.add_enabled(can_undo, egui::Button::new("↶ Undo")).clicked() {
-                    if self.edit_history.undo() { self.edits = self.edit_history.current().clone(); self.history_drag_start = None; self.rendered_signature = None; }
+                if ui.add_enabled(can_undo, egui::Button::new("↶ Undo")).clicked()
+                    && self.edit_history.undo()
+                {
+                    self.edits = self.edit_history.current().clone();
+                    self.history_drag_start = None;
+                    self.rendered_signature = None;
                 }
                 let can_redo = self.edit_history.can_redo();
-                if ui.add_enabled(can_redo, egui::Button::new("↷ Redo")).clicked() {
-                    if self.edit_history.redo() { self.edits = self.edit_history.current().clone(); self.history_drag_start = None; self.rendered_signature = None; }
+                if ui.add_enabled(can_redo, egui::Button::new("↷ Redo")).clicked()
+                    && self.edit_history.redo()
+                {
+                    self.edits = self.edit_history.current().clone();
+                    self.history_drag_start = None;
+                    self.rendered_signature = None;
                 }
                 if ui.button("Export image").clicked() { self.save_image(); }
                 if self.source_pixels.is_some() {
