@@ -722,7 +722,8 @@ impl HumanProApp {
         });
         (changed, dragging)
     }
-\n    fn build_texture_restored_result(&self) -> Option<Arc<PixelBuffer>> {
+
+    fn build_texture_restored_result(&self) -> Option<Arc<PixelBuffer>> {
         let source = self.source_pixels.as_ref()?;
         let raw = self.raw_retouched_pixels.as_ref()?;
         let key = ai_mask_cache_key(source);
