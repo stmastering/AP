@@ -509,35 +509,46 @@ fn render_preview_cached(
 ) -> Arc<PixelBuffer> {
     const INTERACTIVE_MAX_EDGE: usize = 1200;
     let max_edge = source.width.max(source.height) as usize;
-    let reduced;
-    let input = if interactive && max_edge > INTERACTIVE_MAX_EDGE {
-        let scale = INTERACTIVE_MAX_EDGE as f32 / max_edge as f32;
-        let width = ((source.width as f32 * scale).round() as u32).max(1);
-        let height = ((source.height as f32 * scale).round() as u32).max(1);
-        let channels = source.channels as usize;
-        let mut data = Vec::with_capacity(width as usize * height as usize * channels);
-        for y in 0..height as usize {
-            let sy = (y * source.height as usize / height as usize).min(source.height as usize - 1);
-            for x in 0..width as usize {
-                let sx = (x * source.width as usize / width as usize).min(source.width as usize - 1);
-                let offset = (sy * source.width as usize + sx) * channels;
-                data.extend_from_slice(&source.data[offset..offset + channels]);
-            }
-        }
-        reduced = PixelBuffer::new(width, height, source.channels, data)
-            .unwrap_or_else(|_| source.clone());
-        &reduced
-    } else {
-        source
-    };
-
-    let mut source_parameters = Vec::with_capacity(17);
+    let needs_downsample = interactive && max_edge > INTERACTIVE_MAX_EDGE;
+    let mut source_parameters = Vec::with_capacity(18);
     source_parameters.extend_from_slice(&source_id.to_le_bytes());
     source_parameters.push(u8::from(interactive));
-    source_parameters.extend_from_slice(&input.width.to_le_bytes());
-    source_parameters.extend_from_slice(&input.height.to_le_bytes());
-    source_parameters.push(input.channels);
-    let raw_key = StageCacheKey::derive(RenderStage::RawDecode, &[], &source_parameters);
+    source_parameters.extend_from_slice(&source.width.to_le_bytes());
+    source_parameters.extend_from_slice(&source.height.to_le_bytes());
+    source_parameters.push(source.channels);
+    let decode_key = StageCacheKey::derive(RenderStage::RawDecode, &[], &source_parameters);
+
+    // Cache the interactive-size source separately: changing a slider must not
+    // repeat the same downsampling work before the color stages execute.
+    let reduced = if needs_downsample {
+        let resize_key = StageCacheKey::derive(RenderStage::Demosaic, &[decode_key], b"nearest-1200");
+        Some(cache.get(&resize_key).unwrap_or_else(|| {
+            let scale = INTERACTIVE_MAX_EDGE as f32 / max_edge as f32;
+            let width = ((source.width as f32 * scale).round() as u32).max(1);
+            let height = ((source.height as f32 * scale).round() as u32).max(1);
+            let channels = source.channels as usize;
+            let mut data = Vec::with_capacity(width as usize * height as usize * channels);
+            for y in 0..height as usize {
+                let sy = (y * source.height as usize / height as usize).min(source.height as usize - 1);
+                for x in 0..width as usize {
+                    let sx = (x * source.width as usize / width as usize).min(source.width as usize - 1);
+                    let offset = (sy * source.width as usize + sx) * channels;
+                    data.extend_from_slice(&source.data[offset..offset + channels]);
+                }
+            }
+            let pixels = Arc::new(PixelBuffer::new(width, height, source.channels, data)
+                .unwrap_or_else(|_| source.clone()));
+            cache.insert(resize_key, Arc::clone(&pixels));
+            pixels
+        }))
+    } else {
+        None
+    };
+    let input = reduced.as_deref().unwrap_or(source);
+
+    let raw_key = if needs_downsample {
+        StageCacheKey::derive(RenderStage::Demosaic, &[decode_key], b"nearest-1200")
+    } else { decode_key };
 
     // Keep white balance and tone in one floating-point pass to preserve the
     // existing rendering math and avoid intermediate 8-bit quantization.

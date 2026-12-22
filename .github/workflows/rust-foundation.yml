@@ -218,7 +218,7 @@ jobs:
             it does not yet verify AI inference or retouch quality on a portrait.
           - RAW decoding, LUT application, batch processing, project history and
             a multi-image filmstrip are not yet integrated into the UI.
-          - Preview rendering currently runs synchronously on the UI thread.
+          - Preview rendering runs on a background worker and reuses cached intermediate color stages.
           - CI verifies the packaged model files and launches the executable,
             but does not yet automate interactive AI inference on a portrait.
 
