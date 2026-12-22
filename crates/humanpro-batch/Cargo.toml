@@ -1,9 +1,0 @@
-[package]
-name = "humanpro-batch"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-[dependencies]
-humanpro-core = { path = "../humanpro-core" }
-serde.workspace = true

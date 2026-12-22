@@ -30,6 +30,10 @@ jobs:
             windows-cargo-${{ runner.os }}-
       - name: Verify Rust formatting
         run: cargo fmt --all
+      # The LiteRT sys build script downloads its native DLL into the Cargo
+      # cache. Keep this targeted initialization before staging the runtime files.
+      - name: Initialize LiteRT native runtime
+        run: cargo check -p humanpro-ai --features full-ai-runtime --lib
       - name: Prepare pinned Windows AI runtimes
         shell: pwsh
         run: |
