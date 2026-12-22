@@ -222,6 +222,8 @@ pub struct HumanProApp {
     view_offset: egui::Vec2,
     curve_channel: usize,
     curve_drag_index: Option<usize>,
+    active_adjustment_tab: usize,
+    left_panel_visible: bool,
 }
 
 impl Default for HumanProApp {
@@ -327,6 +329,8 @@ impl Default for HumanProApp {
             view_offset: egui::Vec2::ZERO,
             curve_channel: 0,
             curve_drag_index: None,
+            active_adjustment_tab: 0,
+            left_panel_visible: true,
         }
     }
 }
@@ -821,48 +825,108 @@ impl HumanProApp {
     fn show_develop_panel(&mut self, ctx: &egui::Context) {
         let edits_before_frame = self.edits.clone();
         egui::SidePanel::right("develop_panel")
-            .resizable(true).default_width(330.0)
+            .resizable(true)
+            .default_width(344.0)
+            .min_width(300.0)
+            .max_width(440.0)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let mut dragging = false;
-                    ui.heading("Develop");
-                    if let Some(name) = &self.preset_name { ui.label(format!("Preset: {name}")); }
-                    ui.separator();
-                    ui.heading("Ретушь");
-                    let retouch_done = self.retouched_pixels.is_some();
-                    let retouch_running = self.retouch_result.is_some();
-                    let retouch_button = egui::Button::new(if retouch_done { "Ретушь выполнена" } else if retouch_running { "Выполняется…" } else { "Ретушь" })
-                        .fill(if retouch_done { egui::Color32::from_rgb(55, 155, 220) } else { egui::Color32::from_rgb(75, 78, 84) })
-                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(105, 110, 118)));
-                    if ui.add_enabled(self.source_pixels.is_some() && !retouch_running && !retouch_done, retouch_button).clicked() {
-                        self.start_retouch(ctx);
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("Степень");
-                        let mut strength_changed = false;
-                        ui.add_enabled_ui(!retouch_running, |ui| {
-                            let strength = ui.add(egui::Slider::new(&mut self.retouch_strength, 0.0..=1.0).show_value(false));
-                            strength_changed = strength.changed();
-                        });
-                        ui.label(format!("{:.0}%", self.retouch_strength * 100.0));
-                        if ui.add_enabled(self.retouched_pixels.is_some(),
-                            egui::Button::new(if self.show_before { "Показать после" } else { "До / После" }))
-                            .clicked()
-                        {
-                            self.show_before = !self.show_before;
-                        }
-                        if strength_changed {
-                            self.show_before = false;
-                            ctx.request_repaint();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.heading("Разработка");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Сбросить").on_hover_text("Сбросить параметры проявки").clicked() {
+                            self.edits = EditState::default();
+                            self.preset_name = None;
+                            self.rendered_signature = None;
                         }
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Текстура");
-                        let mut texture_changed = false;
-                        ui.add_enabled_ui(self.raw_retouched_pixels.is_some(), |ui| {
-                            texture_changed = ui.add(egui::Slider::new(&mut self.texture_strength, 0.0..=1.0).show_value(false)).changed();
+                });
+                if let Some(name) = &self.preset_name {
+                    ui.label(egui::RichText::new(format!("Пресет · {name}")).small().color(egui::Color32::from_rgb(115, 175, 245)));
+                }
+                ui.separator();
+
+                ui.horizontal_wrapped(|ui| {
+                    for (index, label) in ["Свет", "Цвет", "Детали", "Кривые", "Портрет"].iter().enumerate() {
+                        let selected = self.active_adjustment_tab == index;
+                        if ui.selectable_label(selected, egui::RichText::new(*label).strong()).clicked() {
+                            self.active_adjustment_tab = index;
+                        }
+                    }
+                });
+                ui.separator();
+
+                let mut dragging = false;
+                match self.active_adjustment_tab {
+                    0 => {
+                        ui.label(egui::RichText::new("ТОНАЛЬНЫЙ ДИАПАЗОН").small().strong().color(egui::Color32::from_gray(165)));
+                        dragging |= Self::adjustment_slider(ui, "Экспозиция", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
+                        dragging |= Self::adjustment_slider(ui, "Контраст", &mut self.edits.contrast, -100.0..=100.0, 0.0, 1.0);
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("СВЕТА И ТЕНИ").small().strong().color(egui::Color32::from_gray(165)));
+                        dragging |= Self::adjustment_slider(ui, "Света", &mut self.edits.highlights, -100.0..=100.0, 0.0, 1.0);
+                        dragging |= Self::adjustment_slider(ui, "Тени", &mut self.edits.shadows, -100.0..=100.0, 0.0, 1.0);
+                        dragging |= Self::adjustment_slider(ui, "Белые", &mut self.edits.whites, -100.0..=100.0, 0.0, 1.0);
+                        dragging |= Self::adjustment_slider(ui, "Чёрные", &mut self.edits.blacks, -100.0..=100.0, 0.0, 1.0);
+                        ui.add_space(10.0);
+                        ui.weak("Точная настройка светов и теней выполняется в линейном цветовом пространстве.");
+                    }
+                    1 => {
+                        ui.label(egui::RichText::new("БАЛАНС БЕЛОГО").small().strong().color(egui::Color32::from_gray(165)));
+                        dragging |= Self::adjustment_slider(ui, "Температура", &mut self.edits.temperature, 2000.0..=50000.0, 6500.0, 10.0);
+                        dragging |= Self::adjustment_slider(ui, "Оттенок", &mut self.edits.tint, -150.0..=150.0, 0.0, 0.1);
+                        ui.separator();
+                        ui.label(egui::RichText::new("ИНТЕНСИВНОСТЬ ЦВЕТА").small().strong().color(egui::Color32::from_gray(165)));
+                        dragging |= Self::adjustment_slider(ui, "Красочность", &mut self.edits.vibrance, -100.0..=100.0, 0.0, 1.0);
+                        dragging |= Self::adjustment_slider(ui, "Насыщенность", &mut self.edits.saturation, -100.0..=100.0, 0.0, 1.0);
+                    }
+                    2 => {
+                        ui.label(egui::RichText::new("МИКРОКОНТРАСТ").small().strong().color(egui::Color32::from_gray(165)));
+                        dragging |= Self::adjustment_slider(ui, "Текстура", &mut self.edits.texture, -100.0..=100.0, 0.0, 1.0);
+                        dragging |= Self::adjustment_slider(ui, "Чёткость", &mut self.edits.clarity, -100.0..=100.0, 0.0, 1.0);
+                        ui.separator();
+                        ui.label(egui::RichText::new("АТМОСФЕРА").small().strong().color(egui::Color32::from_gray(165)));
+                        dragging |= Self::adjustment_slider(ui, "Удаление дымки", &mut self.edits.dehaze, -100.0..=100.0, 0.0, 1.0);
+                        ui.add_space(10.0);
+                        ui.weak("Эти параметры пересчитываются в фоновом preview-процессе.");
+                    }
+                    3 => {
+                        ui.label(egui::RichText::new("ТОНОВАЯ КРИВАЯ").small().strong().color(egui::Color32::from_gray(165)));
+                        let (curve_changed, curve_dragging) = Self::tone_curve_editor(
+                            ui, &mut self.edits.tone_curves, &mut self.curve_channel, &mut self.curve_drag_index,
+                        );
+                        dragging |= curve_dragging;
+                        if curve_changed { self.rendered_signature = None; }
+                        ui.add_space(8.0);
+                        ui.weak("Нажмите, чтобы добавить точку · перетащите для изменения · двойной щелчок удаляет точку.");
+                    }
+                    _ => {
+                        ui.label(egui::RichText::new("AI-ПОРТРЕТНАЯ РЕТУШЬ").small().strong().color(egui::Color32::from_gray(165)));
+                        let retouch_done = self.retouched_pixels.is_some();
+                        let retouch_running = self.retouch_result.is_some();
+                        let retouch_button = egui::Button::new(if retouch_done { "Ретушь выполнена" } else if retouch_running { "Выполняется…" } else { "Запустить AI-ретушь" })
+                            .min_size(egui::vec2(ui.available_width(), 38.0))
+                            .fill(if retouch_done { egui::Color32::from_rgb(45, 130, 195) } else { egui::Color32::from_rgb(62, 68, 78) })
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(105, 115, 128)));
+                        if ui.add_enabled(self.source_pixels.is_some() && !retouch_running && !retouch_done, retouch_button).clicked() {
+                            self.start_retouch(ctx);
+                        }
+                        ui.add_space(8.0);
+                        ui.label("Сила смешивания");
+                        ui.horizontal(|ui| {
+                            ui.add_enabled_ui(!retouch_running, |ui| {
+                                ui.add(egui::Slider::new(&mut self.retouch_strength, 0.0..=1.0).show_value(false));
+                            });
+                            ui.label(format!("{:.0}%", self.retouch_strength * 100.0));
                         });
-                        ui.label(format!("{:.0}%", self.texture_strength * 100.0));
+                        ui.label("Восстановление текстуры кожи");
+                        let mut texture_changed = false;
+                        ui.horizontal(|ui| {
+                            ui.add_enabled_ui(self.raw_retouched_pixels.is_some(), |ui| {
+                                texture_changed = ui.add(egui::Slider::new(&mut self.texture_strength, 0.0..=1.0).show_value(false)).changed();
+                            });
+                            ui.label(format!("{:.0}%", self.texture_strength * 100.0));
+                        });
                         if texture_changed {
                             self.retouched_pixels = self.build_texture_restored_result();
                             self.preview_source_id = self.preview_source_id.wrapping_add(1);
@@ -870,36 +934,34 @@ impl HumanProApp {
                             self.refresh_preview(ctx);
                             self.show_before = false;
                         }
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(self.retouched_pixels.is_some(), egui::Button::new(if self.show_before { "Показать результат" } else { "Сравнить до / после" })).clicked() {
+                                self.show_before = !self.show_before;
+                            }
+                            if ui.add_enabled(self.mask_texture.is_some(), egui::Button::new(if self.show_mask { "Скрыть маску" } else { "Маска кожи" })).clicked() {
+                                self.show_mask = !self.show_mask;
+                            }
+                        });
+                        ui.separator();
+                        ui.label(egui::RichText::new(&self.ai_status).small()).on_hover_text(&self.ai_status);
+                        if retouch_done {
+                            ui.colored_label(egui::Color32::from_rgb(95, 190, 135), "Оригинал сохранён без изменений.");
+                        } else {
+                            ui.weak("AI-модели выполняют сегментацию кожи и локальную коррекцию.");
+                        }
+                    }
+                }
+                ui.add_space(12.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.weak("LIVE PREVIEW");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.weak(if self.preview_pending { "Обновление…" } else { "Готово" });
                     });
-                    ui.separator();
-                    ui.label("TONE CURVE");
-                    let (curve_changed, curve_dragging) = Self::tone_curve_editor(
-                        ui, &mut self.edits.tone_curves, &mut self.curve_channel, &mut self.curve_drag_index,
-                    );
-                    dragging |= curve_dragging;
-                    if curve_changed { self.rendered_signature = None; }
-                    ui.separator();
-                    ui.label("LIGHT");
-                    dragging |= Self::adjustment_slider(ui, "Exposure (EV)", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
-                    dragging |= Self::adjustment_slider(ui, "Contrast", &mut self.edits.contrast, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Highlights", &mut self.edits.highlights, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Shadows", &mut self.edits.shadows, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Whites", &mut self.edits.whites, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Blacks", &mut self.edits.blacks, -100.0..=100.0, 0.0, 1.0);
-                    ui.separator();
-                    ui.label("PRESENCE & COLOR");
-                    dragging |= Self::adjustment_slider(ui, "Texture", &mut self.edits.texture, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Clarity", &mut self.edits.clarity, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Dehaze", &mut self.edits.dehaze, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Vibrance", &mut self.edits.vibrance, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Saturation", &mut self.edits.saturation, -100.0..=100.0, 0.0, 1.0);
-                    dragging |= Self::adjustment_slider(ui, "Temperature", &mut self.edits.temperature, 2000.0..=50000.0, 6500.0, 10.0);
-                    dragging |= Self::adjustment_slider(ui, "Tint", &mut self.edits.tint, -150.0..=150.0, 0.0, 0.1);
-                    ui.separator();
-                    ui.weak("Live preview · Curve changes are applied in the background at interactive resolution.");
-                    self.preview_interactive = dragging;
                 });
+                self.preview_interactive = dragging;
             });
+
         if !self.history_navigation {
             if self.preview_interactive {
                 if self.history_drag_start.is_none() && edits_before_frame != self.edits {
@@ -917,6 +979,61 @@ impl HumanProApp {
             self.photo_history.insert(path.clone(), self.edit_history.clone());
         }
     }
+
+    fn show_library_panel(&mut self, ctx: &egui::Context) {
+        if !self.left_panel_visible { return; }
+        egui::SidePanel::left("library_panel")
+            .resizable(true)
+            .default_width(224.0)
+            .min_width(190.0)
+            .max_width(340.0)
+            .show(ctx, |ui| {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.heading("Библиотека");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("＋").on_hover_text("Добавить фотографии").clicked() {
+                            self.open_image(ctx, true);
+                        }
+                    });
+                });
+                ui.separator();
+                ui.label(egui::RichText::new("ТЕКУЩАЯ ПОДБОРКА").small().strong().color(egui::Color32::from_gray(160)));
+                ui.label(format!("{} фотографий", self.filmstrip.len()));
+                ui.add_space(6.0);
+                let mut selected = None;
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for (index, item) in self.filmstrip.iter().enumerate() {
+                        let active = self.selected_filmstrip_index == Some(index);
+                        ui.horizontal(|ui| {
+                            let thumb = egui::Image::new(item.thumbnail.id()).fit_to_exact_size(egui::vec2(58.0, 42.0));
+                            ui.add(thumb);
+                            ui.vertical(|ui| {
+                                let name = item.path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo");
+                                if ui.selectable_label(active, egui::RichText::new(name).small().strong()).clicked() {
+                                    selected = Some(index);
+                                }
+                                ui.weak(egui::RichText::new(format!("{} × {}", item.dimensions[0], item.dimensions[1])).small());
+                            });
+                        });
+                        ui.add_space(4.0);
+                    }
+                });
+                if let Some(index) = selected { self.select_filmstrip_photo(ctx, index); }
+                ui.separator();
+                ui.label(egui::RichText::new("ИНФОРМАЦИЯ").small().strong().color(egui::Color32::from_gray(160)));
+                if let Some(path) = self.image_path.as_ref() {
+                    ui.label(path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo"));
+                    if let Some([width, height]) = self.image_dimensions {
+                        ui.weak(format!("{width} × {height} px"));
+                    }
+                    ui.weak(path.parent().map(|value| value.display().to_string()).unwrap_or_default());
+                } else {
+                    ui.weak("Откройте фотографии, чтобы начать работу.");
+                }
+            });
+    }
+
 }
 
 fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
