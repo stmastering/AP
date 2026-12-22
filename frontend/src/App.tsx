@@ -34,28 +34,30 @@ function App() {
 
   const openPhoto = async () => {
     setError(null);
-    const selected = await open({
-      multiple: false,
-      filters: [{
-        name: "Фотографии",
-        extensions: [
-          "jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp",
-          "3fr", "ari", "arw", "cr2", "cr3", "dng", "erf", "fff",
-          "iiq", "k25", "kdc", "mef", "mos", "mrw", "nef", "nrw",
-          "orf", "pef", "raf", "raw", "rw2", "sr2", "srf", "x3f"
-        ]
-      }]
-    });
-    if (typeof selected !== "string") return;
-
-    setBusy(true);
     try {
-      const result = await invoke<OpenImageResponse>("open_image_path", { path: selected });
-      setImage(result);
+      const selected = await open({
+        multiple: false,
+        filters: [{
+          name: "Фотографии",
+          extensions: [
+            "jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp",
+            "3fr", "ari", "arw", "cr2", "cr3", "dng", "erf", "fff",
+            "iiq", "k25", "kdc", "mef", "mos", "mrw", "nef", "nrw",
+            "orf", "pef", "raf", "raw", "rw2", "sr2", "srf", "x3f"
+          ]
+        }]
+      });
+      if (typeof selected !== "string") return;
+
+      setBusy(true);
+      try {
+        const result = await invoke<OpenImageResponse>("open_image_path", { path: selected });
+        setImage(result);
+      } finally {
+        setBusy(false);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -64,7 +66,7 @@ function App() {
       <header className="titlebar" data-tauri-drag-region>
         <div className="brand"><Aperture size={18} /><span>HumanPro</span><span className="brand-version">PHOTO WORKSPACE</span></div>
         <div className="top-actions">
-          <button className="toolbar-button" onClick={() => void openPhoto()}><FolderOpen size={15} /> Открыть</button>
+          <button className="toolbar-button" disabled={busy} onClick={() => void openPhoto()}><FolderOpen size={15} /> Открыть</button>
           <button className="toolbar-button" disabled={!image}><RotateCcw size={15} /> Сброс</button>
           <button className="toolbar-button" disabled={!image}><Download size={15} /> Экспорт</button>
         </div>
