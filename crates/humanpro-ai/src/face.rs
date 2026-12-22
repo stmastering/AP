@@ -76,6 +76,7 @@ pub fn segmentation_crop(bounds: FaceBox) -> FaceCropRect {
     FaceCropRect{x0,y0,x1:x0+side,y1:y0+side}
 }
 
+impl FaceLandmarks {
     pub fn bounds(&self)->Option<FaceBox> {
         if self.points.is_empty(){return None;}
         let mut b=FaceBox{left:f32::INFINITY,top:f32::INFINITY,right:f32::NEG_INFINITY,bottom:f32::NEG_INFINITY};
