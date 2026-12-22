@@ -21,7 +21,7 @@ fn decode_photo(path: &Path) -> Result<PixelBuffer, String> {
     if is_raw_photo_path(path) {
         LibRawDecoder.decode(path, RawOutputProfile::Srgb).map_err(|error| error.to_string())
     } else {
-        decode_path(path).map(|decoded| pixels).map_err(|error| error.to_string())
+        decode_path(path).map(|decoded| decoded.pixels).map_err(|error| error.to_string())
     }
 }
 
