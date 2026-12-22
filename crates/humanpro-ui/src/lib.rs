@@ -756,11 +756,14 @@ impl eframe::App for HumanProApp {
                 ) || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y);
                 (undo, redo)
             });
-            if undo && self.edit_history.undo() {
-                self.edits = self.edit_history.current().clone();
-                self.history_drag_start = None;
-                self.rendered_signature = None;
-            } else if redo && self.edit_history.redo() {
+            let history_changed = if undo {
+                self.edit_history.undo()
+            } else if redo {
+                self.edit_history.redo()
+            } else {
+                false
+            };
+            if history_changed {
                 self.edits = self.edit_history.current().clone();
                 self.history_drag_start = None;
                 self.rendered_signature = None;
