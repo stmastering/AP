@@ -963,10 +963,6 @@ impl eframe::App for HumanProApp {
                         }
                     }
                 }
-                ui.separator();
-                ui.label(&self.status);
-                ui.separator();
-                ui.label(&self.ai_status).on_hover_text(&self.ai_status);
             });
         });
         self.show_develop_panel(ctx);
@@ -1032,6 +1028,28 @@ impl eframe::App for HumanProApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
             .show(ctx, |ui| {
+                // Keep image metadata and operation feedback in the editor chrome,
+                // never painted over the photograph itself.
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(path) = self.image_path.as_ref() {
+                        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo");
+                        ui.strong(name).on_hover_text(path.display().to_string());
+                    } else {
+                        ui.weak("No photo selected");
+                    }
+                    if let Some([width, height]) = self.image_dimensions {
+                        ui.weak(format!("{width} × {height} px"));
+                    }
+                    ui.separator();
+                    ui.weak(format!("{:.0}%", self.view_zoom * 100.0));
+                    ui.weak("Scroll: zoom · Drag: pan · Double-click: fit");
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(&self.status);
+                    ui.separator();
+                    ui.label(&self.ai_status).on_hover_text(&self.ai_status);
+                });
+                ui.separator();
                 let texture = if self.show_mask { self.mask_texture.as_ref() } else if self.show_before { self.source_texture.as_ref() } else { self.image_texture.as_ref() };
                 let Some(texture) = texture else {
                     ui.centered_and_justified(|ui| ui.vertical_centered(|ui| {
@@ -1077,15 +1095,6 @@ impl eframe::App for HumanProApp {
                     image_rect,
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
-                );
-                let zoom_percent = self.view_zoom * 100.0;
-                let hint = format!("{zoom_percent:.0}% · Wheel: zoom · Drag: pan · Double-click: fit");
-                ui.painter().text(
-                    canvas.rect.left_bottom() + egui::vec2(12.0, -12.0),
-                    egui::Align2::LEFT_BOTTOM,
-                    hint,
-                    egui::FontId::proportional(12.0),
-                    egui::Color32::from_gray(220),
                 );
             });
     }
