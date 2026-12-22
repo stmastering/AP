@@ -57,8 +57,8 @@ fn apply_curves(rgb: vec3<f32>) -> vec3<f32> {
     let b = curve_luts[768u + bi];
     return vec3<f32>(
         f32(curve_luts[r]) / 255.0,
-        f32(curve_luts[256u + g]) / 255.0,
-        f32(curve_luts[256u + b]) / 255.0
+        f32(curve_luts[g]) / 255.0,
+        f32(curve_luts[b]) / 255.0
     );
 }
 
