@@ -624,6 +624,9 @@ impl HumanProApp {
                     for pixel in output_rgb.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
                     let pixels = PixelBuffer::new(source.width, source.height, 3, output_rgb)
                         .map_err(|error| error.to_string())?;
+                    // Restore restrained pore-scale luminance detail after AI smoothing.
+                    // This is a deterministic post-process: no model or mask changes.
+                    let pixels = restore_skin_texture(&source, &pixels, &mask, 0.65);
                     Ok((pixels, mask))
                 })();
                 let _ = sender.send((job_id, result));
@@ -757,6 +760,71 @@ fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
         image::imageops::FilterType::Lanczos3,
     );
     egui::ColorImage::from_rgb([tw, th], resized.as_raw())
+}
+
+/// Transfer subtle, fine-scale luminance detail from the untouched source
+/// onto the smoothed result. Large high-frequency deviations are attenuated
+/// so pronounced blemish edges are not simply copied back into the retouch.
+fn restore_skin_texture(
+    original: &PixelBuffer,
+    retouched: &PixelBuffer,
+    skin_mask: &[u8],
+    amount: f32,
+) -> PixelBuffer {
+    if original.width != retouched.width || original.height != retouched.height
+        || original.channels != 3 || retouched.channels != 3
+        || original.data.len() != retouched.data.len()
+        || skin_mask.len() != original.width as usize * original.height as usize
+    {
+        return retouched.clone();
+    }
+
+    let width = original.width as usize;
+    let height = original.height as usize;
+    let strength = amount.clamp(0.0, 1.0);
+    if strength == 0.0 { return retouched.clone(); }
+
+    let luminance = |index: usize| {
+        let offset = index * 3;
+        0.2126 * original.data[offset] as f32
+            + 0.7152 * original.data[offset + 1] as f32
+            + 0.0722 * original.data[offset + 2] as f32
+    };
+    let mut output = retouched.clone();
+    for y in 0..height {
+        for x in 0..width {
+            let pixel_index = y * width + x;
+            let mask = skin_mask[pixel_index] as f32 / 255.0;
+            if mask <= 0.0 { continue; }
+
+            // A compact 3x3 Gaussian approximation isolates pore-scale detail.
+            let mut blurred = 0.0_f32;
+            let mut weight_sum = 0.0_f32;
+            for dy in -1_i32..=1 {
+                for dx in -1_i32..=1 {
+                    let sx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
+                    let sy = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
+                    let weight = match (dx.abs(), dy.abs()) {
+                        (0, 0) => 4.0,
+                        (1, 0) | (0, 1) => 2.0,
+                        _ => 1.0,
+                    };
+                    blurred += luminance(sy * width + sx) * weight;
+                    weight_sum += weight;
+                }
+            }
+            let detail = luminance(pixel_index) - blurred / weight_sum;
+            let confidence = (1.0 - detail.abs() / 20.0).clamp(0.0, 1.0);
+            let restored = detail * strength * mask * confidence;
+            let offset = pixel_index * 3;
+            for channel in 0..3 {
+                output.data[offset + channel] =
+                    (retouched.data[offset + channel] as f32 + restored)
+                        .round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    output
 }
 
 fn blend_retouch(original: &PixelBuffer, retouched: &PixelBuffer, strength: f32) -> PixelBuffer {
@@ -1228,6 +1296,27 @@ mod motion_tests {
         *x += *velocity * dt;
     }
 
+
+    #[test]
+    fn texture_restoration_is_limited_to_skin_and_does_not_mutate_sources() {
+        let mut original_data = vec![100_u8; 5 * 5 * 3];
+        let center = (2 * 5 + 2) * 3;
+        original_data[center..center + 3].copy_from_slice(&[110, 110, 110]);
+        let original = super::PixelBuffer::new(5, 5, 3, original_data).unwrap();
+        let retouched = super::PixelBuffer::new(5, 5, 3, vec![100; 5 * 5 * 3]).unwrap();
+        let mut mask = vec![0_u8; 25];
+        mask[12] = 255;
+
+        let restored = super::restore_skin_texture(&original, &retouched, &mask, 0.65);
+        assert!(restored.data[center] > retouched.data[center]);
+        assert_eq!(&restored.data[0..3], &[100, 100, 100]);
+        assert_eq!(original.data[center], 110);
+        assert_eq!(retouched.data[center], 100);
+        assert_eq!(
+            super::restore_skin_texture(&original, &retouched, &mask, 0.0).data,
+            retouched.data
+        );
+    }
 
     #[test]
     fn retouch_strength_blends_cached_result_without_changing_either_input() {
