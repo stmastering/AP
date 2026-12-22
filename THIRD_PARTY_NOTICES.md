@@ -66,3 +66,13 @@ License/redistribution terms for these exact model weights and auxiliary files a
 ## RAW decoding
 - `rawpy`: https://github.com/letmaik/rawpy — MIT; license text is included as `LICENSES/rawpy-MIT.txt`.
 - `LibRaw`: https://github.com/LibRaw/LibRaw — LGPL-2.1; license text is included as `LICENSES/LibRaw-LGPL-2.1.txt`. Used by rawpy to decode Canon and Nikon RAW files.
+
+
+## RapidRAW GPU develop engine
+
+HumanPro's WGPU develop backend is adapted from the GPU compute architecture and color-development behavior of [RapidRAW](https://github.com/CyberTimon/RapidRAW), Copyright © CyberTimon and contributors.
+
+- Upstream project: https://github.com/CyberTimon/RapidRAW
+- Upstream license: GNU Affero General Public License, version 3 (AGPL-3.0)
+- The HumanPro GPU develop implementation is modified for HumanPro's Rust workspace, RGB image buffers, and non-destructive edit recipes.
+- Modified portions are distributed under AGPL-3.0-only. The complete license is provided in the repository-root LICENSE file.
