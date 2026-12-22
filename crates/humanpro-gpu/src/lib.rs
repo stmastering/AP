@@ -1,0 +1,273 @@
+//! WGPU compute backend for HumanPro's non-destructive develop stages.
+//!
+//! The compute pipeline follows RapidRAW's GPU-first render architecture and
+//! ports its per-pixel color processing to HumanPro's recipe model.
+use bytemuck::{Pod, Zeroable};
+use humanpro_core::{EditState, curve_lut};
+use humanpro_imaging::PixelBuffer;
+use std::sync::mpsc;
+use wgpu::util::DeviceExt;
+
+const PIXELS_PER_BATCH: usize = 1_000_000;
+const WORKGROUP_SIZE: u32 = 256;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DevelopParams {
+    dims: [u32; 4],
+    tone: [f32; 4],
+    tone2: [f32; 4],
+    white_balance: [f32; 4],
+    color: [f32; 4],
+}
+
+pub struct GpuDevelopEngine {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::ComputePipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    adapter_name: String,
+}
+
+impl GpuDevelopEngine {
+    pub fn new() -> Result<Self, String> {
+        pollster::block_on(Self::new_async())
+    }
+
+    async fn new_async() -> Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }).await.map_err(|error| format!("No WGPU adapter: {error}"))?;
+        let info = adapter.get_info();
+        let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("HumanPro Develop Compute Device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults(),
+            experimental_features: wgpu::ExperimentalFeatures::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+            default_queue: wgpu::QueueDescriptor::default(),
+        }).await.map_err(|error| format!("Could not open WGPU device: {error}"))?;
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("HumanPro Develop WGSL"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("develop.wgsl").into()),
+        });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("HumanPro Develop Bind Group Layout"),
+            entries: &[
+                storage_layout_entry(0, true),
+                storage_layout_entry(1, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage_layout_entry(3, true),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("HumanPro Develop Pipeline Layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("HumanPro Develop Compute Pipeline"),
+            layout: Some(&layout),
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        Ok(Self {
+            device,
+            queue,
+            pipeline,
+            bind_group_layout,
+            adapter_name: format!("{} ({:?})", info.name, info.backend),
+        })
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    pub fn render_color_transform(&self, source: &PixelBuffer, edits: &EditState) -> Result<PixelBuffer, String> {
+        self.render_stage(source, edits, 0)
+    }
+
+    pub fn render_color_look(&self, source: &PixelBuffer, edits: &EditState) -> Result<PixelBuffer, String> {
+        self.render_stage(source, edits, 1)
+    }
+
+    fn render_stage(&self, source: &PixelBuffer, edits: &EditState, stage: u32) -> Result<PixelBuffer, String> {
+        if source.channels != 3 {
+            return Err("GPU develop currently expects packed RGB8 pixels".into());
+        }
+        let pixel_count = (source.width as usize).checked_mul(source.height as usize)
+            .ok_or_else(|| "Image dimensions overflow".to_string())?;
+        if source.data.len() != pixel_count * 3 {
+            return Err("RGB buffer length does not match image dimensions".into());
+        }
+
+        let exposure = 2.0_f32.powf(edits.exposure_ev.clamp(-10.0, 10.0));
+        let kelvin = edits.temperature.clamp(2000.0, 50000.0);
+        let warmth = (if kelvin >= 6500.0 {
+            (kelvin / 6500.0).ln() / (50000.0_f32 / 6500.0).ln()
+        } else {
+            -(6500.0_f32 / kelvin).ln() / (6500.0_f32 / 2000.0).ln()
+        }).clamp(-1.0, 1.0);
+        let tint = (edits.tint / 150.0).clamp(-1.0, 1.0);
+        let params = DevelopParams {
+            dims: [0, stage, 0, 0],
+            tone: [
+                exposure,
+                1.0 + edits.contrast.clamp(-100.0, 100.0) / 100.0,
+                edits.highlights / 100.0,
+                edits.shadows / 100.0,
+            ],
+            tone2: [edits.whites / 100.0, edits.blacks / 100.0, 0.0, 0.0],
+            white_balance: [
+                1.0 + warmth * 0.22,
+                1.0 - tint * 0.10,
+                1.0 - warmth * 0.22,
+                0.0,
+            ],
+            color: [edits.saturation, edits.vibrance, 0.0, 0.0],
+        };
+
+        let mut output = Vec::with_capacity(source.data.len());
+        for pixel_batch in source.data.chunks(PIXELS_PER_BATCH * 3) {
+            let count = pixel_batch.len() / 3;
+            let mut packed = Vec::with_capacity(count);
+            for pixel in pixel_batch.chunks_exact(3) {
+                packed.push(u32::from(pixel[0]) | (u32::from(pixel[1]) << 8)
+                    | (u32::from(pixel[2]) << 16) | (255_u32 << 24));
+            }
+            let mut batch_params = params;
+            batch_params.dims[0] = count as u32;
+            let mut lut_words = Vec::with_capacity(1024);
+            for curve in [&edits.tone_curves.master, &edits.tone_curves.red,
+                &edits.tone_curves.green, &edits.tone_curves.blue] {
+                lut_words.extend(curve_lut(curve).into_iter().map(u32::from));
+            }
+
+            let source_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("HumanPro Develop Input"),
+                contents: bytemuck::cast_slice(&packed),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let output_size = (count * std::mem::size_of::<u32>()) as u64;
+            let output_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("HumanPro Develop Output"),
+                size: output_size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let uniform_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("HumanPro Develop Parameters"),
+                contents: bytemuck::bytes_of(&batch_params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let lut_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("HumanPro RGB Curve LUTs"),
+                contents: bytemuck::cast_slice(&lut_words),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("HumanPro Develop Readback"),
+                size: output_size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("HumanPro Develop Bind Group"),
+                layout: &self.bind_group_layout,
+                entries: &[
+                    buffer_entry(0, &source_buffer),
+                    buffer_entry(1, &output_buffer),
+                    buffer_entry(2, &uniform_buffer),
+                    buffer_entry(3, &lut_buffer),
+                ],
+            });
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("HumanPro Develop Encoder"),
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("HumanPro Develop Pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.dispatch_workgroups((count as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
+            encoder.copy_buffer_to_buffer(&output_buffer, 0, &readback, 0, output_size);
+            self.queue.submit(Some(encoder.finish()));
+
+            let slice = readback.slice(..);
+            let (sender, receiver) = mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| { let _ = sender.send(result); });
+            self.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            }).map_err(|error| format!("GPU readback poll failed: {error}"))?;
+            receiver.recv().map_err(|error| format!("GPU readback channel failed: {error}"))?
+                .map_err(|error| format!("GPU readback mapping failed: {error}"))?;
+            {
+                let mapped = slice.get_mapped_range();
+                for word in bytemuck::cast_slice::<u8, u32>(&mapped) {
+                    output.push((word & 255) as u8);
+                    output.push(((word >> 8) & 255) as u8);
+                    output.push(((word >> 16) & 255) as u8);
+                }
+            }
+            readback.unmap();
+        }
+        PixelBuffer::new(source.width, source.height, 3, output).map_err(|error| error.to_string())
+    }
+}
+
+fn storage_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uniform_tone_values_are_finite_for_supported_white_balance_range() {
+        for temperature in [2000.0, 6500.0, 50000.0] {
+            let kelvin = temperature.clamp(2000.0, 50000.0);
+            let warmth = (if kelvin >= 6500.0 {
+                (kelvin / 6500.0).ln() / (50000.0_f32 / 6500.0).ln()
+            } else {
+                -(6500.0_f32 / kelvin).ln() / (6500.0_f32 / 2000.0).ln()
+            }).clamp(-1.0, 1.0);
+            assert!(warmth.is_finite());
+        }
+    }
+}
