@@ -1,15 +1,15 @@
 //! Native photo editor shell with a non-destructive raster preview.
 use eframe::egui;
 use humanpro_core::{EditState, History, LightroomPreset, import_lightroom_xmp};
-use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
+use humanpro_imaging::{decode_path, encode_path, PixelBuffer, RenderStage, StageCache, StageCacheKey};
 use humanpro_ai::PortraitAiPipeline;
 use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
-struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
+struct PreviewJob { id: u64, source_id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RetouchStatus { Running, Complete }
-struct PreviewResult { id: u64, pixels: PixelBuffer }
+struct PreviewResult { id: u64, pixels: Arc<PixelBuffer> }
 
 type RetouchOutput = (PixelBuffer, Vec<u8>);
 type RetouchWorkerResult = Result<RetouchOutput, String>;
@@ -104,6 +104,8 @@ pub struct HumanProApp {
     retouch_job_id: u64,
     retouched_pixels: Option<Arc<PixelBuffer>>,
     preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
+    preview_cache: Arc<StageCache>,
+    preview_source_id: u64,
     preview_rx: Receiver<PreviewResult>,
     preview_job_id: u64,
     preview_pending: bool,
@@ -118,6 +120,8 @@ impl Default for HumanProApp {
     fn default() -> Self {
         let preview_mailbox = Arc::new((Mutex::new(None::<PreviewJob>), Condvar::new()));
         let worker_mailbox = Arc::clone(&preview_mailbox);
+        let preview_cache = Arc::new(StageCache::default());
+        let worker_cache = Arc::clone(&preview_cache);
         let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
         let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
             loop {
@@ -129,7 +133,22 @@ impl Default for HumanProApp {
                     }
                     match pending.take() { Some(job) => job, None => continue }
                 };
-                let pixels = render_preview(&job.source, &job.edits, job.interactive);
+                let source_key = StageCacheKey::derive(
+                    RenderStage::RawDecode, &[], &job.source_id.to_le_bytes(),
+                );
+                let mut parameters = Vec::with_capacity(45);
+                for value in [job.edits.exposure_ev, job.edits.contrast, job.edits.saturation,
+                    job.edits.vibrance, job.edits.temperature, job.edits.tint,
+                    job.edits.shadows, job.edits.highlights, job.edits.whites, job.edits.blacks] {
+                    parameters.extend_from_slice(&value.to_bits().to_le_bytes());
+                }
+                parameters.push(u8::from(job.interactive));
+                let key = StageCacheKey::derive(RenderStage::ToneAndLook, &[source_key], &parameters);
+                let pixels = worker_cache.get(&key).unwrap_or_else(|| {
+                    let rendered = Arc::new(render_preview(&job.source, &job.edits, job.interactive));
+                    worker_cache.insert(key, Arc::clone(&rendered));
+                    rendered
+                });
                 if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
             }
         });
@@ -178,6 +197,8 @@ impl Default for HumanProApp {
             retouch_job_id: 0,
             retouched_pixels: None,
             preview_mailbox,
+            preview_cache,
+            preview_source_id: 0,
             preview_rx,
             preview_job_id: 0,
             preview_pending: false,
@@ -231,6 +252,7 @@ impl HumanProApp {
             self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &pixels.data), egui::TextureOptions::LINEAR));
             self.show_before = false;
             self.source_pixels = Some(Arc::new(pixels));
+            self.preview_source_id = self.preview_source_id.wrapping_add(1);
             self.view_zoom = 1.0;
             self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
@@ -296,6 +318,7 @@ impl HumanProApp {
                 self.show_mask = false;
                 self.mask_texture = None;
                 self.source_pixels = Some(Arc::new(decoded.pixels));
+                self.preview_source_id = self.preview_source_id.wrapping_add(1);
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
@@ -323,7 +346,7 @@ impl HumanProApp {
         }
         let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
         self.preview_job_id = self.preview_job_id.wrapping_add(1);
-        let job = PreviewJob { id: self.preview_job_id, source: Arc::clone(source), edits: self.edits.clone(), interactive: self.preview_interactive };
+        let job = PreviewJob { id: self.preview_job_id, source_id: self.preview_source_id, source: Arc::clone(source), edits: self.edits.clone(), interactive: self.preview_interactive };
         let (lock, wake) = &*self.preview_mailbox;
         match lock.lock() {
             Ok(mut pending) => {
@@ -599,6 +622,7 @@ impl eframe::App for HumanProApp {
                                     self.retouch_cache.insert(path.clone(), Arc::clone(&retouched));
                                 }
                                 self.retouched_pixels = Some(retouched);
+                                self.preview_source_id = self.preview_source_id.wrapping_add(1);
                                 let [mask_width, mask_height] = self.image_dimensions.unwrap_or([1, 1]);
                                 let mask_rgb: Vec<u8> = mask.iter().flat_map(|value| [*value, *value, *value]).collect();
                                 self.mask_texture = Some(ctx.load_texture("humanpro-mask", egui::ColorImage::from_rgb([mask_width, mask_height], &mask_rgb), egui::TextureOptions::LINEAR));
