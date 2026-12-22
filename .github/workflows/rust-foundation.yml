@@ -21,11 +21,14 @@ jobs:
         with:
           node-version: 22
       - name: Install React frontend dependencies
-        run: npm --prefix frontend install --no-audit --no-fund
+        working-directory: frontend
+        run: npm install --no-audit --no-fund
       - name: Typecheck React frontend
-        run: npm --prefix frontend run typecheck
+        working-directory: frontend
+        run: npm run typecheck
       - name: Build React frontend
-        run: npm --prefix frontend run build
+        working-directory: frontend
+        run: npm run build
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
