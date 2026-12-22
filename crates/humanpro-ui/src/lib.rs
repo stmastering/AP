@@ -3,7 +3,7 @@ use eframe::egui;
 use humanpro_core::{EditState, History, LightroomPreset, ToneCurves, apply_rgb_curves, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer, RenderStage, StageCache, StageCacheKey};
 use humanpro_gpu::GpuDevelopEngine;
-use humanpro_raw::{LibRawDecoder, RawDecoder, RawOutputProfile};
+use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use humanpro_ai::{FaceBox, PortraitAiPipeline};
 use std::{collections::{HashMap, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
@@ -20,7 +20,7 @@ fn is_raw_photo_path(path: &Path) -> bool {
 
 fn decode_photo(path: &Path) -> Result<PixelBuffer, String> {
     if is_raw_photo_path(path) {
-        LibRawDecoder.decode(path, RawOutputProfile::Srgb).map_err(|error| error.to_string())
+        RawlerDecoder.decode(path, RawOutputProfile::Srgb).map_err(|error| error.to_string())
     } else {
         decode_path(path).map(|decoded| decoded.pixels).map_err(|error| error.to_string())
     }
