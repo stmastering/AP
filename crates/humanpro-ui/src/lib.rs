@@ -1449,8 +1449,17 @@ impl eframe::App for HumanProApp {
             )));
         }
         // Keep interface animations enabled by default with a short, polished transition.
+        ctx.set_visuals(egui::Visuals::dark());
         ctx.style_mut(|style| {
             style.animation_time = 0.16;
+            style.visuals.panel_fill = egui::Color32::from_rgb(25, 27, 31);
+            style.visuals.window_fill = egui::Color32::from_rgb(29, 32, 37);
+            style.visuals.extreme_bg_color = egui::Color32::from_rgb(17, 19, 22);
+            style.visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(34, 37, 43);
+            style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(42, 46, 53);
+            style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(56, 64, 76);
+            style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(55, 112, 170);
+            style.spacing.item_spacing = egui::vec2(8.0, 7.0);
             style.visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(9);
             style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(9);
             style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(9);
@@ -1544,9 +1553,13 @@ impl eframe::App for HumanProApp {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
                 ui.separator();
-                if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
-                if ui.button(if self.filmstrip_visible { "Hide filmstrip" } else { "Show filmstrip" }).clicked() { self.filmstrip_visible = !self.filmstrip_visible; }
-                if ui.button("Import XMP preset").clicked() { self.import_preset(); }
+                if ui.selectable_label(self.left_panel_visible, "Библиотека").clicked() {
+                    self.left_panel_visible = !self.left_panel_visible;
+                }
+                ui.separator();
+                if ui.button("＋ Открыть").clicked() { self.open_image(ctx, true); }
+                if ui.button(if self.filmstrip_visible { "Скрыть ленту" } else { "Показать ленту" }).clicked() { self.filmstrip_visible = !self.filmstrip_visible; }
+                if ui.button("Пресет XMP").clicked() { self.import_preset(); }
                 let can_undo = self.edit_history.can_undo();
                 if ui.add_enabled(can_undo, egui::Button::new("↶ Undo"))
                     .on_hover_text("Undo the last edit (Ctrl/Cmd+Z)")
@@ -1569,7 +1582,7 @@ impl eframe::App for HumanProApp {
                     self.rendered_signature = None;
                     self.history_navigation = true;
                 }
-                if ui.button("Export image").clicked() { self.save_image(); }
+                if ui.button("Экспорт").clicked() { self.save_image(); }
                 if self.mask_texture.is_some() {
                     let label = if self.show_mask { "Скрыть маску" } else { "Показать маску" };
                     if ui.button(label).clicked() { self.show_mask = !self.show_mask; }
@@ -1577,6 +1590,7 @@ impl eframe::App for HumanProApp {
 
             });
         });
+        self.show_library_panel(ctx);
         self.show_develop_panel(ctx);
         if self.rendered_signature.as_ref() != Some(&self.edits)
             || self.rendered_interactive != Some(self.preview_interactive)
