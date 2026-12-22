@@ -66,7 +66,8 @@ License/redistribution terms for these exact model weights and auxiliary files a
 ## RAW decoding
 - `rawpy`: https://github.com/letmaik/rawpy — MIT; license text is included as `LICENSES/rawpy-MIT.txt`.
 - `rawler`: https://github.com/dnglab/dnglab/tree/main/rawler — LGPL-2.1-only; the dependency is pinned to dnglab commit `70760326b5a4b1bebbf1b65267481462f1a03a32`, matching the decoder revision used by the pinned RapidRAW source.
-- `rawler` is used for camera RAW sensor decoding. HumanPro's current first-pass CFA reconstruction is not yet algorithmically identical to RapidRAW's RCD/Markesteijn CPU/GPU demosaic and color-development pipeline; those stages remain to be ported.
+- `rawler` is used for sensor decoding and its linear develop pipeline, including its Bayer RCD and X-Trans Markesteijn demosaic implementations where supported, black/white scaling, DNG opcodes, active-area crop and camera white balance.
+- RapidRAW layers its own custom tiled CPU/GPU demosaic, camera-to-working-space matrix, highlight recovery and hot-pixel processing on top of rawler. Those RapidRAW-specific stages are not yet fully ported; matching the decoder crate and revision alone does not guarantee pixel-identical output.
 
 
 ## RapidRAW user interface and GPU develop engine
