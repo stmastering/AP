@@ -184,9 +184,82 @@ jobs:
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
           Copy-Item $env:HUMANPRO_MODEL_STAGING (Join-Path $bundle 'models') -Recurse
           $redistRoot = Join-Path $vsPath 'VC\Redist\MSVC'
-          $redist = Get-ChildItem $redistRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          $crtDir = Join-Path $redist.FullName 'x64\Microsoft.VC143.CRT'
-          if (!(Test-Path $crtDir)) { throw "MSVC x64 CRT redistributables were not found: $crtDir" }
+          if (!(Test-Path $redistRoot)) { throw "MSVC redistributable directory was not found: $redistRoot" }
+          # Runner images may ship a newer MSVC toolset (for example VC145),
+          # so discover the x64 CRT directory instead of hard-coding VC143.
+          $crtCandidates = @(Get-ChildItem $redistRoot -Directory -Recurse |
+            Where-Object { $_.Name -match '^Microsoft\.VC\d+\.CRT
+          $crtDlls | ForEach-Object { Copy-Item $_.FullName $bundle }
+          $releaseDir = Split-Path $exe -Parent
+          Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $bundle }
+          & $dumpbin /nologo /dependents (Join-Path $bundle 'HumanPro.exe')
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect executable DLL dependencies" }
+          $liteRtDll = Join-Path $env:LOCALAPPDATA 'litert-sys\v0.10.2\x86_64-pc-windows-msvc\libLiteRt.dll'
+          if (Test-Path $liteRtDll) { Copy-Item $liteRtDll $bundle }
+          foreach ($runtimeName in @('libmediapipe.dll', 'onnxruntime.dll', 'libLiteRt.dll')) {
+            $runtimeFile = Join-Path $env:HUMANPRO_RUNTIME_STAGING $runtimeName
+            if (!(Test-Path $runtimeFile)) { throw "Pinned AI runtime is missing from staging: $runtimeFile" }
+            Copy-Item $runtimeFile $bundle
+          }
+          @'
+          HumanPro Windows preview (x64)
+
+          Start HumanPro.exe. Keep the executable, models folder and runtime DLLs together.
+          No Rust toolchain is required. The matching MSVC C runtime DLLs are bundled beside the executable.
+
+          Included in this preview:
+          - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by LibRaw (including Nikon NEF/NRW).
+          - Live non-destructive exposure, contrast, tone and color adjustments.
+          - Import Lightroom / Camera Raw XMP develop presets.
+          - Export edited RGB images as JPEG, PNG or TIFF.
+
+          Known limitations of this Rust preview:
+          - Texture, Clarity and Dehaze controls are not yet implemented.
+          - All four pinned AI model files are included in the models folder
+            and SHA-256 verified during the build; first-run model downloads
+            are not required.
+          - MediaPipe 0.10.35, ONNX Runtime 1.28.0 and LiteRT native runtime
+            DLLs are bundled beside the executable and version/checksum pinned
+            by the build workflow.
+          - AI skin retouch is available from the toolbar after background
+            model and runtime initialization completes. Processing runs in a
+            worker thread; the original photo remains unchanged.
+          - The CI startup smoke test verifies the packaged app stays running;
+            it does not yet verify AI inference or retouch quality on a portrait.
+          - LUT application and batch processing are not yet integrated into the UI.
+          - Preview rendering runs on a background worker and reuses cached intermediate color stages.
+          - CI verifies the packaged model files and launches the executable,
+            but does not yet automate interactive AI inference on a portrait.
+
+          Windows x64 is required. If startup fails, send the exact Windows
+          error text and your Windows version.
+          '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
+          $stdout = Join-Path $bundle 'startup.stdout.log'
+          $stderr = Join-Path $bundle 'startup.stderr.log'
+          $process = Start-Process -FilePath (Join-Path $bundle 'HumanPro.exe') -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Start-Sleep -Seconds 8
+          $process.Refresh()
+          if ($process.HasExited) {
+            Write-Host '--- startup stdout ---'
+            if (Test-Path $stdout) { Get-Content $stdout }
+            Write-Host '--- startup stderr ---'
+            if (Test-Path $stderr) { Get-Content $stderr }
+            throw "Packaged HumanPro.exe exited during startup (exit code $($process.ExitCode))."
+          }
+          Stop-Process -Id $process.Id -Force
+          Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
+      - name: Upload Windows preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: HumanPro-Windows-preview
+          path: HumanPro-Windows-preview.zip
+          if-no-files-found: error
+          retention-days: 14
+ -and $_.FullName -match '[\\/]x64[\\/]' } |
+            Sort-Object FullName -Descending)
+          if ($crtCandidates.Count -eq 0) { throw "No x64 MSVC CRT redistributable directory found under $redistRoot" }
+          $crtDir = $crtCandidates[0].FullName
           $crtDlls = @(Get-ChildItem $crtDir -Filter '*.dll' -File)
           if ($crtDlls.Count -eq 0) { throw "No MSVC CRT DLLs found in $crtDir" }
           $crtDlls | ForEach-Object { Copy-Item $_.FullName $bundle }
