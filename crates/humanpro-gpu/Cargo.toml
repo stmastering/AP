@@ -1,0 +1,13 @@
+[package]
+name = "humanpro-gpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+humanpro-core = { path = "../humanpro-core" }
+humanpro-imaging = { path = "../humanpro-imaging" }
+pollster = "1.0"
+wgpu = "31.0.1"
