@@ -132,17 +132,7 @@ impl Default for HumanProApp {
                     }
                     match pending.take() { Some(job) => job, None => continue }
                 };
-                let source_key = StageCacheKey::derive(
-                    RenderStage::RawDecode, &[], &job.source_id.to_le_bytes(),
-                );
-                let mut parameters = Vec::with_capacity(45);
-                for value in [job.edits.exposure_ev, job.edits.contrast, job.edits.saturation,
-                    job.edits.vibrance, job.edits.temperature, job.edits.tint,
-                    job.edits.shadows, job.edits.highlights, job.edits.whites, job.edits.blacks] {
-                    parameters.extend_from_slice(&value.to_bits().to_le_bytes());
-                }
-                parameters.push(u8::from(job.interactive));
-                let key = StageCacheKey::derive(RenderStage::ToneAndLook, &[source_key], &parameters);
+                let key = preview_cache_key(job.source_id, &job.edits, job.interactive);
                 let pixels = worker_cache.get(&key).unwrap_or_else(|| {
                     let rendered = Arc::new(render_preview(&job.source, &job.edits, job.interactive));
                     worker_cache.insert(key, Arc::clone(&rendered));
@@ -538,6 +528,28 @@ fn render_preview(source: &PixelBuffer, edits: &EditState, interactive: bool) ->
     }
 }
 
+fn preview_cache_key(source_id: u64, edits: &EditState, interactive: bool) -> StageCacheKey {
+    let source_key = StageCacheKey::derive(
+        RenderStage::RawDecode, &[], &source_id.to_le_bytes(),
+    );
+    // Include the complete recipe state so newly activated controls cannot
+    // accidentally reuse a result rendered with different settings.
+    let values = [
+        edits.exposure_ev, edits.contrast, edits.highlights, edits.shadows,
+        edits.whites, edits.blacks, edits.temperature, edits.tint,
+        edits.texture, edits.clarity, edits.dehaze, edits.vibrance,
+        edits.saturation, edits.sharpening, edits.noise_reduction,
+        edits.color_noise_reduction, edits.lut_intensity, edits.skin_smoothing,
+        edits.blemish_removal,
+    ];
+    let mut parameters = Vec::with_capacity(values.len() * 4 + 1);
+    for value in values {
+        parameters.extend_from_slice(&value.to_bits().to_le_bytes());
+    }
+    parameters.push(u8::from(interactive));
+    StageCacheKey::derive(RenderStage::ToneAndLook, &[source_key], &parameters)
+}
+
 fn is_current_retouch_job(job_id: u64, current_job_id: u64) -> bool {
     job_id == current_job_id
 }
@@ -908,6 +920,18 @@ mod motion_tests {
         assert_eq!(cache.entries.len(), 1);
         assert_eq!(cache.bytes, 12);
         assert!(cache.get(&PathBuf::from("large.jpg")).is_some());
+    }
+
+    #[test]
+    fn preview_cache_key_tracks_source_edits_and_quality() {
+        let edits = super::EditState::default();
+        let base = super::preview_cache_key(1, &edits, false);
+        assert_eq!(base, super::preview_cache_key(1, &edits, false));
+        assert_ne!(base, super::preview_cache_key(2, &edits, false));
+        assert_ne!(base, super::preview_cache_key(1, &edits, true));
+        let mut changed = edits;
+        changed.texture = 12.0;
+        assert_ne!(base, super::preview_cache_key(1, &changed, false));
     }
 
     #[test]
