@@ -23,10 +23,13 @@
     ],
     "security": {
       "csp": null,
-      "capabilities": ["default"]
+      "capabilities": [
+        "default"
+      ]
     }
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "icon": []
   }
 }
