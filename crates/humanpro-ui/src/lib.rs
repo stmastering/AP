@@ -15,8 +15,9 @@ type RetouchOutput = (PixelBuffer, Vec<u8>);
 type RetouchWorkerResult = Result<RetouchOutput, String>;
 type RetouchReceiver = Receiver<(u64, RetouchWorkerResult)>;
 
-/// Small in-memory LRU for expensive AI results. The byte budget prevents
-/// switching through a large filmstrip from retaining every full-resolution image.
+/// In-memory LRU for expensive AI results. The 2 GiB budget is a soft
+/// target rather than a hard cap: a single large result is retained, and
+/// callers can keep using an active Arc even after its cache entry is evicted.
 struct RetouchCache {
     entries: HashMap<PathBuf, Arc<PixelBuffer>>,
     lru: VecDeque<PathBuf>,
@@ -24,8 +25,7 @@ struct RetouchCache {
 }
 
 impl RetouchCache {
-    const MAX_ENTRIES: usize = 3;
-    const MAX_BYTES: usize = 256 * 1024 * 1024;
+    const SOFT_BUDGET_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
     fn new() -> Self {
         Self { entries: HashMap::new(), lru: VecDeque::new(), bytes: 0 }
@@ -39,25 +39,25 @@ impl RetouchCache {
     }
 
     fn remove(&mut self, path: &PathBuf) {
-        if let Some(removed) = self.entries.remove(path) { self.bytes = self.bytes.saturating_sub(removed.data.len()); }
+        if let Some(removed) = self.entries.remove(path) {
+            self.bytes = self.bytes.saturating_sub(removed.data.len());
+        }
         self.lru.retain(|entry| entry != path);
     }
 
     fn insert(&mut self, path: PathBuf, pixels: Arc<PixelBuffer>) {
         let size = pixels.data.len();
-        if size > Self::MAX_BYTES { return; }
         if let Some(previous) = self.entries.remove(&path) {
             self.bytes = self.bytes.saturating_sub(previous.data.len());
             self.lru.retain(|entry| entry != &path);
         }
-        while self.entries.len() >= Self::MAX_ENTRIES
-            || self.bytes.saturating_add(size) > Self::MAX_BYTES
-        {
+        while self.bytes.saturating_add(size) > Self::SOFT_BUDGET_BYTES {
             let Some(oldest) = self.lru.pop_front() else { break; };
             if let Some(removed) = self.entries.remove(&oldest) {
                 self.bytes = self.bytes.saturating_sub(removed.data.len());
             }
         }
+        // Keep a single oversized result instead of immediately discarding it.
         self.bytes = self.bytes.saturating_add(size);
         self.entries.insert(path.clone(), pixels);
         self.lru.push_back(path);
