@@ -10,6 +10,8 @@ pub mod runtime;
 pub mod mediapipe_adapter;
 #[cfg(feature = "onnx-runtime")]
 pub mod onnx_adapter;
+#[cfg(feature = "onnx-runtime")]
+pub mod scrfd_adapter;
 #[cfg(feature = "litert-runtime")]
 pub mod litert_adapter;
 pub use face::{deduplicate_faces, detection_plan, map_tile_landmarks, segmentation_crop, tile_starts, DetectionPass, FaceBox, FaceCropRect, FaceLandmarks, NormalizedPoint, TileTransform, FACE_DEDUP_IOU, FACE_TILE_OVERLAP, FACE_TILE_SIZE, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE};

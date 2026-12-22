@@ -13,6 +13,7 @@ use humanpro_models::{ModelAssetId, ModelBundle};
 
 pub struct PortraitAiPipeline {
     landmarker: Box<dyn FaceLandmarker>,
+    secondary_landmarker: Option<Box<dyn FaceLandmarker>>,
     parser: Box<dyn FaceParser>,
     retouch: Box<dyn RetouchEngine>,
 }
@@ -40,17 +41,18 @@ impl PortraitAiPipeline {
         mediapipe_library: impl AsRef<Path>,
         onnx_runtime_library: impl AsRef<Path>,
     ) -> Result<Self, AiError> {
-        let landmarker = crate::mediapipe_adapter::MediaPipeFaceLandmarker::load_with_runtime(
-            bundle.path(ModelAssetId::FaceLandmarker), mediapipe_library,
-        )?;
         let parser = crate::onnx_adapter::OnnxBiSeNetParser::load_with_runtime(
             bundle.path(ModelAssetId::FaceParsing), onnx_runtime_library,
         )?;
+        let landmarker = crate::mediapipe_adapter::MediaPipeFaceLandmarker::load_with_runtime(
+            bundle.path(ModelAssetId::FaceLandmarker), mediapipe_library,
+        )?;
+        let scrfd = crate::scrfd_adapter::ScrfdFaceDetector::load(bundle.path(ModelAssetId::ScrfdFaceDetection))?;
         let retouch = crate::litert_adapter::LiteRtAbpnRetouchEngine::load(
             bundle.path(ModelAssetId::AbpnSmooth),
             bundle.path(ModelAssetId::AbpnBlemish),
         )?;
-        Ok(Self::new(Box::new(landmarker), Box::new(parser), Box::new(retouch)))
+        Ok(Self::new_with_secondary(Box::new(landmarker), Some(Box::new(scrfd)), Box::new(parser), Box::new(retouch)))
     }
 
     pub fn new(
@@ -58,7 +60,14 @@ impl PortraitAiPipeline {
         parser: Box<dyn FaceParser>,
         retouch: Box<dyn RetouchEngine>,
     ) -> Self {
-        Self { landmarker, parser, retouch }
+        Self { landmarker, secondary_landmarker: None, parser, retouch }
+    }
+
+    pub fn new_with_secondary(
+        landmarker: Box<dyn FaceLandmarker>, secondary_landmarker: Option<Box<dyn FaceLandmarker>>,
+        parser: Box<dyn FaceParser>, retouch: Box<dyn RetouchEngine>,
+    ) -> Self {
+        Self { landmarker, secondary_landmarker, parser, retouch }
     }
 
     /// Detect unique faces in an RGB8 image, including small faces recovered from enlarged tiles.
@@ -77,6 +86,9 @@ impl PortraitAiPipeline {
         };
 
         let mut candidates = self.landmarker.detect(frame.as_raw(), frame_width, frame_height)?;
+        if let Some(detector) = self.secondary_landmarker.as_ref() {
+            candidates.extend(detector.detect(frame.as_raw(), frame_width, frame_height)?);
+        }
         // Expensive enlarged passes are only needed when the full-frame pass found no
         // faces or at least one face is small enough to be at risk of being missed.
         let needs_small_face_recovery = candidates.is_empty() || candidates.iter().any(|face| {

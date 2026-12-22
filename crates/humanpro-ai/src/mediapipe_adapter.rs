@@ -64,7 +64,7 @@ impl FaceLandmarkerContract for MediaPipeFaceLandmarker {
             .map_err(|_| AiError::Inference("MediaPipe session mutex poisoned".into()))?;
         let result = landmarker.detect(&image)
             .map_err(|e| AiError::Inference(format!("MediaPipe inference: {e}")))?;
-        Ok(result.landmarks.into_iter().map(|face| FaceLandmarks {
+        Ok(result.landmarks.into_iter().map(|face| FaceLandmarks { bounds_override: None,
             points: face.into_iter().map(|landmark| NormalizedPoint {
                 x: landmark.point.x(),
                 y: landmark.point.y(),

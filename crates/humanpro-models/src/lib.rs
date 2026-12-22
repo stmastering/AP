@@ -16,6 +16,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelAssetId {
     FaceLandmarker,
+    ScrfdFaceDetection,
     FaceParsing,
     AbpnSmooth,
     AbpnBlemish,
@@ -32,7 +33,7 @@ pub struct ModelAssetSpec {
     pub signature: Option<&'static [u8]>,
 }
 
-pub const MODEL_ASSETS: [ModelAssetSpec; 4] = [
+pub const MODEL_ASSETS: [ModelAssetSpec; 5] = [
     ModelAssetSpec {
         id: ModelAssetId::FaceLandmarker,
         filename: "face_landmarker.task",
@@ -41,6 +42,15 @@ pub const MODEL_ASSETS: [ModelAssetSpec; 4] = [
         sha256: "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
         max_bytes: 30 * 1024 * 1024,
         signature: Some(b"PK"),
+    },
+    ModelAssetSpec {
+        id: ModelAssetId::ScrfdFaceDetection,
+        filename: "scrfd_10g_kps.onnx",
+        source: "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx",
+        gzip: false,
+        sha256: "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+        max_bytes: 25 * 1024 * 1024,
+        signature: None,
     },
     ModelAssetSpec {
         id: ModelAssetId::FaceParsing,

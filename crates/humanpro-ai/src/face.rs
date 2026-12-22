@@ -33,7 +33,7 @@ pub fn detection_plan(width:u32,height:u32)->Vec<DetectionPass>{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NormalizedPoint { pub x: f32, pub y: f32, pub z: Option<f32> }
 #[derive(Debug, Clone, PartialEq)]
-pub struct FaceLandmarks { pub points: Vec<NormalizedPoint> }
+pub struct FaceLandmarks { pub points: Vec<NormalizedPoint>, pub bounds_override: Option<FaceBox> }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FaceBox { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
 impl FaceBox {
@@ -78,6 +78,9 @@ pub fn segmentation_crop(bounds: FaceBox) -> FaceCropRect {
 
 impl FaceLandmarks {
     pub fn bounds(&self)->Option<FaceBox> {
+        if let Some(bounds) = self.bounds_override {
+            return [bounds.left, bounds.top, bounds.right, bounds.bottom].iter().all(|v| v.is_finite()).then_some(bounds);
+        }
         if self.points.is_empty(){return None;}
         let mut b=FaceBox{left:f32::INFINITY,top:f32::INFINITY,right:f32::NEG_INFINITY,bottom:f32::NEG_INFINITY};
         for p in &self.points {
@@ -86,7 +89,7 @@ impl FaceLandmarks {
         }
         Some(b)
     }
-    pub fn is_mediapipe_face(&self)->bool { self.points.len()>466 }
+    pub fn is_mediapipe_face(&self)->bool { self.bounds_override.is_none() && self.points.len()>466 }
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileTransform {
@@ -102,13 +105,13 @@ pub fn map_tile_landmarks(points:&[NormalizedPoint], transform:TileTransform)->R
         x:(tile_x as f32+p.x*tile_width as f32/source_scale)/frame_width as f32,
         y:(tile_y as f32+p.y*tile_height as f32/source_scale)/frame_height as f32,z:p.z
     }).collect();
-    Ok(FaceLandmarks{points:mapped})
+    Ok(FaceLandmarks{points:mapped, bounds_override: None})
 }
 /// Greedy largest-face-first de-duplication, matching the Python FaceMasker.
 pub fn deduplicate_faces(faces:Vec<FaceLandmarks>,iou_threshold:f32,limit:usize)->Vec<FaceLandmarks>{
     if limit == 0 { return Vec::new(); }
     let threshold=iou_threshold.clamp(0.0,1.0);
-    let mut candidates:Vec<_>=faces.into_iter().filter(|f|f.is_mediapipe_face()).filter_map(|f|f.bounds().map(|b|(f,b))).collect();
+    let mut candidates:Vec<_>=faces.into_iter().filter_map(|f|f.bounds().map(|b|(f,b))).collect();
     candidates.sort_by(|a,b|b.1.area().total_cmp(&a.1.area()));
     let mut accepted:Vec<(FaceLandmarks,FaceBox)>=Vec::new();
     for (face,bounds) in candidates {
@@ -122,7 +125,7 @@ mod tests{
  use super::*;
  fn face(x:f32,y:f32,w:f32,h:f32)->FaceLandmarks{
   let mut points=vec![NormalizedPoint{x,y,z:None};478];
-  points[1]=NormalizedPoint{x:x+w,y:y+h,z:None}; FaceLandmarks{points}
+  points[1]=NormalizedPoint{x:x+w,y:y+h,z:None}; FaceLandmarks{points, bounds_override: None}
  }
  #[test] fn detector_plan_covers_small_recovery_and_tiles(){
   assert_eq!(detection_plan(600,600),vec![DetectionPass::FullFrame,DetectionPass::SmallFaceRecovery]);
