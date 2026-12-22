@@ -1,6 +1,6 @@
 //! Native photo editor shell with a non-destructive raster preview.
 use eframe::egui;
-use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
+use humanpro_core::{EditState, History, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
 use humanpro_ai::PortraitAiPipeline;
 use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
@@ -78,6 +78,9 @@ pub struct HumanProApp {
     ai_status: String,
     edits: EditState,
     photo_edits: HashMap<PathBuf, EditState>,
+    photo_history: HashMap<PathBuf, History<EditState>>,
+    edit_history: History<EditState>,
+    history_drag_start: Option<EditState>,
     retouch_cache: RetouchCache,
     retouch_status: HashMap<PathBuf, RetouchStatus>,
     preset_name: Option<String>,
@@ -149,6 +152,9 @@ impl Default for HumanProApp {
             reduce_motion: false,
             edits: EditState::default(),
             photo_edits: HashMap::new(),
+            photo_history: HashMap::new(),
+            edit_history: History::new(EditState::default(), 256),
+            history_drag_start: None,
             retouch_cache: RetouchCache::new(),
             retouch_status: HashMap::new(),
             preset_name: None,
@@ -188,6 +194,7 @@ impl HumanProApp {
 
         if let Some(current_path) = self.image_path.as_ref() {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
+            self.photo_history.insert(current_path.clone(), self.edit_history.clone());
             if let Some(pixels) = self.retouched_pixels.as_ref() {
                 self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
             }
@@ -227,6 +234,8 @@ impl HumanProApp {
             self.image_path = Some(path.clone());
             self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
             self.edits = self.photo_edits.get(&path).cloned().unwrap_or_default();
+            self.edit_history = self.photo_history.get(&path).cloned().unwrap_or_else(|| History::new(self.edits.clone(), 256));
+            self.history_drag_start = None;
             self.preset_name = None;
             self.rendered_signature = None;
             self.refresh_preview(ctx);
@@ -242,6 +251,7 @@ impl HumanProApp {
         let was_current = self.image_path.as_ref() == Some(&removed);
         self.filmstrip.remove(index);
         self.photo_edits.remove(&removed);
+        self.photo_history.remove(&removed);
         self.retouch_status.remove(&removed);
         self.retouch_cache.remove(&removed);
         if was_current {
@@ -265,6 +275,7 @@ impl HumanProApp {
         let Some(path) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
         if let Some(current_path) = self.image_path.as_ref() {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
+            self.photo_history.insert(current_path.clone(), self.edit_history.clone());
             if let Some(pixels) = self.retouched_pixels.as_ref() {
                 self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
             }
@@ -288,6 +299,8 @@ impl HumanProApp {
                 self.image_path = Some(path.clone());
                 self.selected_filmstrip_index = Some(index);
                 self.edits = self.photo_edits.get(&path).cloned().unwrap_or_default();
+                self.edit_history = self.photo_history.get(&path).cloned().unwrap_or_else(|| History::new(self.edits.clone(), 256));
+                self.history_drag_start = None;
                 self.preset_name = None;
                 self.rendered_signature = None;
                 self.refresh_preview(ctx);
@@ -368,6 +381,9 @@ impl HumanProApp {
             Ok(LightroomPreset { name, edits, .. }) => {
                 self.preset_name = Some(name.clone());
                 self.edits = edits;
+                self.edit_history.commit(self.edits.clone());
+                self.history_drag_start = None;
+                if let Some(path) = self.image_path.as_ref() { self.photo_history.insert(path.clone(), self.edit_history.clone()); }
                 self.rendered_signature = None;
                 self.status = format!("Imported preset: {name}");
             }
@@ -402,6 +418,7 @@ impl HumanProApp {
     }
 
     fn show_develop_panel(&mut self, ctx: &egui::Context) {
+        let edits_before_frame = self.edits.clone();
         egui::SidePanel::right("develop_panel")
             .resizable(true).default_width(330.0)
             .show(ctx, |ui| {
@@ -431,6 +448,19 @@ impl HumanProApp {
                     self.preview_interactive = dragging;
                 });
             });
+        if dragging {
+            if self.history_drag_start.is_none() && edits_before_frame != self.edits {
+                self.history_drag_start = Some(edits_before_frame);
+            }
+        } else if let Some(before_drag) = self.history_drag_start.take() {
+            if before_drag != self.edits { self.edit_history.commit(self.edits.clone()); }
+        } else if edits_before_frame != self.edits {
+            self.edit_history.commit(self.edits.clone());
+        }
+        if let Some(path) = self.image_path.as_ref() {
+            self.photo_edits.insert(path.clone(), self.edits.clone());
+            self.photo_history.insert(path.clone(), self.edit_history.clone());
+        }
     }
 }
 
@@ -596,6 +626,14 @@ impl eframe::App for HumanProApp {
                 ui.separator();
                 if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
+                let can_undo = self.edit_history.can_undo();
+                if ui.add_enabled(can_undo, egui::Button::new("↶ Undo")).clicked() {
+                    if self.edit_history.undo() { self.edits = self.edit_history.current().clone(); self.history_drag_start = None; self.rendered_signature = None; }
+                }
+                let can_redo = self.edit_history.can_redo();
+                if ui.add_enabled(can_redo, egui::Button::new("↷ Redo")).clicked() {
+                    if self.edit_history.redo() { self.edits = self.edit_history.current().clone(); self.history_drag_start = None; self.rendered_signature = None; }
+                }
                 if ui.button("Export image").clicked() { self.save_image(); }
                 if self.source_pixels.is_some() {
                     let label = if self.show_before { "Show after" } else { "Show before" };
