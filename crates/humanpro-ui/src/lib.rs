@@ -182,6 +182,7 @@ pub struct HumanProApp {
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
     retouch_result: Option<RetouchReceiver>,
     retouch_job_id: u64,
+    retouch_strength: f32,
     retouched_pixels: Option<Arc<PixelBuffer>>,
     preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
     preview_source_id: u64,
@@ -266,6 +267,7 @@ impl Default for HumanProApp {
             ai_pipeline: None,
             retouch_result: None,
             retouch_job_id: 0,
+            retouch_strength: 0.5,
             retouched_pixels: None,
             preview_mailbox,
             preview_source_id: 0,
@@ -305,7 +307,7 @@ impl HumanProApp {
             if let Some(pixels) = self.retouched_pixels.as_ref()
                 && let Some(source) = self.source_pixels.as_ref()
             {
-                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels));
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength), Arc::clone(pixels));
             }
         }
         if !append {
@@ -343,7 +345,7 @@ impl HumanProApp {
             self.view_zoom = 1.0;
             self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-            self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)));
+            self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength)));
             if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
@@ -393,7 +395,7 @@ impl HumanProApp {
             if let Some(pixels) = self.retouched_pixels.as_ref()
                 && let Some(source) = self.source_pixels.as_ref()
             {
-                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels));
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength), Arc::clone(pixels));
             }
         }
         match decode_path(&path) {
@@ -409,7 +411,7 @@ impl HumanProApp {
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-                self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)));
+                self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength)));
                 if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path.clone());
@@ -550,6 +552,80 @@ impl HumanProApp {
         }).inner
     }
 
+
+    fn start_retouch(&mut self, ctx: &egui::Context) {
+        let Some(source) = self.source_pixels.clone() else { return; };
+        let strength = self.retouch_strength;
+        if let Some(cached) = self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(&source), strength)) {
+            self.retouched_pixels = Some(cached);
+            self.restore_cached_mask(ctx, &source);
+            self.preview_source_id = self.preview_source_id.wrapping_add(1);
+            self.rendered_signature = None;
+            self.refresh_preview(ctx);
+            self.ai_status = "AI retouch restored from cache.".into();
+            return;
+        }
+        if let Some(pipeline) = self.ai_pipeline.clone() {
+            let (sender, receiver) = mpsc::channel();
+            let job_id = self.retouch_job_id;
+            let mask_cache = Arc::clone(&self.ai_mask_cache);
+            self.retouch_result = Some(receiver);
+            if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
+            self.ai_status = "AI skin retouch is running in the background…".into();
+            let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
+                let result = (|| -> RetouchWorkerResult {
+                    if source.channels != 3 {
+                        return Err(format!("AI retouch requires RGB8 input; got {} channels", source.channels));
+                    }
+                    let mut bgr = source.data.clone();
+                    for pixel in bgr.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
+                    let mask_key = ai_mask_cache_key(&source);
+                    let cached_mask = mask_cache.lock().ok().and_then(|mut cache| cache.get(&mask_key));
+                    let (mask, boxes) = if let Some(entry) = cached_mask {
+                        ((*entry.mask).clone(), (*entry.boxes).clone())
+                    } else {
+                        let (mask, boxes) = pipeline.build_skin_mask(
+                            &source.data, source.width, source.height,
+                        ).map_err(|error| error.to_string())?;
+                        let entry = AiMaskEntry { mask: Arc::new(mask.clone()), boxes: Arc::new(boxes.clone()) };
+                        if let Ok(mut cache) = mask_cache.lock() { cache.insert(mask_key, entry); }
+                        (mask, boxes)
+                    };
+                    let output_bgr = pipeline.retouch_with_mask(
+                        &bgr, &mask, &boxes, source.width, source.height, strength,
+                    ).map_err(|error| error.to_string())?;
+                    let mut output_rgb = output_bgr;
+                    for pixel in output_rgb.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
+                    let pixels = PixelBuffer::new(source.width, source.height, 3, output_rgb)
+                        .map_err(|error| error.to_string())?;
+                    Ok((pixels, mask))
+                })();
+                let _ = sender.send((job_id, result));
+            });
+            if let Err(error) = worker {
+                self.retouch_result = None;
+                self.ai_status = format!("AI retouch worker could not start: {error}");
+            }
+        } else if self.ai_setup.is_some() {
+            self.ai_status = "AI models are still loading. Wait for the result, then click Retouch again.".into();
+        } else {
+            let (sender, receiver) = mpsc::channel();
+            self.ai_setup = Some(receiver);
+            self.ai_status = "Retrying AI model and runtime initialization…".into();
+            let worker = std::thread::Builder::new().name("humanpro-ai-setup-retry".into()).spawn(move || {
+                let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
+                    .map_err(|error| error.to_string())
+                    .and_then(|bundle| PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
+                        .map(Arc::new).map_err(|error| error.to_string()));
+                let _ = sender.send(result);
+            });
+            if let Err(error) = worker {
+                self.ai_setup = None;
+                self.ai_status = format!("AI initialization retry could not start: {error}");
+            }
+        }
+    }
+
     fn show_develop_panel(&mut self, ctx: &egui::Context) {
         let edits_before_frame = self.edits.clone();
         egui::SidePanel::right("develop_panel")
@@ -559,6 +635,31 @@ impl HumanProApp {
                     let mut dragging = false;
                     ui.heading("Develop");
                     if let Some(name) = &self.preset_name { ui.label(format!("Preset: {name}")); }
+                    ui.separator();
+                    ui.heading("Ретушь");
+                    let retouch_done = self.retouched_pixels.is_some();
+                    let retouch_running = self.retouch_result.is_some();
+                    let retouch_button = egui::Button::new(if retouch_done { "Ретушь выполнена" } else if retouch_running { "Выполняется…" } else { "Ретушь" })
+                        .fill(if retouch_done { egui::Color32::from_rgb(55, 155, 220) } else { egui::Color32::from_rgb(75, 78, 84) })
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(105, 110, 118)));
+                    if ui.add_enabled(self.source_pixels.is_some() && !retouch_running && !retouch_done, retouch_button).clicked() {
+                        self.start_retouch(ctx);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Степень");
+                        let strength = ui.add(egui::Slider::new(&mut self.retouch_strength, 0.0..=1.0).show_value(false));
+                        ui.label(format!("{:.0}%", self.retouch_strength * 100.0));
+                        if ui.button(if self.show_before { "После" } else { "До / После" }).clicked() {
+                            self.show_before = !self.show_before;
+                        }
+                        if strength.changed() {
+                            self.retouched_pixels = None;
+                            self.show_before = false;
+                            self.rendered_signature = None;
+                            self.preview_source_id = self.preview_source_id.wrapping_add(1);
+                            self.refresh_preview(ctx);
+                        }
+                    });
                     ui.separator();
                     ui.label("LIGHT");
                     dragging |= Self::adjustment_slider(ui, "Exposure (EV)", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
@@ -840,7 +941,7 @@ impl eframe::App for HumanProApp {
                             Ok((retouched, mask)) => {
                                 let retouched = Arc::new(retouched);
                                 if let Some(source) = self.source_pixels.as_ref() {
-                                    self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(&retouched));
+                                    self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength), Arc::clone(&retouched));
                                 }
                                 self.retouched_pixels = Some(retouched);
                                 self.preview_source_id = self.preview_source_id.wrapping_add(1);
@@ -907,86 +1008,7 @@ impl eframe::App for HumanProApp {
                     let label = if self.show_mask { "Скрыть маску" } else { "Показать маску" };
                     if ui.button(label).clicked() { self.show_mask = !self.show_mask; }
                 }
-                let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
-                if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
-                    if let Some(source) = self.source_pixels.clone()
-                        && let Some(cached) = self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(&source), 0.75))
-                    {
-                        self.retouched_pixels = Some(cached);
-                        if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
-                        self.preview_source_id = self.preview_source_id.wrapping_add(1);
-                        self.rendered_signature = None;
-                        self.refresh_preview(ctx);
-                        self.ai_status = "AI retouch restored from cache.".into();
-                    } else if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
-                        let (sender, receiver) = mpsc::channel();
-                        let job_id = self.retouch_job_id;
-                        let mask_cache = Arc::clone(&self.ai_mask_cache);
-                        self.retouch_result = Some(receiver);
-                        if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
-                        self.ai_status = "AI skin retouch is running in the background…".into();
-                        let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
-                            let result = (|| -> RetouchWorkerResult {
-                                if source.channels != 3 {
-                                    return Err(format!("AI retouch requires RGB8 input; got {} channels", source.channels));
-                                }
-                                let mut bgr = source.data.clone();
-                                for pixel in bgr.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
-                                let mask_key = ai_mask_cache_key(&source);
-                                let cached_mask = mask_cache.lock().ok()
-                                    .and_then(|mut cache| cache.get(&mask_key));
-                                let (mask, boxes) = if let Some(entry) = cached_mask {
-                                    ((*entry.mask).clone(), (*entry.boxes).clone())
-                                } else {
-                                    let (mask, boxes) = pipeline.build_skin_mask(
-                                        &source.data, source.width, source.height,
-                                    ).map_err(|error| error.to_string())?;
-                                    let entry = AiMaskEntry {
-                                        mask: Arc::new(mask.clone()),
-                                        boxes: Arc::new(boxes.clone()),
-                                    };
-                                    if let Ok(mut cache) = mask_cache.lock() {
-                                        cache.insert(mask_key, entry);
-                                    }
-                                    (mask, boxes)
-                                };
-                                let output_bgr = pipeline.retouch_with_mask(
-                                    &bgr, &mask, &boxes, source.width, source.height, 0.75,
-                                ).map_err(|error| error.to_string())?;
-                                let mut output_rgb = output_bgr;
-                                for pixel in output_rgb.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
-                                let pixels = PixelBuffer::new(source.width, source.height, 3, output_rgb)
-                                    .map_err(|error| error.to_string())?;
-                                Ok((pixels, mask))
-                            })();
-                            let _ = sender.send((job_id, result));
-                        });
-                        if let Err(error) = worker {
-                            self.retouch_result = None;
-                            self.ai_status = format!("AI retouch worker could not start: {error}");
-                        }
-                    } else if self.ai_setup.is_some() {
-                        self.ai_status = "AI models are still loading. Wait for the result, then click AI skin retouch again.".into();
-                    } else {
-                        let (sender, receiver) = mpsc::channel();
-                        self.ai_setup = Some(receiver);
-                        self.ai_status = "Retrying AI model and runtime initialization…".into();
-                        let worker = std::thread::Builder::new().name("humanpro-ai-setup-retry".into()).spawn(move || {
-                            let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
-                                .map_err(|error| error.to_string())
-                                .and_then(|bundle| {
-                                    PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
-                                        .map(Arc::new)
-                                        .map_err(|error| error.to_string())
-                                });
-                            let _ = sender.send(result);
-                        });
-                        if let Err(error) = worker {
-                            self.ai_setup = None;
-                            self.ai_status = format!("AI initialization retry could not start: {error}");
-                        }
-                    }
-                }
+
             });
         });
         self.show_develop_panel(ctx);
