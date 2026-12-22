@@ -472,16 +472,25 @@ impl HumanProApp {
             self.status = "Open a photo before exporting.".into();
             return;
         };
+        // Export must ask for a destination, not pick an existing input file.
+        // Using pick_file() made the workflow behave like Open and could leave
+        // users with no writable destination selected.
         let Some(path) = rfd::FileDialog::new()
             .set_file_name("HumanPro-edited.jpg")
             .add_filter("JPEG", &["jpg", "jpeg"])
             .add_filter("PNG", &["png"])
             .add_filter("TIFF", &["tif", "tiff"])
-            .pick_file() else { return; };
+            .save_file() else { return; };
+
+        // Always render from the full-resolution source (or the full-resolution
+        // AI-retouched result), never from the downscaled interactive preview.
         let base = self.retouched_pixels.as_ref().unwrap_or(source);
         let rendered = render_develop(base, &self.edits);
         match encode_path(&path, &rendered) {
-            Ok(()) => self.status = format!("Exported: {}", path.display()),
+            Ok(()) => self.status = format!(
+                "Exported full resolution · {} × {} · {}",
+                rendered.width, rendered.height, path.display()
+            ),
             Err(error) => self.status = format!("Export failed: {error}"),
         }
     }
