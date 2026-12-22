@@ -199,7 +199,7 @@ jobs:
           No Rust toolchain is required. The MSVC C runtime is statically linked.
 
           Included in this preview:
-          - Open JPEG, PNG, TIFF, BMP and WebP images.
+          - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by LibRaw (including Nikon NEF/NRW).
           - Live non-destructive exposure, contrast, tone and color adjustments.
           - Import Lightroom / Camera Raw XMP develop presets.
           - Export edited RGB images as JPEG, PNG or TIFF.
@@ -217,8 +217,7 @@ jobs:
             worker thread; the original photo remains unchanged.
           - The CI startup smoke test verifies the packaged app stays running;
             it does not yet verify AI inference or retouch quality on a portrait.
-          - RAW decoding, LUT application, batch processing, project history and
-            a multi-image filmstrip are not yet integrated into the UI.
+          - LUT application and batch processing are not yet integrated into the UI.
           - Preview rendering runs on a background worker and reuses cached intermediate color stages.
           - CI verifies the packaged model files and launches the executable,
             but does not yet automate interactive AI inference on a portrait.
