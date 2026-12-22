@@ -415,7 +415,7 @@ impl HumanProApp {
             if let Some(pixels) = self.retouched_pixels.as_ref()
                 && let Some(source) = self.source_pixels.as_ref()
             {
-                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), Arc::clone(pixels));
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), self.raw_retouched_pixels.as_ref().cloned().unwrap_or_else(|| Arc::clone(pixels)));
             }
         }
         match decode_path(&path) {
@@ -710,9 +710,12 @@ impl HumanProApp {
                     });
                     ui.horizontal(|ui| {
                         ui.label("Текстура");
-                        let texture = ui.add(egui::Slider::new(&mut self.texture_strength, 0.0..=1.0).show_value(false));
+                        let mut texture_changed = false;
+                        ui.add_enabled_ui(self.raw_retouched_pixels.is_some(), |ui| {
+                            texture_changed = ui.add(egui::Slider::new(&mut self.texture_strength, 0.0..=1.0).show_value(false)).changed();
+                        });
                         ui.label(format!("{:.0}%", self.texture_strength * 100.0));
-                        if texture.changed() {
+                        if texture_changed {
                             self.retouched_pixels = self.build_texture_restored_result();
                             self.preview_source_id = self.preview_source_id.wrapping_add(1);
                             self.rendered_signature = None;
