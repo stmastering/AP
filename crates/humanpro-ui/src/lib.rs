@@ -181,6 +181,7 @@ pub struct HumanProApp {
     ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
     retouch_result: Option<RetouchReceiver>,
+    retouch_job_path: Option<PathBuf>,
     retouch_job_id: u64,
     retouch_strength: f32,
     retouched_pixels: Option<Arc<PixelBuffer>>,
@@ -266,6 +267,7 @@ impl Default for HumanProApp {
             ai_setup,
             ai_pipeline: None,
             retouch_result: None,
+            retouch_job_path: None,
             retouch_job_id: 0,
             retouch_strength: 0.5,
             retouched_pixels: None,
@@ -570,7 +572,8 @@ impl HumanProApp {
             let job_id = self.retouch_job_id;
             let mask_cache = Arc::clone(&self.ai_mask_cache);
             self.retouch_result = Some(receiver);
-            if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
+            self.retouch_job_path = self.image_path.clone();
+            if let Some(path) = self.retouch_job_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
             self.ai_status = "AI skin retouch is running in the background…".into();
             let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
                 let result = (|| -> RetouchWorkerResult {
@@ -604,7 +607,7 @@ impl HumanProApp {
             });
             if let Err(error) = worker {
                 self.retouch_result = None;
-                if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
+                if let Some(path) = self.retouch_job_path.take() { self.retouch_status.remove(&path); }
                 self.ai_status = format!("AI retouch worker could not start: {error}");
             }
         } else if self.ai_setup.is_some() {
@@ -945,6 +948,7 @@ impl eframe::App for HumanProApp {
             match receiver.try_recv() {
                 Ok((job_id, result)) => {
                     self.retouch_result = None;
+                    if let Some(path) = self.retouch_job_path.take() { self.retouch_status.remove(&path); }
                     if is_current_retouch_job(job_id, self.retouch_job_id) {
                         match result {
                             Ok((retouched, mask)) => {
@@ -973,7 +977,7 @@ impl eframe::App for HumanProApp {
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.retouch_result = None;
-                    if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
+                    if let Some(path) = self.retouch_job_path.take() { self.retouch_status.remove(&path); }
                     self.ai_status = "AI retouch worker stopped unexpectedly; original photo preserved.".into();
                 }
             }
