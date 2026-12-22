@@ -6,6 +6,9 @@ use humanpro_ai::PortraitAiPipeline;
 use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
 struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetouchStatus { Running, Complete }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
 
 /// Small in-memory LRU for expensive AI results. The byte budget prevents
@@ -67,10 +70,13 @@ pub struct HumanProApp {
     edits: EditState,
     photo_edits: HashMap<PathBuf, EditState>,
     retouch_cache: RetouchCache,
+    retouch_status: HashMap<PathBuf, RetouchStatus>,
     preset_name: Option<String>,
     image_path: Option<PathBuf>,
     source_pixels: Option<Arc<PixelBuffer>>,
     image_texture: Option<egui::TextureHandle>,
+    source_texture: Option<egui::TextureHandle>,
+    show_before: bool,
     image_dimensions: Option<[usize; 2]>,
     rendered_signature: Option<EditState>,
     ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
@@ -133,10 +139,13 @@ impl Default for HumanProApp {
             edits: EditState::default(),
             photo_edits: HashMap::new(),
             retouch_cache: RetouchCache::new(),
+            retouch_status: HashMap::new(),
             preset_name: None,
             image_path: None,
             source_pixels: None,
             image_texture: None,
+            source_texture: None,
+            show_before: false,
             image_dimensions: None,
             rendered_signature: None,
             ai_setup,
@@ -194,6 +203,8 @@ impl HumanProApp {
             }
         }
         if let Some((path, pixels, size)) = first_image {
+            self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &pixels.data), egui::TextureOptions::LINEAR));
+            self.show_before = false;
             self.source_pixels = Some(Arc::new(pixels));
             self.view_zoom = 1.0;
             self.view_offset = egui::Vec2::ZERO;
@@ -225,6 +236,8 @@ impl HumanProApp {
             Ok(decoded) => {
                 let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
+                self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &decoded.pixels.data), egui::TextureOptions::LINEAR));
+                self.show_before = false;
                 self.source_pixels = Some(Arc::new(decoded.pixels));
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
@@ -333,14 +346,16 @@ impl HumanProApp {
             let response = ui.add(
                 egui::Slider::new(value, min..=max).show_value(false).step_by(step),
             ).on_hover_text("Double-click to reset");
-            if response.double_clicked() { *value = default; }
+            let mut reset = response.double_clicked();
             let mut dragging = response.dragged();
             let fine = ui.input(|input| input.modifiers.shift || input.modifiers.alt);
             let value_response = ui.add(egui::DragValue::new(value)
                 .speed(if fine { step * 0.1 } else { step })
                 .range(min..=max).fixed_decimals(2).min_decimals(0))
-                .on_hover_text("Drag to edit; hold Shift or Alt for fine adjustment");
+                .on_hover_text("Drag to edit; double-click to reset; hold Shift or Alt for fine adjustment");
+            reset |= value_response.double_clicked();
             dragging |= value_response.dragged();
+            if reset { *value = default; }
             dragging
         }).inner
     }
@@ -508,11 +523,13 @@ impl eframe::App for HumanProApp {
                                     self.retouch_cache.insert(path.clone(), Arc::clone(&pixels));
                                 }
                                 self.retouched_pixels = Some(pixels);
+                                if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Complete); }
                                 self.rendered_signature = None;
                                 self.refresh_preview(ctx);
                                 self.ai_status = "AI retouch complete. Original photo remains unchanged.".into();
                             }
                             Err(error) => {
+                                if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
                                 self.ai_status = format!("AI retouch failed; original photo preserved: {error}");
                             }
                         }
@@ -535,12 +552,17 @@ impl eframe::App for HumanProApp {
                 if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 if ui.button("Export image").clicked() { self.save_image(); }
+                if self.source_pixels.is_some() {
+                    let label = if self.show_before { "Show after" } else { "Show before" };
+                    if ui.button(label).clicked() { self.show_before = !self.show_before; }
+                }
                 let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
                 if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
                     if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
                         let (sender, receiver) = mpsc::channel();
                         let job_id = self.retouch_job_id;
                         self.retouch_result = Some(receiver);
+                        if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
                         self.ai_status = "AI skin retouch is running in the background…".into();
                         let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
                             let result = (|| -> Result<PixelBuffer, String> {
@@ -615,11 +637,22 @@ impl eframe::App for HumanProApp {
                         for (index, item) in self.filmstrip.iter().enumerate() {
                             let selected = self.selected_filmstrip_index == Some(index);
                             ui.vertical(|ui| {
-                                let image = egui::Image::new((item.thumbnail.id(), egui::vec2(104.0, 68.0)))
-                                    .fit_to_exact_size(egui::vec2(104.0, 68.0))
-                                    .sense(egui::Sense::click());
-                                let response = ui.add(image);
-                                if response.clicked() { clicked = Some(index); }
+                                let thumb_box = ui.allocate_response(egui::vec2(108.0, 72.0), egui::Sense::click());
+                                let source_size = egui::vec2(item.dimensions[0] as f32, item.dimensions[1] as f32);
+                                let thumb_size = source_size * (104.0 / source_size.x).min(68.0 / source_size.y).min(1.0);
+                                let thumb_rect = egui::Rect::from_center_size(thumb_box.rect.center(), thumb_size);
+                                ui.painter().image(item.thumbnail.id(), thumb_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                                if thumb_box.clicked() { clicked = Some(index); }
+                                let bar_rect = egui::Rect::from_min_max(egui::pos2(thumb_box.rect.left() + 2.0, thumb_box.rect.bottom() - 4.0), egui::pos2(thumb_box.rect.right() - 2.0, thumb_box.rect.bottom() - 1.0));
+                                ui.painter().rect_filled(bar_rect, 1.0, egui::Color32::from_gray(55));
+                                if let Some(state) = self.retouch_status.get(&item.path) {
+                                    let (fraction, color) = match state {
+                                        RetouchStatus::Running => (0.42, egui::Color32::from_rgb(55, 190, 245)),
+                                        RetouchStatus::Complete => (1.0, egui::Color32::from_rgb(242, 145, 48)),
+                                    };
+                                    let fill = egui::Rect::from_min_max(bar_rect.min, egui::pos2(bar_rect.left() + bar_rect.width() * fraction, bar_rect.bottom()));
+                                    ui.painter().rect_filled(fill, 1.0, color);
+                                }
                                 if selected {
                                     ui.painter().rect_stroke(response.rect.expand(2.0), 2.0,
                                         egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 165, 255)),
@@ -639,7 +672,8 @@ impl eframe::App for HumanProApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
             .show(ctx, |ui| {
-                let Some(texture) = &self.image_texture else {
+                let texture = if self.show_before { self.source_texture.as_ref() } else { self.image_texture.as_ref() };
+                let Some(texture) = texture else {
                     ui.centered_and_justified(|ui| ui.vertical_centered(|ui| {
                         ui.heading("HumanPro");
                         ui.label("Open a photo to start editing");
