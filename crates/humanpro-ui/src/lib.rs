@@ -695,33 +695,32 @@ impl HumanProApp {
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 *drag_index = nearest.filter(|(i, d)| *d < 14.0 && *i > 0 && *i + 1 < points.len()).map(|(i, _)| i);
             }
-        } else if response.clicked() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let x = ((pointer.x - plot.left()) / plot.width()).clamp(0.01, 0.99);
-                let y = (1.0 - (pointer.y - plot.top()) / plot.height()).clamp(0.0, 1.0);
-                let nearest = points.iter().enumerate().map(|(i, p)| (i, (p[0] - x).abs()))
-                    .min_by(|a, b| a.1.total_cmp(&b.1));
-                if nearest.is_none_or(|(_, distance)| distance > 0.025) && points.len() < 12 {
-                    points.push([x, y]);
-                    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
-                    *drag_index = points.iter().position(|p| (p[0] - x).abs() < 0.001);
-                    changed = true;
-                }
+        } else if response.clicked()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let x = ((pointer.x - plot.left()) / plot.width()).clamp(0.01, 0.99);
+            let y = (1.0 - (pointer.y - plot.top()) / plot.height()).clamp(0.0, 1.0);
+            let nearest = points.iter().enumerate().map(|(i, p)| (i, (p[0] - x).abs()))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if nearest.is_none_or(|(_, distance)| distance > 0.025) && points.len() < 12 {
+                points.push([x, y]);
+                points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                *drag_index = points.iter().position(|p| (p[0] - x).abs() < 0.001);
+                changed = true;
             }
         }
-        if response.dragged() {
-            if let (Some(index), Some(pointer)) = (*drag_index, response.interact_pointer_pos()) {
-                if index > 0 && index + 1 < points.len() {
-                    let x = ((pointer.x - plot.left()) / plot.width()).clamp(
-                        points[index - 1][0] + 0.01, points[index + 1][0] - 0.01);
-                    let y = (1.0 - (pointer.y - plot.top()) / plot.height()).clamp(0.0, 1.0);
-                    if (points[index][0] - x).abs() > 0.0001 || (points[index][1] - y).abs() > 0.0001 {
-                        points[index] = [x, y];
-                        changed = true;
-                    }
-                    dragging = true;
-                }
+        if response.dragged()
+            && let (Some(index), Some(pointer)) = (*drag_index, response.interact_pointer_pos())
+            && index > 0 && index + 1 < points.len()
+        {
+            let x = ((pointer.x - plot.left()) / plot.width()).clamp(
+                points[index - 1][0] + 0.01, points[index + 1][0] - 0.01);
+            let y = (1.0 - (pointer.y - plot.top()) / plot.height()).clamp(0.0, 1.0);
+            if (points[index][0] - x).abs() > 0.0001 || (points[index][1] - y).abs() > 0.0001 {
+                points[index] = [x, y];
+                changed = true;
             }
+            dragging = true;
         }
         if response.drag_stopped() { *drag_index = None; }
         ui.horizontal(|ui| {
@@ -1253,7 +1252,7 @@ fn apply_presence(image: &mut PixelBuffer, edits: &EditState) {
     let height = image.height as usize;
     let count = width.saturating_mul(height);
     if width == 0 || height == 0 || image.channels != 3 || image.data.len() != count * 3 { return; }
-    let luminance: Vec<f32> = image.data.chunks_exact(3).map(|p| {
+    let luminance: Vec<f32> = image.data.as_chunks::<3>().0.iter().map(|p| {
         0.2126 * p[0] as f32 / 255.0 + 0.7152 * p[1] as f32 / 255.0 + 0.0722 * p[2] as f32 / 255.0
     }).collect();
     // Separable box/Gaussian filters keep the per-pixel cost linear and
@@ -1641,8 +1640,10 @@ mod motion_tests {
     #[test]
     fn exposure_uses_linear_light_ev_scaling() {
         let source = super::PixelBuffer::new(1, 1, 3, vec![128, 128, 128]).unwrap();
-        let mut edits = super::EditState::default();
-        edits.exposure_ev = 1.0;
+        let edits = super::EditState {
+            exposure_ev: 1.0,
+            ..super::EditState::default()
+        };
         let output = super::render_color_transform(&source, &edits);
         assert!((174..=178).contains(&output.data[0]), "one EV should double linear intensity: {:?}", output.data);
     }
