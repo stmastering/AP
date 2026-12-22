@@ -164,6 +164,7 @@ pub struct HumanProApp {
     photo_history: HashMap<PathBuf, History<EditState>>,
     edit_history: History<EditState>,
     history_drag_start: Option<EditState>,
+    history_navigation: bool,
     retouch_cache: RetouchCache,
     ai_mask_cache: Arc<Mutex<AiMaskCache>>,
     retouch_status: HashMap<PathBuf, RetouchStatus>,
@@ -247,6 +248,7 @@ impl Default for HumanProApp {
             photo_history: HashMap::new(),
             edit_history: History::new(EditState::default(), 256),
             history_drag_start: None,
+            history_navigation: false,
             retouch_cache: RetouchCache::new(),
             ai_mask_cache: Arc::new(Mutex::new(AiMaskCache::new())),
             retouch_status: HashMap::new(),
@@ -341,6 +343,7 @@ impl HumanProApp {
         } else {
             self.status = "No supported photos could be opened.".into();
         }
+        self.history_navigation = false;
     }
 
     fn remove_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
@@ -518,7 +521,6 @@ impl HumanProApp {
 
     fn show_develop_panel(&mut self, ctx: &egui::Context) {
         let edits_before_frame = self.edits.clone();
-        let mut history_navigation = false;
         egui::SidePanel::right("develop_panel")
             .resizable(true).default_width(330.0)
             .show(ctx, |ui| {
@@ -548,7 +550,7 @@ impl HumanProApp {
                     self.preview_interactive = dragging;
                 });
             });
-        if !history_navigation {
+        if !self.history_navigation {
             if self.preview_interactive {
                 if self.history_drag_start.is_none() && edits_before_frame != self.edits {
                     self.history_drag_start = Some(edits_before_frame);
@@ -844,7 +846,7 @@ impl eframe::App for HumanProApp {
                     self.edits = self.edit_history.current().clone();
                     self.history_drag_start = None;
                     self.rendered_signature = None;
-                    history_navigation = true;
+                    self.history_navigation = true;
                 }
                 let can_redo = self.edit_history.can_redo();
                 if ui.add_enabled(can_redo, egui::Button::new("↷ Redo"))
