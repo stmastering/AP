@@ -81,8 +81,8 @@ impl PortraitAiPipeline {
         // faces or at least one face is small enough to be at risk of being missed.
         let needs_small_face_recovery = candidates.is_empty() || candidates.iter().any(|face| {
             face.bounds().is_some_and(|bounds| {
-                (bounds.right - bounds.left) * frame_width as f32 < 0.075 * FACE_TILE_SIZE as f32
-                    || (bounds.bottom - bounds.top) * frame_height as f32 < 0.075 * FACE_TILE_SIZE as f32
+                (bounds.right - bounds.left) * (frame_width as f32) < 0.075 * FACE_TILE_SIZE as f32
+                    || (bounds.bottom - bounds.top) * (frame_height as f32) < 0.075 * FACE_TILE_SIZE as f32
             })
         });
         if needs_small_face_recovery {
