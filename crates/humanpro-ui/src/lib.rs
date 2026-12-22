@@ -1139,32 +1139,43 @@ fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
     render_color_look(&color, edits)
 }
 
+fn srgb_to_linear(value: f32) -> f32 {
+    if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+}
+
+fn linear_to_srgb(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.0031308 { value * 12.92 } else { 1.055 * value.powf(1.0 / 2.4) - 0.055 }
+}
+
 fn render_color_transform(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
-    let exposure = 2.0_f32.powf(edits.exposure_ev);
-    let contrast = 1.0 + edits.contrast / 100.0;
-    let warmth = ((edits.temperature - 6500.0) / 43500.0).clamp(-1.0, 1.0);
+    let exposure = 2.0_f32.powf(edits.exposure_ev.clamp(-10.0, 10.0));
+    let contrast = 1.0 + edits.contrast.clamp(-100.0, 100.0) / 100.0;
+    let kelvin = edits.temperature.clamp(2000.0, 50000.0);
+    let warmth = ((kelvin / 6500.0).ln()
+        / (50000.0_f32 / 6500.0).ln().max((6500.0_f32 / 2000.0).ln())).clamp(-1.0, 1.0);
     let tint = (edits.tint / 150.0).clamp(-1.0, 1.0);
+    let red_gain = 1.0 + warmth * 0.22;
+    let green_gain = 1.0 - tint * 0.10;
+    let blue_gain = 1.0 - warmth * 0.22;
     let mut data = source.data.clone();
     for pixel in data.as_chunks_mut::<3>().0 {
-        let mut r = pixel[0] as f32 / 255.0;
-        let mut g = pixel[1] as f32 / 255.0;
-        let mut b = pixel[2] as f32 / 255.0;
-        r *= exposure * (1.0 + warmth * 0.12 + tint * 0.025);
-        g *= exposure * (1.0 - tint * 0.045);
-        b *= exposure * (1.0 - warmth * 0.12 + tint * 0.025);
-        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        let shadow_weight = (1.0 - luminance).clamp(0.0, 1.0).powi(2);
-        let highlight_weight = luminance.clamp(0.0, 1.0).powi(2);
-        let tone = (edits.shadows / 100.0 * 0.35 * shadow_weight)
-            + (edits.highlights / 100.0 * 0.35 * highlight_weight)
-            + (edits.whites / 100.0 * 0.18 * highlight_weight.powi(2))
-            + (edits.blacks / 100.0 * 0.18 * shadow_weight.powi(2));
+        let mut r = srgb_to_linear(pixel[0] as f32 / 255.0) * exposure * red_gain;
+        let mut g = srgb_to_linear(pixel[1] as f32 / 255.0) * exposure * green_gain;
+        let mut b = srgb_to_linear(pixel[2] as f32 / 255.0) * exposure * blue_gain;
+        let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+        let shadow_weight = (1.0 - luminance).powi(2);
+        let highlight_weight = luminance.powi(2);
+        let tone = (edits.shadows / 100.0 * 0.22 * shadow_weight)
+            + (edits.highlights / 100.0 * 0.22 * highlight_weight)
+            + (edits.whites / 100.0 * 0.12 * highlight_weight.powi(2))
+            + (edits.blacks / 100.0 * 0.12 * shadow_weight.powi(2));
         for channel in [&mut r, &mut g, &mut b] {
-            *channel = (((*channel - 0.5) * contrast + 0.5) + tone).clamp(0.0, 1.0);
+            *channel = ((*channel - 0.18) * contrast + 0.18 + tone).clamp(0.0, 1.0);
         }
-        pixel[0] = (r * 255.0).round() as u8;
-        pixel[1] = (g * 255.0).round() as u8;
-        pixel[2] = (b * 255.0).round() as u8;
+        pixel[0] = (linear_to_srgb(r) * 255.0).round() as u8;
+        pixel[1] = (linear_to_srgb(g) * 255.0).round() as u8;
+        pixel[2] = (linear_to_srgb(b) * 255.0).round() as u8;
     }
     PixelBuffer { width: source.width, height: source.height, channels: 3, data }
 }
@@ -1187,6 +1198,7 @@ fn render_color_look(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
         pixel[1] = (g * 255.0).round() as u8;
         pixel[2] = (b * 255.0).round() as u8;
     }
+    apply_rgb_curves(&mut data, &edits.tone_curves);
     PixelBuffer { width: source.width, height: source.height, channels: 3, data }
 }
 
