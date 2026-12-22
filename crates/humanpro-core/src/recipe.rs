@@ -22,6 +22,8 @@ impl Default for ToneCurves {
 pub struct EditState {
     pub tone_curves: ToneCurves,
     pub exposure_ev: f32,
+    /// Global hue rotation in degrees, matching the develop panel's -180..180 range.
+    pub hue: f32,
     pub contrast: f32,
     pub highlights: f32,
     pub shadows: f32,
@@ -50,6 +52,7 @@ impl Default for EditState {
         Self {
             tone_curves: ToneCurves::default(),
             exposure_ev: 0.0,
+            hue: 0.0,
             contrast: 0.0,
             highlights: 0.0,
             shadows: 0.0,
@@ -90,6 +93,7 @@ mod tests {
         assert_eq!(edits.temperature, 6500.0);
         assert_eq!(edits.tone_curves, ToneCurves::default());
         assert_eq!(edits.exposure_ev, 0.0);
+        assert_eq!(edits.hue, 0.0);
         assert_eq!(edits.tint, 0.0);
         assert_eq!(edits.saturation, 0.0);
     }
@@ -99,6 +103,7 @@ mod tests {
         let recipe: Recipe = serde_json::from_str(r#"{"format_version":1,"edits":{"exposure_ev":0.5}}"#).unwrap();
         assert_eq!(recipe.edits.temperature, 6500.0);
         assert_eq!(recipe.edits.exposure_ev, 0.5);
+        assert_eq!(recipe.edits.hue, 0.0);
         assert_eq!(recipe.edits.tone_curves, ToneCurves::default());
     }
 }
