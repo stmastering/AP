@@ -861,6 +861,13 @@ impl HumanProApp {
                         }
                     });
                     ui.separator();
+                    ui.label("TONE CURVE");
+                    let (curve_changed, curve_dragging) = Self::tone_curve_editor(
+                        ui, &mut self.edits.tone_curves, &mut self.curve_channel, &mut self.curve_drag_index,
+                    );
+                    dragging |= curve_dragging;
+                    if curve_changed { self.rendered_signature = None; }
+                    ui.separator();
                     ui.label("LIGHT");
                     dragging |= Self::adjustment_slider(ui, "Exposure (EV)", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
                     dragging |= Self::adjustment_slider(ui, "Contrast", &mut self.edits.contrast, -100.0..=100.0, 0.0, 1.0);
