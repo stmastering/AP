@@ -1009,14 +1009,21 @@ impl eframe::App for HumanProApp {
             if self.filmstrip.is_empty() {
                 ui.centered_and_justified(|ui| ui.weak("Open a folder selection of photos to build your filmstrip"));
             } else {
-                egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
+                // Read the resized panel's actual remaining height before entering
+                // the horizontal ScrollArea (its child UI otherwise shrink-wraps).
+                let thumbnail_area_height = ui.available_height().max(48.0);
+                egui::ScrollArea::horizontal()
+                    .auto_shrink([false, false])
+                    .max_height(thumbnail_area_height)
+                    .show(ui, |ui| {
+                    ui.set_min_height(thumbnail_area_height);
                     ui.horizontal(|ui| {
                         let mut clicked = None;
                         let mut removed = None;
                         for (index, item) in self.filmstrip.iter().enumerate() {
                             let selected = self.selected_filmstrip_index == Some(index);
                             ui.vertical(|ui| {
-                                let thumb_height = (ui.available_height() - 6.0).clamp(48.0, 280.0);
+                                let thumb_height = (thumbnail_area_height - 8.0).clamp(48.0, 320.0);
                                 let source_size = egui::vec2(item.dimensions[0] as f32, item.dimensions[1] as f32);
                                 let aspect = (source_size.x / source_size.y).clamp(0.45, 2.2);
                                 let thumb_width = (thumb_height * aspect).clamp(58.0, 360.0);
