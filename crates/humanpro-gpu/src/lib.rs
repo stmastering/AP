@@ -30,27 +30,8 @@ pub struct GpuDevelopEngine {
 }
 
 impl GpuDevelopEngine {
-    pub fn new() -> Result<Self, String> {
-        pollster::block_on(Self::new_async())
-    }
-
-    async fn new_async() -> Result<Self, String> {
-        let instance = wgpu::Instance::default();
-        let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }).await.map_err(|error| format!("No WGPU adapter: {error}"))?;
-        let info = adapter.get_info();
-        let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("HumanPro Develop Compute Device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_defaults(),
-            experimental_features: wgpu::ExperimentalFeatures::default(),
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-        }).await.map_err(|error| format!("Could not open WGPU device: {error}"))?;
-
+    /// Reuse eframe's active WGPU device and queue; no second GPU instance is created.
+    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, adapter_name: String) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("HumanPro Develop WGSL"),
             source: wgpu::ShaderSource::Wgsl(include_str!("develop.wgsl").into()),
@@ -86,14 +67,7 @@ impl GpuDevelopEngine {
             compilation_options: Default::default(),
             cache: None,
         });
-
-        Ok(Self {
-            device,
-            queue,
-            pipeline,
-            bind_group_layout,
-            adapter_name: format!("{} ({:?})", info.name, info.backend),
-        })
+        Self { device, queue, pipeline, bind_group_layout, adapter_name }
     }
 
     pub fn adapter_name(&self) -> &str {
