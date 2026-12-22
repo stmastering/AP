@@ -2,7 +2,7 @@
 use eframe::egui;
 use humanpro_core::{EditState, History, LightroomPreset, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer, RenderStage, StageCache, StageCacheKey};
-use humanpro_ai::PortraitAiPipeline;
+use humanpro_ai::{FaceBox, PortraitAiPipeline};
 use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
 struct PreviewJob { id: u64, source_id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
@@ -14,6 +14,64 @@ struct PreviewResult { id: u64, pixels: Arc<PixelBuffer> }
 type RetouchOutput = (PixelBuffer, Vec<u8>);
 type RetouchWorkerResult = Result<RetouchOutput, String>;
 type RetouchReceiver = Receiver<(u64, RetouchWorkerResult)>;
+
+type AiMaskKey = StageCacheKey;
+
+#[derive(Clone)]
+struct AiMaskEntry {
+    mask: Arc<Vec<u8>>,
+    boxes: Arc<Vec<FaceBox>>,
+}
+
+struct AiMaskCache {
+    entries: HashMap<AiMaskKey, AiMaskEntry>,
+    lru: VecDeque<AiMaskKey>,
+    resident_bytes: usize,
+    soft_budget_bytes: usize,
+}
+
+impl AiMaskCache {
+    const SOFT_BUDGET_BYTES: usize = 512 * 1024 * 1024;
+
+    fn new() -> Self {
+        Self { entries: HashMap::new(), lru: VecDeque::new(), resident_bytes: 0,
+            soft_budget_bytes: Self::SOFT_BUDGET_BYTES }
+    }
+
+    fn get(&mut self, key: &AiMaskKey) -> Option<AiMaskEntry> {
+        let entry = self.entries.get(key)?.clone();
+        self.lru.retain(|candidate| candidate != key);
+        self.lru.push_back(*key);
+        Some(entry)
+    }
+
+    fn insert(&mut self, key: AiMaskKey, entry: AiMaskEntry) {
+        if let Some(previous) = self.entries.remove(&key) {
+            self.resident_bytes = self.resident_bytes.saturating_sub(previous.mask.len()
+                + previous.boxes.len() * std::mem::size_of::<FaceBox>());
+            self.lru.retain(|candidate| candidate != &key);
+        }
+        let bytes = entry.mask.len() + entry.boxes.len() * std::mem::size_of::<FaceBox>();
+        while self.resident_bytes.saturating_add(bytes) > self.soft_budget_bytes {
+            let Some(oldest) = self.lru.pop_front() else { break; };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.resident_bytes = self.resident_bytes.saturating_sub(removed.mask.len()
+                    + removed.boxes.len() * std::mem::size_of::<FaceBox>());
+            }
+        }
+        self.resident_bytes = self.resident_bytes.saturating_add(bytes);
+        self.entries.insert(key, entry);
+        self.lru.push_back(key);
+    }
+}
+
+fn ai_mask_cache_key(source: &PixelBuffer) -> AiMaskKey {
+    let mut parameters = Vec::with_capacity(8 + source.data.len());
+    parameters.extend_from_slice(&source.width.to_le_bytes());
+    parameters.extend_from_slice(&source.height.to_le_bytes());
+    parameters.extend_from_slice(&source.data);
+    StageCacheKey::derive(RenderStage::SkinMask, &[], &parameters)
+}
 
 /// In-memory LRU for expensive AI results. The 2 GiB budget is a soft
 /// target rather than a hard cap: a single large result is retained, and
@@ -87,6 +145,7 @@ pub struct HumanProApp {
     edit_history: History<EditState>,
     history_drag_start: Option<EditState>,
     retouch_cache: RetouchCache,
+    ai_mask_cache: Arc<Mutex<AiMaskCache>>,
     retouch_status: HashMap<PathBuf, RetouchStatus>,
     preset_name: Option<String>,
     image_path: Option<PathBuf>,
@@ -169,6 +228,7 @@ impl Default for HumanProApp {
             edit_history: History::new(EditState::default(), 256),
             history_drag_start: None,
             retouch_cache: RetouchCache::new(),
+            ai_mask_cache: Arc::new(Mutex::new(AiMaskCache::new())),
             retouch_status: HashMap::new(),
             preset_name: None,
             image_path: None,
@@ -755,6 +815,7 @@ impl eframe::App for HumanProApp {
                     if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
                         let (sender, receiver) = mpsc::channel();
                         let job_id = self.retouch_job_id;
+                        let mask_cache = Arc::clone(&self.ai_mask_cache);
                         self.retouch_result = Some(receiver);
                         if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
                         self.ai_status = "AI skin retouch is running in the background…".into();
@@ -765,8 +826,24 @@ impl eframe::App for HumanProApp {
                                 }
                                 let mut bgr = source.data.clone();
                                 for pixel in bgr.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
-                                let (mask, boxes) = pipeline.build_skin_mask(&source.data, source.width, source.height)
-                                    .map_err(|error| error.to_string())?;
+                                let mask_key = ai_mask_cache_key(&source);
+                                let cached_mask = mask_cache.lock().ok()
+                                    .and_then(|mut cache| cache.get(&mask_key));
+                                let (mask, boxes) = if let Some(entry) = cached_mask {
+                                    ((*entry.mask).clone(), (*entry.boxes).clone())
+                                } else {
+                                    let (mask, boxes) = pipeline.build_skin_mask(
+                                        &source.data, source.width, source.height,
+                                    ).map_err(|error| error.to_string())?;
+                                    let entry = AiMaskEntry {
+                                        mask: Arc::new(mask.clone()),
+                                        boxes: Arc::new(boxes.clone()),
+                                    };
+                                    if let Ok(mut cache) = mask_cache.lock() {
+                                        cache.insert(mask_key, entry);
+                                    }
+                                    (mask, boxes)
+                                };
                                 let output_bgr = pipeline.retouch_with_mask(
                                     &bgr, &mask, &boxes, source.width, source.height, 0.75,
                                 ).map_err(|error| error.to_string())?;
