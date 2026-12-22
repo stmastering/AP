@@ -853,8 +853,8 @@ fn restore_skin_texture(
     }
 
     let mut output = retouched.clone();
-    for pixel_index in 0..(width * height) {
-        let mask = skin_mask[pixel_index] as f32 / 255.0;
+    for (pixel_index, mask_value) in skin_mask.iter().take(width * height).enumerate() {
+        let mask = *mask_value as f32 / 255.0;
         if mask <= 0.0 { continue; }
 
         let offset = pixel_index * 3;
