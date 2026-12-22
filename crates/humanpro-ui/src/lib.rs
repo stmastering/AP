@@ -317,7 +317,7 @@ impl HumanProApp {
             match decode_path(&path) {
                 Ok(decoded) => {
                     let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
-                    let thumbnail = make_thumbnail(&decoded.pixels, 112);
+                    let thumbnail = make_thumbnail(&decoded.pixels, 512);
                     let texture = ctx.load_texture(
                         format!("filmstrip-{}", path.display()),
                         thumbnail,
@@ -606,21 +606,25 @@ fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
     let scale = (max_edge as f32 / width.max(height) as f32).min(1.0);
     let tw = ((width as f32 * scale).round() as usize).max(1);
     let th = ((height as f32 * scale).round() as usize).max(1);
-    let mut rgb = Vec::with_capacity(tw * th * 3);
-    for y in 0..th {
-        let sy = (y * height / th).min(height - 1);
-        for x in 0..tw {
-            let sx = (x * width / tw).min(width - 1);
-            let offset = (sy * width + sx) * source.channels as usize;
-            let pixel = &source.data[offset..offset + source.channels as usize];
-            match source.channels {
-                1 => rgb.extend_from_slice(&[pixel[0], pixel[0], pixel[0]]),
-                2 => rgb.extend_from_slice(&[pixel[0], pixel[0], pixel[0]]),
-                _ => rgb.extend_from_slice(&pixel[..3]),
-            }
+
+    // Convert to RGB first, then use a high-quality low-pass resize. Nearest-neighbor
+    // sampling made detailed photos look jagged, especially when thumbnails were enlarged.
+    let mut rgb_source = Vec::with_capacity(width * height * 3);
+    for pixel in source.data.chunks_exact(source.channels as usize) {
+        match source.channels {
+            1 | 2 => rgb_source.extend_from_slice(&[pixel[0], pixel[0], pixel[0]]),
+            _ => rgb_source.extend_from_slice(&pixel[..3]),
         }
     }
-    egui::ColorImage::from_rgb([tw, th], &rgb)
+    let source_image = image::RgbImage::from_raw(width as u32, height as u32, rgb_source)
+        .expect("pixel buffer dimensions must match its data");
+    let resized = image::imageops::resize(
+        &source_image,
+        tw as u32,
+        th as u32,
+        image::imageops::FilterType::Lanczos3,
+    );
+    egui::ColorImage::from_rgb([tw, th], resized.as_raw())
 }
 
 fn render_preview_cached(
