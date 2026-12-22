@@ -84,3 +84,13 @@ HumanPro's WGPU develop backend is adapted from the GPU compute architecture and
 - Upstream license: GNU Affero General Public License, version 3 (AGPL-3.0)
 - The HumanPro GPU develop implementation is modified for HumanPro's Rust workspace, RGB image buffers, and non-destructive edit recipes.
 - Modified portions are distributed under AGPL-3.0-only. The complete license is provided in the repository-root LICENSE file.
+
+
+## RapidRAW frontend source
+
+The RapidRAW repository is pinned as a source submodule at `vendor/rapidraw`, commit `c592f66cfd3dd1416a8d3cfbcf6dab134fe90003`, for the React/TypeScript interface migration.
+
+- Upstream: https://github.com/CyberTimon/RapidRAW
+- Copyright: CyberTimon and contributors.
+- License: AGPL-3.0.
+- HumanPro adapts the upstream interface to its own Rust commands and image-processing pipeline. RapidRAW's application backend is not substituted for HumanPro's backend.

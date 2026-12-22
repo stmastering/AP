@@ -1,0 +1,22 @@
+[package]
+name = "humanpro-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "humanpro_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+tauri = "2.13.0"
+tauri-plugin-dialog = "2.9.0"
+serde.workspace = true
+base64 = "0.22"
+image.workspace = true
+humanpro-imaging = { path = "../humanpro-imaging" }
+humanpro-raw = { path = "../humanpro-raw" }
+
+[build-dependencies]
+tauri-build = "2.8.0"

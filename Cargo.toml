@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/humanpro-app", "crates/humanpro-ai", "crates/humanpro-batch", "crates/humanpro-core", "crates/humanpro-imaging", "crates/humanpro-models", "crates/humanpro-raw", "crates/humanpro-storage", "crates/humanpro-ui", "crates/humanpro-gpu", "vendor/litert-sys"]
+members = ["crates/humanpro-app", "crates/humanpro-desktop", "crates/humanpro-ai", "crates/humanpro-batch", "crates/humanpro-core", "crates/humanpro-imaging", "crates/humanpro-models", "crates/humanpro-raw", "crates/humanpro-storage", "crates/humanpro-ui", "crates/humanpro-gpu", "vendor/litert-sys"]
 
 [workspace.package]
 version = "0.1.0"
