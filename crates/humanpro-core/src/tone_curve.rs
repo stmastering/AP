@@ -62,12 +62,14 @@ pub fn curve_lut(points: &[[f32; 2]]) -> [u8; 256] {
 
 /// Apply independent RGB channel curves followed by the master curve.
 pub fn apply_rgb_curves(rgb: &mut [u8], curves: &ToneCurves) {
-    if rgb.len() % 3 != 0 { return; }
+    if !rgb.len().is_multiple_of(3) { return; }
     let red = curve_lut(&curves.red);
     let green = curve_lut(&curves.green);
     let blue = curve_lut(&curves.blue);
     let master = curve_lut(&curves.master);
-    for pixel in rgb.chunks_exact_mut(3) {
+    let (pixels, remainder) = rgb.as_chunks_mut::<3>();
+    if !remainder.is_empty() { return; }
+    for pixel in pixels {
         pixel[0] = master[red[pixel[0] as usize] as usize];
         pixel[1] = master[green[pixel[1] as usize] as usize];
         pixel[2] = master[blue[pixel[2] as usize] as usize];
