@@ -647,14 +647,19 @@ impl HumanProApp {
                     }
                     ui.horizontal(|ui| {
                         ui.label("Степень");
-                        let strength = ui.add(egui::Slider::new(&mut self.retouch_strength, 0.0..=1.0).show_value(false));
+                        let mut strength_changed = false;
+                        ui.add_enabled_ui(!retouch_running, |ui| {
+                            let strength = ui.add(egui::Slider::new(&mut self.retouch_strength, 0.0..=1.0).show_value(false));
+                            strength_changed = strength.changed();
+                        });
                         ui.label(format!("{:.0}%", self.retouch_strength * 100.0));
-                        if ui.button(if self.show_before { "После" } else { "До / После" }).clicked() {
+                        if ui.button(if self.show_before { "Показать после" } else { "До / После" }).clicked() {
                             self.show_before = !self.show_before;
                         }
-                        if strength.changed() {
+                        if strength_changed {
                             self.retouched_pixels = None;
                             self.show_before = false;
+                            if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
                             self.rendered_signature = None;
                             self.preview_source_id = self.preview_source_id.wrapping_add(1);
                             self.refresh_preview(ctx);
@@ -1000,10 +1005,6 @@ impl eframe::App for HumanProApp {
                     self.history_navigation = true;
                 }
                 if ui.button("Export image").clicked() { self.save_image(); }
-                if self.source_pixels.is_some() {
-                    let label = if self.show_before { "Show after" } else { "Show before" };
-                    if ui.button(label).clicked() { self.show_before = !self.show_before; }
-                }
                 if self.mask_texture.is_some() {
                     let label = if self.show_mask { "Скрыть маску" } else { "Показать маску" };
                     if ui.button(label).clicked() { self.show_mask = !self.show_mask; }
