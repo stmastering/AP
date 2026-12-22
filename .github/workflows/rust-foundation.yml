@@ -160,10 +160,12 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-      - name: Build self-contained Windows release executable
+      - name: Build Windows release executable
         shell: pwsh
         run: |
-          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          # rawlib ships a LibRaw static archive built against the dynamic MSVC CRT.
+          # Keep the Rust executable on the matching CRT to avoid mixing /MT and /MD.
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
           cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
       - name: Package Windows preview
         shell: pwsh
@@ -181,6 +183,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
           Copy-Item $env:HUMANPRO_MODEL_STAGING (Join-Path $bundle 'models') -Recurse
+          $redistRoot = Join-Path $vsPath 'VC\Redist\MSVC'
+          $redist = Get-ChildItem $redistRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $crtDir = Join-Path $redist.FullName 'x64\Microsoft.VC143.CRT'
+          if (!(Test-Path $crtDir)) { throw "MSVC x64 CRT redistributables were not found: $crtDir" }
+          $crtDlls = @(Get-ChildItem $crtDir -Filter '*.dll' -File)
+          if ($crtDlls.Count -eq 0) { throw "No MSVC CRT DLLs found in $crtDir" }
+          $crtDlls | ForEach-Object { Copy-Item $_.FullName $bundle }
           $releaseDir = Split-Path $exe -Parent
           Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $bundle }
           & $dumpbin /nologo /dependents (Join-Path $bundle 'HumanPro.exe')
