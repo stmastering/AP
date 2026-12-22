@@ -304,7 +304,7 @@ mod tests {
         fn detect(&self, _rgb: &[u8], _width: u32, _height: u32) -> Result<Vec<FaceLandmarks>, AiError> {
             let mut points = vec![NormalizedPoint { x: 0.25, y: 0.25, z: None }; 478];
             points[1] = NormalizedPoint { x: 0.75, y: 0.75, z: None };
-            Ok(vec![FaceLandmarks { points }])
+            Ok(vec![FaceLandmarks { points, bounds_override: None }])
         }
     }
     struct FakeParser;
