@@ -12,7 +12,7 @@ AP is a local-first Windows portrait editor. Images are processed on the user's 
 - Face detection and 478-point facial landmarks through MediaPipe Face Landmarker.
 - Face-aware smoothing through an editable soft mask. Eyes, eyebrows and lips are excluded from the smoothing region.
 - Alibaba DAMO ABPN skin retouching: learned smoothing at 512×512 plus learned blemish detection at 768×768; results are composited only through the existing AP skin mask.
-- Input formats: JPEG, TIFF, and Canon/Nikon RAW (`.CR2`, `.CR3`, `.NEF`, `.NRW`); RAW developme, Fujifilm RAF (embedded camera JPEG preview)nt uses LibRaw via rawpy.
+- Input formats: JPEG, PNG, TIFF, BMP, WebP and camera RAW formats supported by the pinned `rawler` decoder from dnglab (the same upstream revision used by RapidRAW). RAW sensor development currently uses Rawler's linear develop pipeline; RapidRAW-specific GPU demosaic and camera-to-working-space processing are still being ported.
 - Batch grid with asynchronous thumbnails (including RAW), file drop from Explorer, internal drag-reordering and sequential export.
 - Portrait and landscape thumbnails keep their natural orientation.
 - Full-resolution export from the original image, not from the display thumbnail.
