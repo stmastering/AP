@@ -76,27 +76,6 @@ pub fn segmentation_crop(bounds: FaceBox) -> FaceCropRect {
     FaceCropRect{x0,y0,x1:x0+side,y1:y0+side}
 }
 
-const FEATURE_LANDMARKS: [&[usize]; 5] = [
-    &[33,160,158,133,153,144,145,163,7,246,161,159,157,173],
-    &[362,385,387,263,373,380,374,390,249,466,388,386,384,398],
-    &[70,63,105,66,107,55,65,52,53,46],
-    &[336,296,334,293,300,285,295,282,283,276],
-    &[61,146,91,181,84,17,314,405,321,375,291,308,324,318,402,317,14,87,178,88,95,78],
-];
-
-impl FaceLandmarks {
-    /// Return eye, brow and lip polygons in local segmentation-crop coordinates.
-    pub fn protected_feature_polygons(&self, image_width:u32, image_height:u32, crop:FaceCropRect) -> Vec<Vec<(i32,i32)>> {
-        FEATURE_LANDMARKS.iter().filter_map(|indices| {
-            indices.iter().map(|&index| self.points.get(index)).collect::<Option<Vec<_>>>().map(|points| {
-                points.into_iter().map(|p| (
-                    (p.x*image_width as f32-crop.x0 as f32) as i32,
-                    (p.y*image_height as f32-crop.y0 as f32) as i32
-                )).collect()
-            })
-        }).collect()
-    }
-
     pub fn bounds(&self)->Option<FaceBox> {
         if self.points.is_empty(){return None;}
         let mut b=FaceBox{left:f32::INFINITY,top:f32::INFINITY,right:f32::NEG_INFINITY,bottom:f32::NEG_INFINITY};
