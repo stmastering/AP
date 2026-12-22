@@ -185,6 +185,8 @@ pub struct HumanProApp {
     retouch_job_path: Option<PathBuf>,
     retouch_job_id: u64,
     retouch_strength: f32,
+    texture_strength: f32,
+    raw_retouched_pixels: Option<Arc<PixelBuffer>>,
     retouched_pixels: Option<Arc<PixelBuffer>>,
     preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
     preview_source_id: u64,
@@ -282,6 +284,8 @@ impl Default for HumanProApp {
             retouch_job_path: None,
             retouch_job_id: 0,
             retouch_strength: 0.7,
+            texture_strength: 0.65,
+            raw_retouched_pixels: None,
             retouched_pixels: None,
             preview_mailbox,
             preview_source_id: 0,
@@ -321,7 +325,7 @@ impl HumanProApp {
             if let Some(pixels) = self.retouched_pixels.as_ref()
                 && let Some(source) = self.source_pixels.as_ref()
             {
-                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), Arc::clone(pixels));
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), self.raw_retouched_pixels.as_ref().cloned().unwrap_or_else(|| Arc::clone(pixels)));
             }
         }
         if !append {
@@ -359,7 +363,8 @@ impl HumanProApp {
             self.view_zoom = 1.0;
             self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-            self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 1.0)));
+            self.raw_retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 1.0)));
+            self.retouched_pixels = self.build_texture_restored_result();
             if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
@@ -388,6 +393,7 @@ impl HumanProApp {
             self.selected_filmstrip_index = None;
             self.image_path = None;
             self.source_pixels = None;
+            self.raw_retouched_pixels = None;
             self.retouched_pixels = None;
             self.image_texture = None;
             self.source_texture = None;
@@ -425,7 +431,8 @@ impl HumanProApp {
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-                self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 1.0)));
+                self.raw_retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 1.0)));
+                self.retouched_pixels = self.build_texture_restored_result();
                 if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path.clone());
@@ -578,11 +585,20 @@ impl HumanProApp {
     }
 
 
+    fn build_texture_restored_result(&self) -> Option<Arc<PixelBuffer>> {
+        let source = self.source_pixels.as_ref()?;
+        let raw = self.raw_retouched_pixels.as_ref()?;
+        let key = ai_mask_cache_key(source);
+        let mask = self.ai_mask_cache.lock().ok()?.get(&key)?.mask;
+        Some(Arc::new(restore_skin_texture(source, raw, &mask, self.texture_strength)))
+    }
+
     fn start_retouch(&mut self, ctx: &egui::Context) {
         let Some(source) = self.source_pixels.clone() else { return; };
         let strength = 1.0_f32;
         if let Some(cached) = self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(&source), strength)) {
-            self.retouched_pixels = Some(cached);
+            self.raw_retouched_pixels = Some(cached);
+            self.retouched_pixels = self.build_texture_restored_result();
             self.restore_cached_mask(ctx, &source);
             self.preview_source_id = self.preview_source_id.wrapping_add(1);
             self.rendered_signature = None;
@@ -624,9 +640,7 @@ impl HumanProApp {
                     for pixel in output_rgb.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
                     let pixels = PixelBuffer::new(source.width, source.height, 3, output_rgb)
                         .map_err(|error| error.to_string())?;
-                    // Restore restrained pore-scale luminance detail after AI smoothing.
-                    // This is a deterministic post-process: no model or mask changes.
-                    let pixels = restore_skin_texture(&source, &pixels, &mask, 0.65);
+                    // Keep the raw AI result cached; texture restoration is a separate adjustable post-process.
                     Ok((pixels, mask))
                 })();
                 let _ = sender.send((job_id, result));
@@ -692,6 +706,18 @@ impl HumanProApp {
                         if strength_changed {
                             self.show_before = false;
                             ctx.request_repaint();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Текстура");
+                        let texture = ui.add(egui::Slider::new(&mut self.texture_strength, 0.0..=1.0).show_value(false));
+                        ui.label(format!("{:.0}%", self.texture_strength * 100.0));
+                        if texture.changed() {
+                            self.retouched_pixels = self.build_texture_restored_result();
+                            self.preview_source_id = self.preview_source_id.wrapping_add(1);
+                            self.rendered_signature = None;
+                            self.refresh_preview(ctx);
+                            self.show_before = false;
                         }
                     });
                     ui.separator();
@@ -1051,11 +1077,12 @@ impl eframe::App for HumanProApp {
                     if is_current_retouch_job(job_id, self.retouch_job_id) {
                         match result {
                             Ok((retouched, mask)) => {
-                                let retouched = Arc::new(retouched);
+                                let raw_retouched = Arc::new(retouched);
                                 if let Some(source) = self.source_pixels.as_ref() {
-                                    self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), Arc::clone(&retouched));
+                                    self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), Arc::clone(&raw_retouched));
                                 }
-                                self.retouched_pixels = Some(retouched);
+                                self.raw_retouched_pixels = Some(raw_retouched);
+                                self.retouched_pixels = self.build_texture_restored_result();
                                 self.preview_source_id = self.preview_source_id.wrapping_add(1);
                                 let [mask_width, mask_height] = self.image_dimensions.unwrap_or([1, 1]);
                                 let mask_rgb: Vec<u8> = mask.iter().flat_map(|value| [*value, *value, *value]).collect();
