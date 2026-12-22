@@ -649,16 +649,16 @@ impl HumanProApp {
             let x = egui::lerp(plot.left()..=plot.right(), t);
             let y = egui::lerp(plot.bottom()..=plot.top(), t);
             painter.line_segment([egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())],
-                egui::Stroke::new(1.0, egui::Color32::from_gray(55)));
+                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(55)));
             painter.line_segment([egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)],
-                egui::Stroke::new(1.0, egui::Color32::from_gray(55)));
+                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(55)));
         }
         let to_screen = |point: [f32; 2]| egui::pos2(
             egui::lerp(plot.left()..=plot.right(), point[0]),
             egui::lerp(plot.bottom()..=plot.top(), point[1]),
         );
         painter.line_segment([to_screen([0.0, 0.0]), to_screen([1.0, 1.0])],
-            egui::Stroke::new(1.0, egui::Color32::from_gray(105)));
+            egui::Stroke::new(1.0_f32, egui::Color32::from_gray(105)));
         let lut = humanpro_core::curve_lut(points);
         let color = match *channel {
             1 => egui::Color32::from_rgb(245, 90, 90),
@@ -669,10 +669,10 @@ impl HumanProApp {
         let curve_points: Vec<_> = lut.iter().enumerate().map(|(i, value)| {
             to_screen([i as f32 / 255.0, *value as f32 / 255.0])
         }).collect();
-        painter.add(egui::Shape::line(curve_points, egui::Stroke::new(2.0, color)));
+        painter.add(egui::Shape::line(curve_points, egui::Stroke::new(2.0_f32, color)));
         for point in points.iter() {
             painter.circle_filled(to_screen(*point), 4.2, color);
-            painter.circle_stroke(to_screen(*point), 4.2, egui::Stroke::new(1.0, egui::Color32::BLACK));
+            painter.circle_stroke(to_screen(*point), 4.2, egui::Stroke::new(1.0_f32, egui::Color32::BLACK));
         }
 
         let mut changed = false;
@@ -1160,6 +1160,7 @@ fn is_current_retouch_job(job_id: u64, current_job_id: u64) -> bool {
     job_id == current_job_id
 }
 
+#[cfg(test)]
 fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
     render_develop_with_gpu(source, edits, None)
 }
