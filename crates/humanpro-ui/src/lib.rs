@@ -935,6 +935,24 @@ mod motion_tests {
     }
 
     #[test]
+    fn preview_stage_cache_reuses_color_transform_when_only_look_changes() {
+        let source = PixelBuffer::new(2, 2, 3, vec![
+            32, 64, 96, 80, 120, 160, 200, 180, 140, 240, 220, 200,
+        ]).unwrap();
+        let cache = StageCache::default();
+        let first = EditState::default();
+        let rendered = render_preview_cached(&source, &first, false, &cache, 41);
+        assert_eq!(rendered.data, render_develop(&source, &first).data);
+        let mut second = first;
+        second.saturation = 24.0;
+        let _ = render_preview_cached(&source, &second, false, &cache, 41);
+        let stats = cache.stats();
+        assert_eq!(stats.entries, 3);
+        assert_eq!(stats.hits, 1, "color transform should be reused");
+        assert_eq!(stats.misses, 3, "new look should only miss its final stage");
+    }
+
+    #[test]
     fn stale_ai_retouch_results_are_rejected_after_source_changes() {
         assert!(super::is_current_retouch_job(7, 7));
         assert!(!super::is_current_retouch_job(6, 7));
