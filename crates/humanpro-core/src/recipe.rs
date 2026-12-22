@@ -1,6 +1,21 @@
 use serde::{Deserialize, Serialize};
 pub const RECIPE_FORMAT_VERSION: u32 = 2;
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToneCurves {
+    pub master: Vec<[f32; 2]>,
+    pub red: Vec<[f32; 2]>,
+    pub green: Vec<[f32; 2]>,
+    pub blue: Vec<[f32; 2]>,
+}
+impl Default for ToneCurves {
+    fn default() -> Self {
+        let identity = vec![[0.0, 0.0], [1.0, 1.0]];
+        Self { master: identity.clone(), red: identity.clone(), green: identity.clone(), blue: identity }
+    }
+}
+
 /// Non-destructive develop settings shared by native recipes and imported XMP presets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
