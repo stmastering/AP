@@ -3,7 +3,7 @@ use crate::{
     build_face_skin_mask, composite_face_mask, deduplicate_faces, detection_plan,
     map_tile_landmarks, segmentation_crop, AiError, DetectionPass, FaceBox, FaceMaskContext, TileTransform,
     FaceLandmarker, FaceLandmarks, FaceParser, RetouchEngine, RetouchRequest,
-    FACE_DEDUP_IOU, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE,
+    FACE_DEDUP_IOU, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE, FACE_TILE_SIZE,
 };
 use image::{imageops, RgbImage};
 #[cfg(feature = "full-ai-runtime")]
