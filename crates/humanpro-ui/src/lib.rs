@@ -107,11 +107,6 @@ impl RetouchCache {
         Some(pixels)
     }
 
-    fn remove(&mut self, key: &StageCacheKey) {
-        if let Some(removed) = self.entries.remove(key) { self.bytes = self.bytes.saturating_sub(removed.data.len()); }
-        self.lru.retain(|entry| entry != key);
-    }
-
     fn insert(&mut self, key: StageCacheKey, pixels: Arc<PixelBuffer>) {
         let size = pixels.data.len();
         if let Some(previous) = self.entries.remove(&key) {
@@ -334,7 +329,6 @@ impl HumanProApp {
         self.photo_edits.remove(&removed);
         self.photo_history.remove(&removed);
         self.retouch_status.remove(&removed);
-        if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.remove(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)); }
         if was_current {
             self.selected_filmstrip_index = None;
             self.image_path = None;
