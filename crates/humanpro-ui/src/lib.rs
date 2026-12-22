@@ -273,8 +273,10 @@ impl HumanProApp {
         if let Some(current_path) = self.image_path.as_ref() {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
             self.photo_history.insert(current_path.clone(), self.edit_history.clone());
-            if let Some(pixels) = self.retouched_pixels.as_ref() {
-                if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels)); }
+            if let Some(pixels) = self.retouched_pixels.as_ref()
+                && let Some(source) = self.source_pixels.as_ref()
+            {
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels));
             }
         }
         if !append {
@@ -355,8 +357,10 @@ impl HumanProApp {
         if let Some(current_path) = self.image_path.as_ref() {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
             self.photo_history.insert(current_path.clone(), self.edit_history.clone());
-            if let Some(pixels) = self.retouched_pixels.as_ref() {
-                if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels)); }
+            if let Some(pixels) = self.retouched_pixels.as_ref()
+                && let Some(source) = self.source_pixels.as_ref()
+            {
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels));
             }
         }
         match decode_path(&path) {
@@ -752,8 +756,8 @@ impl eframe::App for HumanProApp {
                         match result {
                             Ok((retouched, mask)) => {
                                 let retouched = Arc::new(retouched);
-                                if let Some(path) = self.image_path.as_ref() {
-                                    if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(&retouched)); }
+                                if let Some(source) = self.source_pixels.as_ref() {
+                                    self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(&retouched));
                                 }
                                 self.retouched_pixels = Some(retouched);
                                 self.preview_source_id = self.preview_source_id.wrapping_add(1);
@@ -816,7 +820,15 @@ impl eframe::App for HumanProApp {
                 }
                 let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
                 if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
-                    if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
+                    if let Some(source) = self.source_pixels.clone()
+                        && let Some(cached) = self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(&source), 0.75))
+                    {
+                        self.retouched_pixels = Some(cached);
+                        self.preview_source_id = self.preview_source_id.wrapping_add(1);
+                        self.rendered_signature = None;
+                        self.refresh_preview(ctx);
+                        self.ai_status = "AI retouch restored from cache.".into();
+                    } else if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
                         let (sender, receiver) = mpsc::channel();
                         let job_id = self.retouch_job_id;
                         let mask_cache = Arc::clone(&self.ai_mask_cache);
@@ -1017,7 +1029,7 @@ impl eframe::App for HumanProApp {
 
 #[cfg(test)]
 mod motion_tests {
-    use std::{path::PathBuf, sync::Arc};
+    use std::sync::Arc;
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum SliderAnim {
         Idle,
