@@ -317,7 +317,7 @@ impl HumanProApp {
             match decode_path(&path) {
                 Ok(decoded) => {
                     let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
-                    let thumbnail = make_thumbnail(&decoded.pixels, 512);
+                    let thumbnail = make_thumbnail(&decoded.pixels, 320);
                     let texture = ctx.load_texture(
                         format!("filmstrip-{}", path.display()),
                         thumbnail,
