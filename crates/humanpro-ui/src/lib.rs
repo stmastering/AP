@@ -448,7 +448,7 @@ impl HumanProApp {
                     self.preview_interactive = dragging;
                 });
             });
-        if dragging {
+        if self.preview_interactive {
             if self.history_drag_start.is_none() && edits_before_frame != self.edits {
                 self.history_drag_start = Some(edits_before_frame);
             }
