@@ -654,7 +654,7 @@ impl eframe::App for HumanProApp {
                                     ui.painter().rect_filled(fill, 1.0, color);
                                 }
                                 if selected {
-                                    ui.painter().rect_stroke(response.rect.expand(2.0), 2.0,
+                                    ui.painter().rect_stroke(thumb_box.rect.expand(2.0), 2.0,
                                         egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 165, 255)),
                                         egui::StrokeKind::Outside);
                                 }
