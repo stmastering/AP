@@ -9,5 +9,4 @@ license.workspace = true
 bytemuck = { version = "1.25", features = ["derive"] }
 humanpro-core = { path = "../humanpro-core" }
 humanpro-imaging = { path = "../humanpro-imaging" }
-pollster = "0.4.0"
 wgpu = "27.0.1"
