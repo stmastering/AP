@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use humanpro_imaging::{decode_path, PixelBuffer};
-use humanpro_raw::{LibRawDecoder, RawDecoder, RawOutputProfile};
+use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
 use std::{io::Cursor, path::PathBuf};
@@ -48,7 +48,7 @@ fn decode_preview(path: String) -> Result<OpenImageResponse, String> {
         .to_ascii_lowercase();
 
     let pixels = if is_raw_extension(&extension) {
-        LibRawDecoder
+        RawlerDecoder
             .decode(&source, RawOutputProfile::Srgb)
             .map_err(|error| error.to_string())?
     } else {
