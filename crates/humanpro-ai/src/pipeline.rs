@@ -141,6 +141,20 @@ impl PortraitAiPipeline {
         Ok((canvas, boxes))
     }
 
+    /// Apply retouching with a previously generated mask so the UI can display
+    /// exactly the same mask that was used for the AI result.
+    pub fn retouch_with_mask(
+        &self, bgr: &[u8], mask: &[u8], boxes: &[FaceBox], width: u32, height: u32,
+        strength: f32,
+    ) -> Result<Vec<u8>, AiError> {
+        let expected = (width as usize).checked_mul(height as usize)
+            .ok_or_else(|| AiError::Inference("image dimensions overflow".into()))?;
+        if bgr.len() != expected * 3 || mask.len() != expected {
+            return Err(AiError::Inference("retouch image and mask dimensions differ".into()));
+        }
+        self.retouch.retouch(RetouchRequest { bgr, width, height, face_mask: mask, face_boxes: boxes, strength })
+    }
+
     /// Run ABPN smoothing + neural blemish removal, composited through the generated face mask.
     pub fn retouch(
         &self, bgr: &[u8], rgb_for_detection: &[u8], width: u32, height: u32,

@@ -238,6 +238,8 @@ impl HumanProApp {
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
                 self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &decoded.pixels.data), egui::TextureOptions::LINEAR));
                 self.show_before = false;
+                self.show_mask = false;
+                self.mask_texture = None;
                 self.source_pixels = Some(Arc::new(decoded.pixels));
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
