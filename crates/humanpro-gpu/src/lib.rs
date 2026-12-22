@@ -35,7 +35,7 @@ impl GpuDevelopEngine {
     }
 
     async fn new_async() -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = wgpu::Instance::default();
         let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
@@ -49,7 +49,6 @@ impl GpuDevelopEngine {
             experimental_features: wgpu::ExperimentalFeatures::default(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
-            default_queue: wgpu::QueueDescriptor::default(),
         }).await.map_err(|error| format!("Could not open WGPU device: {error}"))?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -76,8 +75,8 @@ impl GpuDevelopEngine {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HumanPro Develop Pipeline Layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("HumanPro Develop Compute Pipeline"),
