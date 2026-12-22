@@ -1,6 +1,6 @@
 //! Native photo editor shell with a non-destructive raster preview.
 use eframe::egui;
-use humanpro_core::{EditState, History, LightroomPreset, import_lightroom_xmp};
+use humanpro_core::{EditState, History, LightroomPreset, ToneCurves, apply_rgb_curves, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer, RenderStage, StageCache, StageCacheKey};
 use humanpro_raw::{LibRawDecoder, RawDecoder, RawOutputProfile};
 use humanpro_ai::{FaceBox, PortraitAiPipeline};
@@ -217,7 +217,7 @@ pub struct HumanProApp {
     preview_interactive: bool,
     rendered_interactive: Option<bool>,
     view_zoom: f32,
-    view_offset: egui::Vec2,
+    view_offset: egui::Vec2,\n    curve_channel: usize,\n    curve_drag_index: Option<usize>,
 }
 
 impl Default for HumanProApp {
@@ -316,7 +316,7 @@ impl Default for HumanProApp {
             preview_interactive: false,
             rendered_interactive: None,
             view_zoom: 1.0,
-            view_offset: egui::Vec2::ZERO,
+            view_offset: egui::Vec2::ZERO,\n            curve_channel: 0,\n            curve_drag_index: None,
         }
     }
 }
@@ -605,7 +605,124 @@ impl HumanProApp {
     }
 
 
-    fn build_texture_restored_result(&self) -> Option<Arc<PixelBuffer>> {
+
+    fn tone_curve_editor(
+        ui: &mut egui::Ui,
+        curves: &mut ToneCurves,
+        channel: &mut usize,
+        drag_index: &mut Option<usize>,
+    ) -> (bool, bool) {
+        let labels = ["RGB / Master", "Red", "Green", "Blue"];
+        egui::ComboBox::from_id_salt("tone_curve_channel")
+            .selected_text(labels[*channel])
+            .show_ui(ui, |ui| {
+                for (index, label) in labels.iter().enumerate() {
+                    ui.selectable_value(channel, index, *label);
+                }
+            });
+        let points = match *channel {
+            1 => &mut curves.red,
+            2 => &mut curves.green,
+            3 => &mut curves.blue,
+            _ => &mut curves.master,
+        };
+        let response = ui.allocate_response(
+            egui::vec2(ui.available_width().max(180.0), 184.0),
+            egui::Sense::click_and_drag(),
+        );
+        let plot = response.rect.shrink(12.0);
+        let painter = ui.painter_at(response.rect);
+        painter.rect_filled(plot, 3.0, egui::Color32::from_rgb(25, 29, 34));
+        for step in 1..4 {
+            let t = step as f32 / 4.0;
+            let x = egui::lerp(plot.left()..=plot.right(), t);
+            let y = egui::lerp(plot.bottom()..=plot.top(), t);
+            painter.line_segment([egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())],
+                egui::Stroke::new(1.0, egui::Color32::from_gray(55)));
+            painter.line_segment([egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)],
+                egui::Stroke::new(1.0, egui::Color32::from_gray(55)));
+        }
+        let to_screen = |point: [f32; 2]| egui::pos2(
+            egui::lerp(plot.left()..=plot.right(), point[0]),
+            egui::lerp(plot.bottom()..=plot.top(), point[1]),
+        );
+        painter.line_segment([to_screen([0.0, 0.0]), to_screen([1.0, 1.0])],
+            egui::Stroke::new(1.0, egui::Color32::from_gray(105)));
+        let lut = humanpro_core::curve_lut(points);
+        let color = match *channel {
+            1 => egui::Color32::from_rgb(245, 90, 90),
+            2 => egui::Color32::from_rgb(100, 210, 125),
+            3 => egui::Color32::from_rgb(95, 155, 250),
+            _ => egui::Color32::from_rgb(245, 175, 95),
+        };
+        let curve_points: Vec<_> = lut.iter().enumerate().map(|(i, value)| {
+            to_screen([i as f32 / 255.0, *value as f32 / 255.0])
+        }).collect();
+        painter.add(egui::Shape::line(curve_points, egui::Stroke::new(2.0, color)));
+        for point in points.iter() {
+            painter.circle_filled(to_screen(*point), 4.2, color);
+            painter.circle_stroke(to_screen(*point), 4.2, egui::Stroke::new(1.0, egui::Color32::BLACK));
+        }
+
+        let mut changed = false;
+        let mut dragging = false;
+        if response.double_clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let nearest = points.iter().enumerate().map(|(i, p)| (i, to_screen(*p).distance(pointer)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((index, distance)) = nearest
+                    && distance < 13.0 && index > 0 && index + 1 < points.len()
+                {
+                    points.remove(index);
+                    *drag_index = None;
+                    changed = true;
+                }
+            }
+        } else if response.drag_started() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let nearest = points.iter().enumerate().map(|(i, p)| (i, to_screen(*p).distance(pointer)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                *drag_index = nearest.filter(|(i, d)| *d < 14.0 && *i > 0 && *i + 1 < points.len()).map(|(i, _)| i);
+            }
+        } else if response.clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let x = ((pointer.x - plot.left()) / plot.width()).clamp(0.01, 0.99);
+                let y = (1.0 - (pointer.y - plot.top()) / plot.height()).clamp(0.0, 1.0);
+                let nearest = points.iter().enumerate().map(|(i, p)| (i, (p[0] - x).abs()))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if nearest.is_none_or(|(_, distance)| distance > 0.025) && points.len() < 12 {
+                    points.push([x, y]);
+                    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                    *drag_index = points.iter().position(|p| (p[0] - x).abs() < 0.001);
+                    changed = true;
+                }
+            }
+        }
+        if response.dragged() {
+            if let (Some(index), Some(pointer)) = (*drag_index, response.interact_pointer_pos()) {
+                if index > 0 && index + 1 < points.len() {
+                    let x = ((pointer.x - plot.left()) / plot.width()).clamp(
+                        points[index - 1][0] + 0.01, points[index + 1][0] - 0.01);
+                    let y = (1.0 - (pointer.y - plot.top()) / plot.height()).clamp(0.0, 1.0);
+                    if (points[index][0] - x).abs() > 0.0001 || (points[index][1] - y).abs() > 0.0001 {
+                        points[index] = [x, y];
+                        changed = true;
+                    }
+                    dragging = true;
+                }
+            }
+        }
+        if response.drag_stopped() { *drag_index = None; }
+        ui.horizontal(|ui| {
+            if ui.button("Reset channel").clicked() {
+                *points = vec![[0.0, 0.0], [1.0, 1.0]];
+                changed = true;
+            }
+            ui.weak("Click to add · drag to move · double-click to remove");
+        });
+        (changed, dragging)
+    }
+\n    fn build_texture_restored_result(&self) -> Option<Arc<PixelBuffer>> {
         let source = self.source_pixels.as_ref()?;
         let raw = self.raw_retouched_pixels.as_ref()?;
         let key = ai_mask_cache_key(source);
@@ -761,7 +878,7 @@ impl HumanProApp {
                     dragging |= Self::adjustment_slider(ui, "Temperature", &mut self.edits.temperature, 2000.0..=50000.0, 6500.0, 10.0);
                     dragging |= Self::adjustment_slider(ui, "Tint", &mut self.edits.tint, -150.0..=150.0, 0.0, 0.1);
                     ui.separator();
-                    ui.weak("Live preview: Exposure, Contrast, tone and color controls are active. Texture, Clarity and Dehaze are not implemented yet.");
+                    ui.weak("Live preview · Curve changes are applied in the background at interactive resolution.");
                     self.preview_interactive = dragging;
                 });
             });
@@ -971,9 +1088,16 @@ fn render_preview_cached(
         result
     });
 
-    let mut look_parameters = Vec::with_capacity(8);
+    let mut look_parameters = Vec::with_capacity(128);
     for value in [edits.saturation, edits.vibrance] {
         look_parameters.extend_from_slice(&value.to_bits().to_le_bytes());
+    }
+    for curve in [&edits.tone_curves.master, &edits.tone_curves.red, &edits.tone_curves.green, &edits.tone_curves.blue] {
+        look_parameters.extend_from_slice(&(curve.len() as u32).to_le_bytes());
+        for point in curve {
+            look_parameters.extend_from_slice(&point[0].to_bits().to_le_bytes());
+            look_parameters.extend_from_slice(&point[1].to_bits().to_le_bytes());
+        }
     }
     let look_key = StageCacheKey::derive(RenderStage::ToneAndLook, &[color_key], &look_parameters);
     cache.get(&look_key).unwrap_or_else(|| {
@@ -993,8 +1117,15 @@ fn preview_cache_key(source_id: u64, edits: &EditState, interactive: bool) -> St
         edits.color_noise_reduction, edits.lut_intensity, edits.skin_smoothing,
         edits.blemish_removal,
     ];
-    let mut parameters = Vec::with_capacity(values.len() * 4 + 1);
+    let mut parameters = Vec::with_capacity(values.len() * 4 + 1 + 128);
     for value in values { parameters.extend_from_slice(&value.to_bits().to_le_bytes()); }
+    for curve in [&edits.tone_curves.master, &edits.tone_curves.red, &edits.tone_curves.green, &edits.tone_curves.blue] {
+        parameters.extend_from_slice(&(curve.len() as u32).to_le_bytes());
+        for point in curve {
+            parameters.extend_from_slice(&point[0].to_bits().to_le_bytes());
+            parameters.extend_from_slice(&point[1].to_bits().to_le_bytes());
+        }
+    }
     parameters.push(u8::from(interactive));
     StageCacheKey::derive(RenderStage::ToneAndLook, &[source_key], &parameters)
 }
