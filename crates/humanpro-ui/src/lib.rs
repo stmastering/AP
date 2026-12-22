@@ -356,7 +356,7 @@ impl HumanProApp {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
             self.photo_history.insert(current_path.clone(), self.edit_history.clone());
             if let Some(pixels) = self.retouched_pixels.as_ref() {
-                self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
+                if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels)); }
             }
         }
         match decode_path(&path) {
@@ -374,7 +374,7 @@ impl HumanProApp {
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-                self.retouched_pixels = self.retouch_cache.get(&path);
+                self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)));
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path.clone());
                 self.selected_filmstrip_index = Some(index);
