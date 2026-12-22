@@ -641,7 +641,7 @@ impl HumanProApp {
                     let retouch_running = self.retouch_result.is_some();
                     let retouch_button = egui::Button::new(if retouch_done { "Ретушь выполнена" } else if retouch_running { "Выполняется…" } else { "Ретушь" })
                         .fill(if retouch_done { egui::Color32::from_rgb(55, 155, 220) } else { egui::Color32::from_rgb(75, 78, 84) })
-                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(105, 110, 118)));
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(105, 110, 118)));
                     if ui.add_enabled(self.source_pixels.is_some() && !retouch_running && !retouch_done, retouch_button).clicked() {
                         self.start_retouch(ctx);
                     }
