@@ -65,7 +65,8 @@ License/redistribution terms for these exact model weights and auxiliary files a
 
 ## RAW decoding
 - `rawpy`: https://github.com/letmaik/rawpy — MIT; license text is included as `LICENSES/rawpy-MIT.txt`.
-- `LibRaw`: https://github.com/LibRaw/LibRaw — LGPL-2.1; license text is included as `LICENSES/LibRaw-LGPL-2.1.txt`. Used by rawpy to decode Canon and Nikon RAW files.
+- `rawler`: https://github.com/dnglab/dnglab/tree/main/rawler — LGPL-2.1-only; the dependency is pinned to dnglab commit `70760326b5a4b1bebbf1b65267481462f1a03a32`, matching the decoder revision used by the pinned RapidRAW source.
+- `rawler` is used for camera RAW sensor decoding. HumanPro's current first-pass CFA reconstruction is not yet algorithmically identical to RapidRAW's RCD/Markesteijn CPU/GPU demosaic and color-development pipeline; those stages remain to be ported.
 
 
 ## RapidRAW user interface and GPU develop engine
