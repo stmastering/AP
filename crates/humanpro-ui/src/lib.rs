@@ -1162,8 +1162,8 @@ mod motion_tests {
     fn ai_cache_model_fingerprints_include_only_stage_dependencies() {
         let mut mask_fingerprints = Vec::new();
         super::append_model_fingerprints(&mut mask_fingerprints, &[
-            super::humanpro_models::ModelAssetId::FaceLandmarker,
-            super::humanpro_models::ModelAssetId::FaceParsing,
+            humanpro_models::ModelAssetId::FaceLandmarker,
+            humanpro_models::ModelAssetId::FaceParsing,
         ]);
         let mask_fingerprints = String::from_utf8(mask_fingerprints).unwrap();
         assert!(mask_fingerprints.contains("face_landmarker.task"));
@@ -1173,8 +1173,8 @@ mod motion_tests {
 
         let mut retouch_fingerprints = Vec::new();
         super::append_model_fingerprints(&mut retouch_fingerprints, &[
-            super::humanpro_models::ModelAssetId::AbpnSmooth,
-            super::humanpro_models::ModelAssetId::AbpnBlemish,
+            humanpro_models::ModelAssetId::AbpnSmooth,
+            humanpro_models::ModelAssetId::AbpnBlemish,
         ]);
         let retouch_fingerprints = String::from_utf8(retouch_fingerprints).unwrap();
         assert!(retouch_fingerprints.contains("skin-smooth-512-gpu.tflite"));
