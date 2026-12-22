@@ -15,6 +15,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install React frontend dependencies
+        run: npm --prefix frontend install --no-audit --no-fund
+      - name: Typecheck React frontend
+        run: npm --prefix frontend run typecheck
+      - name: Build React frontend
+        run: npm --prefix frontend run build
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
