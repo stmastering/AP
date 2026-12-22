@@ -1230,6 +1230,17 @@ mod motion_tests {
 
 
     #[test]
+    fn retouch_strength_blends_cached_result_without_changing_either_input() {
+        let original = super::PixelBuffer::new(1, 1, 3, vec![100, 120, 140]).unwrap();
+        let retouched = super::PixelBuffer::new(1, 1, 3, vec![0, 20, 40]).unwrap();
+        assert_eq!(super::blend_retouch(&original, &retouched, 0.0).data, vec![100, 120, 140]);
+        assert_eq!(super::blend_retouch(&original, &retouched, 1.0).data, vec![0, 20, 40]);
+        assert_eq!(super::blend_retouch(&original, &retouched, 0.7).data, vec![30, 50, 70]);
+        assert_eq!(original.data, vec![100, 120, 140]);
+        assert_eq!(retouched.data, vec![0, 20, 40]);
+    }
+
+    #[test]
     fn retouch_cache_restores_results_and_evicts_least_recently_used() {
         let mut cache = super::RetouchCache::with_budget(36);
         let pixels = |value| Arc::new(super::PixelBuffer::new(2, 2, 3, vec![value; 12]).unwrap());
