@@ -60,6 +60,17 @@ mod tests {
         assert_eq!(*h.current(), 0);
         assert!(!h.can_undo());
     }
+    #[test] fn undo_capacity_keeps_only_recent_snapshots() {
+        let mut h = History::new(0, 2);
+        h.commit(1);
+        h.commit(2);
+        h.commit(3);
+        assert!(h.undo());
+        assert_eq!(*h.current(), 2);
+        assert!(h.undo());
+        assert_eq!(*h.current(), 1);
+        assert!(!h.can_undo());
+    }
     #[test] fn zero_capacity_disables_undo() {
         let mut h = History::new(0, 0); h.commit(1); assert!(!h.can_undo());
     }
