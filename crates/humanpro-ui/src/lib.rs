@@ -1141,10 +1141,12 @@ mod motion_tests {
         let same = super::PixelBuffer::new(2, 1, 3, vec![10, 20, 30, 40, 50, 60]).unwrap();
         let changed_pixels = super::PixelBuffer::new(2, 1, 3, vec![10, 20, 30, 40, 50, 61]).unwrap();
         let changed_dimensions = super::PixelBuffer::new(1, 2, 3, vec![10, 20, 30, 40, 50, 60]).unwrap();
+        let changed_channels = super::PixelBuffer::new(2, 1, 1, vec![10, 20]).unwrap();
         let key = super::ai_mask_cache_key(&first);
         assert_eq!(key, super::ai_mask_cache_key(&same));
         assert_ne!(key, super::ai_mask_cache_key(&changed_pixels));
         assert_ne!(key, super::ai_mask_cache_key(&changed_dimensions));
+        assert_ne!(key, super::ai_mask_cache_key(&changed_channels));
     }
 
     #[test]
