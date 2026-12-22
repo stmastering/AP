@@ -481,6 +481,14 @@ impl HumanProApp {
             .add_filter("PNG", &["png"])
             .add_filter("TIFF", &["tif", "tiff"])
             .save_file() else { return; };
+        // Some native save dialogs allow a filename without an extension.
+        // The encoder selects its codec from the extension, so make the
+        // default JPEG choice explicit instead of failing with UnknownFormat.
+        let path = if path.extension().is_none() {
+            path.with_extension("jpg")
+        } else {
+            path
+        };
 
         // Always render from the full-resolution source (or the full-resolution
         // AI-retouched result), never from the downscaled interactive preview.
