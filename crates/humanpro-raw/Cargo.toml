@@ -8,5 +8,4 @@ license.workspace = true
 humanpro-imaging = { path = "../humanpro-imaging" }
 thiserror.workspace = true
 
-[target.'cfg(target_env = "msvc")'.dependencies]
-rawlib = "0.7.1"
+rawler = { git = "https://github.com/dnglab/dnglab", rev = "70760326b5a4b1bebbf1b65267481462f1a03a32" }
