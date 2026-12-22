@@ -43,7 +43,7 @@ pub struct FaceMaskContext {
 pub fn build_face_skin_mask(
     parser: &dyn FaceParser,
     crop_rgb: &[u8],
-    landmarks: &FaceLandmarks,
+    _landmarks: &FaceLandmarks,
     context: FaceMaskContext,
 ) -> Result<Vec<u8>, AiError> {
     let crop_width = (context.crop.x1 - context.crop.x0) as u32;
