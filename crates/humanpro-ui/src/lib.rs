@@ -1226,29 +1226,45 @@ fn apply_presence(image: &mut PixelBuffer, edits: &EditState) {
     let luminance: Vec<f32> = image.data.chunks_exact(3).map(|p| {
         0.2126 * p[0] as f32 / 255.0 + 0.7152 * p[1] as f32 / 255.0 + 0.0722 * p[2] as f32 / 255.0
     }).collect();
+    // Separable box/Gaussian filters keep the per-pixel cost linear and
+    // responsive even for full-resolution exports.
+    let mut horizontal3 = vec![0.0_f32; count];
+    let mut horizontal5 = vec![0.0_f32; count];
     let mut blur3 = vec![0.0_f32; count];
     let mut blur5 = vec![0.0_f32; count];
     for y in 0..height {
         for x in 0..width {
-            let mut sum3 = 0.0;
-            let mut sum5 = 0.0;
-            for dy in -2_i32..=2 {
-                for dx in -2_i32..=2 {
-                    let sx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
-                    let sy = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
-                    let value = luminance[sy * width + sx];
-                    let weight = match (dx.abs(), dy.abs()) {
-                        (0, 0) => 36.0, (1, 0) | (0, 1) => 24.0, (1, 1) => 16.0,
-                        (2, 0) | (0, 2) => 6.0, (2, 1) | (1, 2) => 4.0, (2, 2) => 1.0,
-                        _ => 0.0,
-                    };
-                    sum5 += value * weight;
-                    if dx.abs() <= 1 && dy.abs() <= 1 { sum3 += value; }
-                }
-            }
-            let index = y * width + x;
-            blur3[index] = sum3 / 9.0;
-            blur5[index] = sum5 / 256.0;
+            let row = y * width;
+            let x0 = x.saturating_sub(1);
+            let x1 = x;
+            let x2 = (x + 1).min(width - 1);
+            horizontal3[row + x] = (luminance[row + x0] + luminance[row + x1] + luminance[row + x2]) / 3.0;
+            let samples = [
+                luminance[row + x.saturating_sub(2)],
+                luminance[row + x.saturating_sub(1)],
+                luminance[row + x],
+                luminance[row + (x + 1).min(width - 1)],
+                luminance[row + (x + 2).min(width - 1)],
+            ];
+            horizontal5[row + x] = (samples[0] + 4.0*samples[1] + 6.0*samples[2]
+                + 4.0*samples[3] + samples[4]) / 16.0;
+        }
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let y0 = y.saturating_sub(1) * width + x;
+            let y1 = y * width + x;
+            let y2 = (y + 1).min(height - 1) * width + x;
+            blur3[y1] = (horizontal3[y0] + horizontal3[y1] + horizontal3[y2]) / 3.0;
+            let samples = [
+                horizontal5[y.saturating_sub(2) * width + x],
+                horizontal5[y.saturating_sub(1) * width + x],
+                horizontal5[y * width + x],
+                horizontal5[(y + 1).min(height - 1) * width + x],
+                horizontal5[(y + 2).min(height - 1) * width + x],
+            ];
+            blur5[y1] = (samples[0] + 4.0*samples[1] + 6.0*samples[2]
+                + 4.0*samples[3] + samples[4]) / 16.0;
         }
     }
     for (index, &old_luma) in luminance.iter().enumerate() {
