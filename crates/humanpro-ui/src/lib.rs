@@ -1368,6 +1368,16 @@ mod motion_tests {
 
 
     #[test]
+    fn raw_and_nef_extensions_are_detected_case_insensitively() {
+        for path in ["portrait.NEF", "portrait.nef", "portrait.NRW", "portrait.CR3", "portrait.DNG", "portrait.ARW"] {
+            assert!(super::is_raw_photo_path(std::path::Path::new(path)), "{path} should be routed to LibRaw");
+        }
+        for path in ["portrait.jpg", "portrait.PNG", "portrait.tiff"] {
+            assert!(!super::is_raw_photo_path(std::path::Path::new(path)), "{path} should use the standard image decoder");
+        }
+    }
+
+    #[test]
     fn frequency_separation_restores_texture_with_three_x_gain_inside_skin_mask() {
         let mut source_data = vec![100_u8; 7 * 7 * 3];
         let center = (3 * 7 + 3) * 3;
