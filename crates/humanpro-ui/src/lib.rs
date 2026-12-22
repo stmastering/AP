@@ -1159,6 +1159,31 @@ mod motion_tests {
     }
 
     #[test]
+    fn ai_cache_model_fingerprints_include_only_stage_dependencies() {
+        let mut mask_fingerprints = Vec::new();
+        super::append_model_fingerprints(&mut mask_fingerprints, &[
+            super::humanpro_models::ModelAssetId::FaceLandmarker,
+            super::humanpro_models::ModelAssetId::FaceParsing,
+        ]);
+        let mask_fingerprints = String::from_utf8(mask_fingerprints).unwrap();
+        assert!(mask_fingerprints.contains("face_landmarker.task"));
+        assert!(mask_fingerprints.contains("resnet18_v2.onnx"));
+        assert!(!mask_fingerprints.contains("skin-smooth-512-gpu.tflite"));
+        assert!(!mask_fingerprints.contains("skin-blemish-768-gpu.tflite"));
+
+        let mut retouch_fingerprints = Vec::new();
+        super::append_model_fingerprints(&mut retouch_fingerprints, &[
+            super::humanpro_models::ModelAssetId::AbpnSmooth,
+            super::humanpro_models::ModelAssetId::AbpnBlemish,
+        ]);
+        let retouch_fingerprints = String::from_utf8(retouch_fingerprints).unwrap();
+        assert!(retouch_fingerprints.contains("skin-smooth-512-gpu.tflite"));
+        assert!(retouch_fingerprints.contains("skin-blemish-768-gpu.tflite"));
+        assert!(!retouch_fingerprints.contains("face_landmarker.task"));
+        assert!(!retouch_fingerprints.contains("resnet18_v2.onnx"));
+    }
+
+    #[test]
     fn ai_retouch_cache_key_tracks_strength() {
         let mask = super::StageCacheKey::derive(super::RenderStage::SkinMask, &[], b"source");
         assert_eq!(super::ai_retouch_cache_key(mask, 0.75), super::ai_retouch_cache_key(mask, 0.75));
