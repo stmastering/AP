@@ -11,6 +11,10 @@ struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interac
 enum RetouchStatus { Running, Complete }
 struct PreviewResult { id: u64, pixels: PixelBuffer }
 
+type RetouchOutput = (PixelBuffer, Vec<u8>);
+type RetouchWorkerResult = Result<RetouchOutput, String>;
+type RetouchReceiver = Receiver<(u64, RetouchWorkerResult)>;
+
 /// Small in-memory LRU for expensive AI results. The byte budget prevents
 /// switching through a large filmstrip from retaining every full-resolution image.
 struct RetouchCache {
@@ -88,7 +92,7 @@ pub struct HumanProApp {
     rendered_signature: Option<EditState>,
     ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
-    retouch_result: Option<Receiver<(u64, Result<(PixelBuffer, Vec<u8>), String>)>>,
+    retouch_result: Option<RetouchReceiver>,
     retouch_job_id: u64,
     retouched_pixels: Option<Arc<PixelBuffer>>,
     preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
@@ -610,7 +614,7 @@ impl eframe::App for HumanProApp {
                         if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
                         self.ai_status = "AI skin retouch is running in the background…".into();
                         let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
-                            let result = (|| -> Result<(PixelBuffer, Vec<u8>), String> {
+                            let result = (|| -> RetouchWorkerResult {
                                 if source.channels != 3 {
                                     return Err(format!("AI retouch requires RGB8 input; got {} channels", source.channels));
                                 }
