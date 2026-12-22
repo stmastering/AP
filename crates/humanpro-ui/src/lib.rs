@@ -234,8 +234,6 @@ impl Default for HumanProApp {
         let worker_gpu_engine = Arc::clone(&gpu_engine);
         let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
         let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
-            let gpu_engine = GpuDevelopEngine::new().ok().map(Arc::new);
-            if let Ok(mut shared) = worker_gpu_engine.lock() { *shared = gpu_engine.clone(); }
             loop {
                 let job = {
                     let (lock, wake) = &*worker_mailbox;
@@ -245,6 +243,7 @@ impl Default for HumanProApp {
                     }
                     match pending.take() { Some(job) => job, None => continue }
                 };
+                let gpu_engine = worker_gpu_engine.lock().ok().and_then(|shared| shared.clone());
                 let key = preview_cache_key(job.source_id, &job.edits, job.interactive);
                 let pixels = worker_cache.get(&key).unwrap_or_else(|| {
                     let rendered = render_preview_cached(&job.source, &job.edits, job.interactive, &worker_cache, job.source_id, gpu_engine.as_deref());
@@ -1321,7 +1320,17 @@ fn apply_presence(image: &mut PixelBuffer, edits: &EditState) {
 }
 
 impl eframe::App for HumanProApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(render_state) = frame.wgpu_render_state.as_ref()
+            && let Ok(mut slot) = self.gpu_engine.lock()
+            && slot.is_none()
+        {
+            let info = render_state.adapter.get_info();
+            *slot = Some(Arc::new(GpuDevelopEngine::from_device(
+                render_state.device.clone(), render_state.queue.clone(),
+                format!("{} ({:?})", info.name, info.backend),
+            )));
+        }
         // Keep interface animations enabled by default with a short, polished transition.
         ctx.style_mut(|style| {
             style.animation_time = 0.16;
