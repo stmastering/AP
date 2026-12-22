@@ -140,6 +140,14 @@ mod tests{
   let result=deduplicate_faces(vec![face(0.12,0.12,0.20,0.20),face(0.10,0.10,0.25,0.25),face(0.70,0.70,0.08,0.08)],0.35,50);
   assert_eq!(result.len(),2);assert!((result[0].bounds().unwrap().area()-0.0625).abs()<1e-6);
  }
+ #[test] fn box_only_detections_participate_in_deduplication(){
+  let a=FaceLandmarks{points:Vec::new(),bounds_override:Some(FaceBox{left:0.1,top:0.1,right:0.3,bottom:0.3})};
+  let duplicate=FaceLandmarks{points:Vec::new(),bounds_override:Some(FaceBox{left:0.11,top:0.11,right:0.31,bottom:0.31})};
+  let separate=FaceLandmarks{points:Vec::new(),bounds_override:Some(FaceBox{left:0.7,top:0.7,right:0.9,bottom:0.9})};
+  let result=deduplicate_faces(vec![a,duplicate,separate],0.35,50);
+  assert_eq!(result.len(),2);
+  assert!(result.iter().all(|face| face.points.is_empty() && face.bounds().is_some()));
+ }
  #[test] fn abpn_crop_matches_legacy_geometry(){
   let b=FaceBox{left:100.0,top:100.0,right:200.0,bottom:220.0};
   let(x0,y0,x1,y1)=b.abpn_square_crop();assert_eq!(x1-x0,y1-y0);assert_eq!(x1-x0,206);

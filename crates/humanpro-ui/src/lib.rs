@@ -392,8 +392,6 @@ impl HumanProApp {
                 self.show_before = false;
                 self.show_mask = false;
                 self.mask_texture = None;
-                self.show_mask = false;
-                self.mask_texture = None;
                 self.source_pixels = Some(Arc::new(decoded.pixels));
                 self.preview_source_id = self.preview_source_id.wrapping_add(1);
                 self.view_zoom = 1.0;

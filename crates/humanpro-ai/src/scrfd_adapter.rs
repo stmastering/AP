@@ -31,7 +31,7 @@ impl FaceLandmarkerContract for ScrfdFaceDetector {
         let rh = ((height as f32 * scale).round_ties_even() as usize).clamp(1, INPUT);
         let image = image::RgbImage::from_raw(width, height, rgb.to_vec()).ok_or_else(|| AiError::Inference("SCRFD could not construct RGB image".into()))?;
         let resized = image::imageops::resize(&image, rw as u32, rh as u32, image::imageops::FilterType::Triangle);
-        let mut nchw = vec![0.0f32; 3 * INPUT * INPUT];
+        let mut nchw = vec![-127.5f32 / 128.0; 3 * INPUT * INPUT];
         for y in 0..rh { for x in 0..rw {
             let p = resized.get_pixel(x as u32, y as u32).0; let i = y * INPUT + x;
             for c in 0..3 { nchw[c * INPUT * INPUT + i] = (p[c] as f32 - 127.5) / 128.0; }
