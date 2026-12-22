@@ -177,7 +177,7 @@ jobs:
       - name: Build Windows release executable
         shell: pwsh
         run: |
-                    Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
           cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
       - name: Package Windows preview
         shell: pwsh
