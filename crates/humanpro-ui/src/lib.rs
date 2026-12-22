@@ -156,6 +156,7 @@ struct FilmstripItem {
 pub struct HumanProApp {
     filmstrip: Vec<FilmstripItem>,
     selected_filmstrip_index: Option<usize>,
+    filmstrip_visible: bool,
     reduce_motion: bool,
     status: String,
     ai_status: String,
@@ -242,6 +243,7 @@ impl Default for HumanProApp {
             ai_status,
             filmstrip: Vec::new(),
             selected_filmstrip_index: None,
+            filmstrip_visible: true,
             reduce_motion: false,
             edits: EditState::default(),
             photo_edits: HashMap::new(),
@@ -851,6 +853,7 @@ impl eframe::App for HumanProApp {
                 ui.checkbox(&mut self.reduce_motion, "Reduce motion").on_hover_text("Disable interface animations for a calmer, more immediate interface");
                 ui.separator();
                 if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
+                if ui.button(if self.filmstrip_visible { "Hide filmstrip" } else { "Show filmstrip" }).clicked() { self.filmstrip_visible = !self.filmstrip_visible; }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 let can_undo = self.edit_history.can_undo();
                 if ui.add_enabled(can_undo, egui::Button::new("↶ Undo"))
@@ -971,6 +974,7 @@ impl eframe::App for HumanProApp {
         {
             self.refresh_preview(ctx);
         }
+        if self.filmstrip_visible {
         egui::TopBottomPanel::bottom("filmstrip").resizable(true).default_height(118.0).min_height(88.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.strong("FILMSTRIP");
@@ -1025,6 +1029,7 @@ impl eframe::App for HumanProApp {
                 });
             }
         });
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
             .show(ctx, |ui| {
