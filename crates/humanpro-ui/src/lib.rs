@@ -548,14 +548,16 @@ impl HumanProApp {
                     self.preview_interactive = dragging;
                 });
             });
-        if !history_navigation && self.preview_interactive {
-            if self.history_drag_start.is_none() && edits_before_frame != self.edits {
-                self.history_drag_start = Some(edits_before_frame);
+        if !history_navigation {
+            if self.preview_interactive {
+                if self.history_drag_start.is_none() && edits_before_frame != self.edits {
+                    self.history_drag_start = Some(edits_before_frame);
+                }
+            } else if let Some(before_drag) = self.history_drag_start.take() {
+                if before_drag != self.edits { self.edit_history.commit(self.edits.clone()); }
+            } else if edits_before_frame != self.edits {
+                self.edit_history.commit(self.edits.clone());
             }
-        } else if let Some(before_drag) = self.history_drag_start.take() {
-            if before_drag != self.edits { self.edit_history.commit(self.edits.clone()); }
-        } else if edits_before_frame != self.edits {
-            self.edit_history.commit(self.edits.clone());
         }
         if let Some(path) = self.image_path.as_ref() {
             self.photo_edits.insert(path.clone(), self.edits.clone());
