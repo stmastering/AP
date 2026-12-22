@@ -1106,6 +1106,33 @@ mod motion_tests {
     }
 
     #[test]
+    fn ai_mask_cache_key_tracks_source_content_and_dimensions() {
+        let first = super::PixelBuffer::new(2, 1, 3, vec![10, 20, 30, 40, 50, 60]).unwrap();
+        let same = super::PixelBuffer::new(2, 1, 3, vec![10, 20, 30, 40, 50, 60]).unwrap();
+        let changed_pixels = super::PixelBuffer::new(2, 1, 3, vec![10, 20, 30, 40, 50, 61]).unwrap();
+        let changed_dimensions = super::PixelBuffer::new(1, 2, 3, vec![10, 20, 30, 40, 50, 60]).unwrap();
+        let key = super::ai_mask_cache_key(&first);
+        assert_eq!(key, super::ai_mask_cache_key(&same));
+        assert_ne!(key, super::ai_mask_cache_key(&changed_pixels));
+        assert_ne!(key, super::ai_mask_cache_key(&changed_dimensions));
+    }
+
+    #[test]
+    fn ai_mask_cache_reuses_mask_and_face_boxes_for_identical_source() {
+        let source = super::PixelBuffer::new(2, 1, 3, vec![10, 20, 30, 40, 50, 60]).unwrap();
+        let key = super::ai_mask_cache_key(&source);
+        let mut cache = super::AiMaskCache::new();
+        let entry = super::AiMaskEntry {
+            mask: Arc::new(vec![0, 255]),
+            boxes: Arc::new(vec![super::FaceBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 }]),
+        };
+        cache.insert(key, entry);
+        let reused = cache.get(&key).expect("same source should reuse AI mask");
+        assert_eq!(reused.mask.as_slice(), &[0, 255]);
+        assert_eq!(reused.boxes.len(), 1);
+    }
+
+    #[test]
     fn stale_ai_retouch_results_are_rejected_after_source_changes() {
         assert!(super::is_current_retouch_job(7, 7));
         assert!(!super::is_current_retouch_job(6, 7));
