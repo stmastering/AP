@@ -65,16 +65,33 @@ impl AiMaskCache {
     }
 }
 
+fn append_model_fingerprints(parameters: &mut Vec<u8>, model_ids: &[humanpro_models::ModelAssetId]) {
+    for asset in humanpro_models::MODEL_ASSETS.iter().filter(|asset| model_ids.contains(&asset.id)) {
+        parameters.extend_from_slice(asset.filename.as_bytes());
+        parameters.push(0);
+        parameters.extend_from_slice(asset.sha256.as_bytes());
+        parameters.push(0);
+    }
+}
+
 fn ai_mask_cache_key(source: &PixelBuffer) -> AiMaskKey {
-    let mut parameters = Vec::with_capacity(8 + source.data.len());
+    let mut parameters = Vec::with_capacity(8 + source.data.len() + 160);
     parameters.extend_from_slice(&source.width.to_le_bytes());
     parameters.extend_from_slice(&source.height.to_le_bytes());
     parameters.extend_from_slice(&source.data);
+    append_model_fingerprints(&mut parameters, &[
+        humanpro_models::ModelAssetId::FaceLandmarker,
+        humanpro_models::ModelAssetId::FaceParsing,
+    ]);
     StageCacheKey::derive(RenderStage::SkinMask, &[], &parameters)
 }
 
 fn ai_retouch_cache_key(mask_key: AiMaskKey, strength: f32) -> StageCacheKey {
-    let mut parameters = b"abpn-retouch-contract-v1".to_vec();
+    let mut parameters = b"abpn-retouch-contract-v2".to_vec();
+    append_model_fingerprints(&mut parameters, &[
+        humanpro_models::ModelAssetId::AbpnSmooth,
+        humanpro_models::ModelAssetId::AbpnBlemish,
+    ]);
     parameters.extend_from_slice(&strength.to_bits().to_le_bytes());
     StageCacheKey::derive(RenderStage::SkinRetouch, &[mask_key], &parameters)
 }
