@@ -74,6 +74,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $models | Out-Null
           $assets = @(
             @{ name='face_landmarker.task'; url='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'; sha='64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff'; gzip=$false },
+            @{ name='scrfd_10g_kps.onnx'; url='https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx'; sha='5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91'; gzip=$false },
             @{ name='resnet18_v2.onnx'; url='https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18_v2.onnx'; sha='e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16'; gzip=$false },
             @{ name='skin-smooth-512-gpu.tflite'; url='https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-smooth-512-gpu.tflite.gz'; sha='c50b14b594f5136bccbf35ff11ea20c075f681ad4d088ecbc24466cdab52b043'; gzip=$true },
             @{ name='skin-blemish-768-gpu.tflite'; url='https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-blemish-768-gpu.tflite.gz'; sha='8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5'; gzip=$true }
