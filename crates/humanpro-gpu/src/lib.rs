@@ -115,7 +115,7 @@ impl GpuDevelopEngine {
                 1.0 - warmth * 0.22,
                 0.0,
             ],
-            color: [edits.saturation, edits.vibrance, 0.0, 0.0],
+            color: [edits.saturation, edits.vibrance, edits.hue.clamp(-180.0, 180.0), 0.0],
         };
 
         let mut output = Vec::with_capacity(source.data.len());
