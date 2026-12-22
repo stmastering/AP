@@ -177,9 +177,7 @@ jobs:
       - name: Build Windows release executable
         shell: pwsh
         run: |
-          # rawlib ships a LibRaw static archive built against the dynamic MSVC CRT.
-          # Keep the Rust executable on the matching CRT to avoid mixing /MT and /MD.
-          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+                    Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
           cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
       - name: Package Windows preview
         shell: pwsh
@@ -227,7 +225,7 @@ jobs:
           No Rust toolchain is required. The matching MSVC C runtime DLLs are bundled beside the executable.
 
           Included in this preview:
-          - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by LibRaw (including Nikon NEF/NRW).
+          - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by rawler (including Nikon NEF/NRW).
           - Live non-destructive exposure, contrast, tone and color adjustments.
           - Import Lightroom / Camera Raw XMP develop presets.
           - Export edited RGB images as JPEG, PNG or TIFF.
