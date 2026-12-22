@@ -33,6 +33,7 @@ pub struct EditState {
 impl Default for EditState {
     fn default() -> Self {
         Self {
+            tone_curves: ToneCurves::default(),
             exposure_ev: 0.0,
             contrast: 0.0,
             highlights: 0.0,
