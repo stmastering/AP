@@ -122,7 +122,7 @@ impl GpuDevelopEngine {
         for pixel_batch in source.data.chunks(PIXELS_PER_BATCH * 3) {
             let count = pixel_batch.len() / 3;
             let mut packed = Vec::with_capacity(count);
-            for pixel in pixel_batch.chunks_exact(3) {
+            for pixel in pixel_batch.as_chunks::<3>().0 {
                 packed.push(u32::from(pixel[0]) | (u32::from(pixel[1]) << 8)
                     | (u32::from(pixel[2]) << 16) | (255_u32 << 24));
             }
