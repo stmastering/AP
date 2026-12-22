@@ -256,7 +256,7 @@ impl Default for HumanProApp {
                     Arc::clone(&pixels)
                 } else {
                     worker_cache.get(&original_key).unwrap_or_else(|| {
-                        let rendered = render_preview_cached(&job.original, &job.edits, job.interactive, &worker_cache, job.source_id ^ u64::MAX, gpu_engine.as_ref());
+                        let rendered = render_preview_cached(&job.original, &job.edits, job.interactive, &worker_cache, job.source_id ^ u64::MAX, gpu_engine.as_deref());
                         worker_cache.insert(original_key, Arc::clone(&rendered));
                         rendered
                     })
