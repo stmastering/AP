@@ -343,7 +343,6 @@ impl HumanProApp {
         } else {
             self.status = "No supported photos could be opened.".into();
         }
-        self.history_navigation = false;
     }
 
     fn remove_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
@@ -561,6 +560,7 @@ impl HumanProApp {
                 self.edit_history.commit(self.edits.clone());
             }
         }
+        self.history_navigation = false;
         if let Some(path) = self.image_path.as_ref() {
             self.photo_edits.insert(path.clone(), self.edits.clone());
             self.photo_history.insert(path.clone(), self.edit_history.clone());
@@ -857,7 +857,7 @@ impl eframe::App for HumanProApp {
                     self.edits = self.edit_history.current().clone();
                     self.history_drag_start = None;
                     self.rendered_signature = None;
-                    history_navigation = true;
+                    self.history_navigation = true;
                 }
                 if ui.button("Export image").clicked() { self.save_image(); }
                 if self.source_pixels.is_some() {
