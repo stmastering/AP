@@ -62,6 +62,22 @@ fn apply_curves(rgb: vec3<f32>) -> vec3<f32> {
     );
 }
 
+fn apply_hue(rgb: vec3<f32>, degrees: f32) -> vec3<f32> {
+    let angle = degrees * 0.017453292519943295;
+    let cosine = cos(angle);
+    let sine = sin(angle);
+    let y = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+    let i = dot(rgb, vec3<f32>(0.596, -0.274, -0.322));
+    let q = dot(rgb, vec3<f32>(0.211, -0.523, 0.312));
+    let rotated_i = i * cosine - q * sine;
+    let rotated_q = i * sine + q * cosine;
+    return clamp(vec3<f32>(
+        y + 0.956 * rotated_i + 0.621 * rotated_q,
+        y - 0.272 * rotated_i - 0.647 * rotated_q,
+        y - 1.106 * rotated_i + 1.703 * rotated_q
+    ), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn apply_look(rgb: vec3<f32>) -> vec3<f32> {
     let saturation = 1.0 + params.color.x / 100.0;
     let vibrance = params.color.y / 100.0;
@@ -69,7 +85,7 @@ fn apply_look(rgb: vec3<f32>) -> vec3<f32> {
     let chroma = max(max(rgb.r, rgb.g), rgb.b) - min(min(rgb.r, rgb.g), rgb.b);
     let factor = max(saturation * (1.0 + vibrance * (1.0 - chroma)), 0.0);
     let adjusted = clamp(vec3<f32>(luminance) + (rgb - vec3<f32>(luminance)) * factor, vec3<f32>(0.0), vec3<f32>(1.0));
-    return apply_curves(adjusted);
+    return apply_curves(apply_hue(adjusted, params.color.z));
 }
 
 @compute @workgroup_size(256)
