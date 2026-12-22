@@ -791,9 +791,11 @@ fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
     egui::ColorImage::from_rgb([tw, th], resized.as_raw())
 }
 
-/// Transfer subtle, fine-scale luminance detail from the untouched source
-/// onto the smoothed result. Large high-frequency deviations are attenuated
-/// so pronounced blemish edges are not simply copied back into the retouch.
+/// Restore high-frequency skin detail using frequency separation.
+///
+/// A separable 5-tap Gaussian extracts the low-frequency layer from the
+/// untouched source. The residual (high-frequency texture) is transferred
+/// onto the AI-smoothed image, limited to the skin mask.
 fn restore_skin_texture(
     original: &PixelBuffer,
     retouched: &PixelBuffer,
@@ -810,47 +812,65 @@ fn restore_skin_texture(
 
     let width = original.width as usize;
     let height = original.height as usize;
-    let strength = amount.clamp(0.0, 1.0);
-    if strength == 0.0 { return retouched.clone(); }
+    let strength = amount.clamp(0.0, 1.0) * 3.0;
+    if strength == 0.0 || width == 0 || height == 0 {
+        return retouched.clone();
+    }
 
-    let luminance = |index: usize| {
-        let offset = index * 3;
-        0.2126 * original.data[offset] as f32
-            + 0.7152 * original.data[offset + 1] as f32
-            + 0.0722 * original.data[offset + 2] as f32
-    };
-    let mut output = retouched.clone();
+    // Binomial kernel [1, 4, 6, 4, 1] approximates a Gaussian low-pass.
+    // Applying it horizontally and vertically is separable and substantially
+    // less expensive than a full 5x5 convolution.
+    const KERNEL: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
+    let mut horizontal = vec![0.0_f32; original.data.len()];
+    let mut low_frequency = vec![0.0_f32; original.data.len()];
+
     for y in 0..height {
         for x in 0..width {
-            let pixel_index = y * width + x;
-            let mask = skin_mask[pixel_index] as f32 / 255.0;
-            if mask <= 0.0 { continue; }
-
-            // A compact 3x3 Gaussian approximation isolates pore-scale detail.
-            let mut blurred = 0.0_f32;
-            let mut weight_sum = 0.0_f32;
-            for dy in -1_i32..=1 {
-                for dx in -1_i32..=1 {
-                    let sx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
-                    let sy = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
-                    let weight = match (dx.abs(), dy.abs()) {
-                        (0, 0) => 4.0,
-                        (1, 0) | (0, 1) => 2.0,
-                        _ => 1.0,
-                    };
-                    blurred += luminance(sy * width + sx) * weight;
-                    weight_sum += weight;
-                }
-            }
-            let detail = luminance(pixel_index) - blurred / weight_sum;
-            let confidence = (1.0 - detail.abs() / 20.0).clamp(0.0, 1.0);
-            let restored = detail * strength * mask * confidence;
-            let offset = pixel_index * 3;
             for channel in 0..3 {
-                output.data[offset + channel] =
-                    (retouched.data[offset + channel] as f32 + restored)
-                        .round().clamp(0.0, 255.0) as u8;
+                let mut value = 0.0_f32;
+                for (kernel_index, weight) in KERNEL.iter().enumerate() {
+                    let sx = (x as isize + kernel_index as isize - 2)
+                        .clamp(0, width as isize - 1) as usize;
+                    value += original.data[(y * width + sx) * 3 + channel] as f32 * weight;
+                }
+                horizontal[(y * width + x) * 3 + channel] = value;
             }
+        }
+    }
+
+    for y in 0..height {
+        for x in 0..width {
+            for channel in 0..3 {
+                let mut value = 0.0_f32;
+                for (kernel_index, weight) in KERNEL.iter().enumerate() {
+                    let sy = (y as isize + kernel_index as isize - 2)
+                        .clamp(0, height as isize - 1) as usize;
+                    value += horizontal[(sy * width + x) * 3 + channel] * weight;
+                }
+                low_frequency[(y * width + x) * 3 + channel] = value;
+            }
+        }
+    }
+
+    let mut output = retouched.clone();
+    for pixel_index in 0..(width * height) {
+        let mask = skin_mask[pixel_index] as f32 / 255.0;
+        if mask <= 0.0 { continue; }
+
+        let offset = pixel_index * 3;
+        let detail_luma = 0.2126 * (original.data[offset] as f32 - low_frequency[offset])
+            + 0.7152 * (original.data[offset + 1] as f32 - low_frequency[offset + 1])
+            + 0.0722 * (original.data[offset + 2] as f32 - low_frequency[offset + 2]);
+        // Softly suppress extreme local contrast (e.g. sharp blemish edges)
+        // while allowing ordinary pore detail to respond to the full 3x gain.
+        let confidence = (1.0 - detail_luma.abs() / 80.0).clamp(0.0, 1.0);
+        let gain = strength * mask * confidence;
+
+        for channel in 0..3 {
+            let detail = original.data[offset + channel] as f32 - low_frequency[offset + channel];
+            output.data[offset + channel] =
+                (retouched.data[offset + channel] as f32 + detail * gain)
+                    .round().clamp(0.0, 255.0) as u8;
         }
     }
     output
@@ -1328,24 +1348,39 @@ mod motion_tests {
 
 
     #[test]
-    fn texture_restoration_is_limited_to_skin_and_does_not_mutate_sources() {
-        let mut original_data = vec![100_u8; 5 * 5 * 3];
+    fn frequency_separation_restores_texture_with_three_x_gain_inside_skin_mask() {
+        let mut source_data = vec![100_u8; 7 * 7 * 3];
+        let center = (3 * 7 + 3) * 3;
+        source_data[center..center + 3].copy_from_slice(&[160, 150, 140]);
+        let original = super::PixelBuffer::new(7, 7, 3, source_data).unwrap();
+        let retouched = super::PixelBuffer::new(7, 7, 3, vec![100; 7 * 7 * 3]).unwrap();
+        let mut mask = vec![0_u8; 49];
+        mask[3 * 7 + 3] = 255;
+
+        let unchanged = super::restore_skin_texture(&original, &retouched, &mask, 0.0);
+        let restored = super::restore_skin_texture(&original, &retouched, &mask, 1.0);
+        assert_eq!(unchanged.data, retouched.data);
+        assert!(restored.data[center] > retouched.data[center]);
+        assert_eq!(&restored.data[..center], &retouched.data[..center]);
+        assert_eq!(original.data[center], 160);
+        assert_eq!(retouched.data[center], 100);
+    }
+
+    #[test]
+    fn frequency_separation_preserves_sources_and_ignores_pixels_outside_skin_mask() {
+        let mut source_data = vec![100_u8; 5 * 5 * 3];
         let center = (2 * 5 + 2) * 3;
-        original_data[center..center + 3].copy_from_slice(&[110, 110, 110]);
-        let original = super::PixelBuffer::new(5, 5, 3, original_data).unwrap();
-        let retouched = super::PixelBuffer::new(5, 5, 3, vec![100; 5 * 5 * 3]).unwrap();
+        source_data[center..center + 3].copy_from_slice(&[145, 140, 135]);
+        let original = super::PixelBuffer::new(5, 5, 3, source_data.clone()).unwrap();
+        let retouched = super::PixelBuffer::new(5, 5, 3, vec![90; 5 * 5 * 3]).unwrap();
         let mut mask = vec![0_u8; 25];
         mask[12] = 255;
 
-        let restored = super::restore_skin_texture(&original, &retouched, &mask, 0.65);
+        let restored = super::restore_skin_texture(&original, &retouched, &mask, 1.0);
+        assert_eq!(&restored.data[..center], &retouched.data[..center]);
+        assert_eq!(original.data, source_data);
         assert!(restored.data[center] > retouched.data[center]);
-        assert_eq!(&restored.data[0..3], &[100, 100, 100]);
-        assert_eq!(original.data[center], 110);
-        assert_eq!(retouched.data[center], 100);
-        assert_eq!(
-            super::restore_skin_texture(&original, &retouched, &mask, 0.0).data,
-            retouched.data
-        );
+        assert_eq!(retouched.data[center], 90);
     }
 
     #[test]
