@@ -75,15 +75,19 @@ fn append_model_fingerprints(parameters: &mut Vec<u8>, model_ids: &[humanpro_mod
 }
 
 fn ai_mask_cache_key(source: &PixelBuffer) -> AiMaskKey {
-    let mut parameters = Vec::with_capacity(8 + source.data.len() + 160);
+    // Hash pixel bytes directly instead of copying a full-resolution image into
+    // a temporary parameter buffer. Dimensions and layout remain explicit
+    // downstream parameters so differently shaped buffers cannot alias.
+    let source_key = StageCacheKey::derive(RenderStage::RawDecode, &[], &source.data);
+    let mut parameters = Vec::with_capacity(8 + 160);
     parameters.extend_from_slice(&source.width.to_le_bytes());
     parameters.extend_from_slice(&source.height.to_le_bytes());
-    parameters.extend_from_slice(&source.data);
+    parameters.push(source.channels);
     append_model_fingerprints(&mut parameters, &[
         humanpro_models::ModelAssetId::FaceLandmarker,
         humanpro_models::ModelAssetId::FaceParsing,
     ]);
-    StageCacheKey::derive(RenderStage::SkinMask, &[], &parameters)
+    StageCacheKey::derive(RenderStage::SkinMask, &[source_key], &parameters)
 }
 
 fn ai_retouch_cache_key(mask_key: AiMaskKey, strength: f32) -> StageCacheKey {
