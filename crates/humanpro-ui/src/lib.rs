@@ -2,6 +2,7 @@
 use eframe::egui;
 use humanpro_core::{EditState, History, LightroomPreset, ToneCurves, apply_rgb_curves, import_lightroom_xmp};
 use humanpro_imaging::{decode_path, encode_path, PixelBuffer, RenderStage, StageCache, StageCacheKey};
+use humanpro_gpu::GpuDevelopEngine;
 use humanpro_raw::{LibRawDecoder, RawDecoder, RawOutputProfile};
 use humanpro_ai::{FaceBox, PortraitAiPipeline};
 use std::{collections::{HashMap, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
@@ -230,6 +231,7 @@ impl Default for HumanProApp {
         let worker_cache = Arc::clone(&preview_cache);
         let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
         let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
+            let gpu_engine = GpuDevelopEngine::new().ok();
             loop {
                 let job = {
                     let (lock, wake) = &*worker_mailbox;
@@ -241,7 +243,7 @@ impl Default for HumanProApp {
                 };
                 let key = preview_cache_key(job.source_id, &job.edits, job.interactive);
                 let pixels = worker_cache.get(&key).unwrap_or_else(|| {
-                    let rendered = render_preview_cached(&job.source, &job.edits, job.interactive, &worker_cache, job.source_id);
+                    let rendered = render_preview_cached(&job.source, &job.edits, job.interactive, &worker_cache, job.source_id, gpu_engine.as_ref());
                     worker_cache.insert(key, Arc::clone(&rendered));
                     rendered
                 });
@@ -250,7 +252,7 @@ impl Default for HumanProApp {
                     Arc::clone(&pixels)
                 } else {
                     worker_cache.get(&original_key).unwrap_or_else(|| {
-                        let rendered = render_preview_cached(&job.original, &job.edits, job.interactive, &worker_cache, job.source_id ^ u64::MAX);
+                        let rendered = render_preview_cached(&job.original, &job.edits, job.interactive, &worker_cache, job.source_id ^ u64::MAX, gpu_engine.as_ref());
                         worker_cache.insert(original_key, Arc::clone(&rendered));
                         rendered
                     })
@@ -1039,7 +1041,7 @@ fn blend_retouch(original: &PixelBuffer, retouched: &PixelBuffer, strength: f32)
 
 fn render_preview_cached(
     source: &PixelBuffer, edits: &EditState, interactive: bool,
-    cache: &StageCache, source_id: u64,
+    cache: &StageCache, source_id: u64, gpu: Option<&GpuDevelopEngine>,
 ) -> Arc<PixelBuffer> {
     const INTERACTIVE_MAX_EDGE: usize = 1200;
     let max_edge = source.width.max(source.height) as usize;
@@ -1095,7 +1097,8 @@ fn render_preview_cached(
     }
     let color_key = StageCacheKey::derive(RenderStage::ColorTransform, &[raw_key], &color_parameters);
     let color_transformed = cache.get(&color_key).unwrap_or_else(|| {
-        let result = Arc::new(render_color_transform(input, edits));
+        let result = Arc::new(gpu.and_then(|engine| engine.render_color_transform(input, edits).ok())
+            .unwrap_or_else(|| render_color_transform(input, edits)));
         cache.insert(color_key, Arc::clone(&result));
         result
     });
@@ -1113,7 +1116,13 @@ fn render_preview_cached(
     }
     let look_key = StageCacheKey::derive(RenderStage::ToneAndLook, &[color_key], &look_parameters);
     cache.get(&look_key).unwrap_or_else(|| {
-        let result = Arc::new(render_color_look(&color_transformed, edits));
+        let result = Arc::new(if let Some(rendered) = gpu.and_then(|engine| engine.render_color_look(&color_transformed, edits).ok()) {
+            let mut rendered = rendered;
+            apply_presence(&mut rendered, edits);
+            rendered
+        } else {
+            render_color_look(&color_transformed, edits)
+        });
         cache.insert(look_key, Arc::clone(&result));
         result
     })
