@@ -745,6 +745,27 @@ impl eframe::App for HumanProApp {
         ctx.style_mut(|style| {
             style.animation_time = if self.reduce_motion { 0.0 } else { 0.16 };
         });
+
+        // Keep standard editor shortcuts out of text-entry widgets.
+        if !ctx.wants_keyboard_input() {
+            let (undo, redo) = ctx.input_mut(|input| {
+                let undo = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z);
+                let redo = input.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Z,
+                ) || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y);
+                (undo, redo)
+            });
+            if undo && self.edit_history.undo() {
+                self.edits = self.edit_history.current().clone();
+                self.history_drag_start = None;
+                self.rendered_signature = None;
+            } else if redo && self.edit_history.redo() {
+                self.edits = self.edit_history.current().clone();
+                self.history_drag_start = None;
+                self.rendered_signature = None;
+            }
+        }
         if let Some(receiver) = &self.ai_setup {
             match receiver.try_recv() {
                 Ok(Ok(pipeline)) => {
