@@ -180,6 +180,7 @@ pub struct HumanProApp {
     filmstrip_visible: bool,
     status: String,
     ai_status: String,
+    gpu_engine: Arc<Mutex<Option<Arc<GpuDevelopEngine>>>>,
     edits: EditState,
     photo_edits: HashMap<PathBuf, EditState>,
     photo_history: HashMap<PathBuf, History<EditState>>,
@@ -229,9 +230,12 @@ impl Default for HumanProApp {
         let worker_mailbox = Arc::clone(&preview_mailbox);
         let preview_cache = Arc::new(StageCache::default());
         let worker_cache = Arc::clone(&preview_cache);
+        let gpu_engine = Arc::new(Mutex::new(None::<Arc<GpuDevelopEngine>>));
+        let worker_gpu_engine = Arc::clone(&gpu_engine);
         let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
         let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
-            let gpu_engine = GpuDevelopEngine::new().ok();
+            let gpu_engine = GpuDevelopEngine::new().ok().map(Arc::new);
+            if let Ok(mut shared) = worker_gpu_engine.lock() { *shared = gpu_engine.clone(); }
             loop {
                 let job = {
                     let (lock, wake) = &*worker_mailbox;
@@ -243,7 +247,7 @@ impl Default for HumanProApp {
                 };
                 let key = preview_cache_key(job.source_id, &job.edits, job.interactive);
                 let pixels = worker_cache.get(&key).unwrap_or_else(|| {
-                    let rendered = render_preview_cached(&job.source, &job.edits, job.interactive, &worker_cache, job.source_id, gpu_engine.as_ref());
+                    let rendered = render_preview_cached(&job.source, &job.edits, job.interactive, &worker_cache, job.source_id, gpu_engine.as_deref());
                     worker_cache.insert(key, Arc::clone(&rendered));
                     rendered
                 });
@@ -279,6 +283,7 @@ impl Default for HumanProApp {
         Self {
             status,
             ai_status,
+            gpu_engine,
             filmstrip: Vec::new(),
             selected_filmstrip_index: None,
             filmstrip_visible: true,
@@ -549,11 +554,12 @@ impl HumanProApp {
 
         // Always render from the full-resolution source (or the full-resolution
         // AI-retouched result), never from the downscaled interactive preview.
+        let gpu = self.gpu_engine.lock().ok().and_then(|engine| engine.clone());
         let rendered = if let Some(retouched) = self.retouched_pixels.as_ref() {
-            let original_rendered = render_develop(source, &self.edits);
-            let retouched_rendered = render_develop(retouched, &self.edits);
+            let original_rendered = render_develop_with_gpu(source, &self.edits, gpu.as_deref());
+            let retouched_rendered = render_develop_with_gpu(retouched, &self.edits, gpu.as_deref());
             blend_retouch(&original_rendered, &retouched_rendered, self.retouch_strength)
-        } else { render_develop(source, &self.edits) };
+        } else { render_develop_with_gpu(source, &self.edits, gpu.as_deref()) };
         match encode_path(&path, &rendered) {
             Ok(()) => self.status = format!(
                 "Exported full resolution · {} × {} · {}",
@@ -1156,8 +1162,18 @@ fn is_current_retouch_job(job_id: u64, current_job_id: u64) -> bool {
 }
 
 fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
-    let color = render_color_transform(source, edits);
-    render_color_look(&color, edits)
+    render_develop_with_gpu(source, edits, None)
+}
+
+fn render_develop_with_gpu(source: &PixelBuffer, edits: &EditState, gpu: Option<&GpuDevelopEngine>) -> PixelBuffer {
+    let color = gpu.and_then(|engine| engine.render_color_transform(source, edits).ok())
+        .unwrap_or_else(|| render_color_transform(source, edits));
+    if let Some(mut result) = gpu.and_then(|engine| engine.render_color_look(&color, edits).ok()) {
+        apply_presence(&mut result, edits);
+        result
+    } else {
+        render_color_look(&color, edits)
+    }
 }
 
 fn srgb_to_linear(value: f32) -> f32 {
