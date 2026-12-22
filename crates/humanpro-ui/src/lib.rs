@@ -22,13 +22,18 @@ struct RetouchCache {
     entries: HashMap<PathBuf, Arc<PixelBuffer>>,
     lru: VecDeque<PathBuf>,
     bytes: usize,
+    soft_budget_bytes: usize,
 }
 
 impl RetouchCache {
     const SOFT_BUDGET_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
     fn new() -> Self {
-        Self { entries: HashMap::new(), lru: VecDeque::new(), bytes: 0 }
+        Self::with_budget(Self::SOFT_BUDGET_BYTES)
+    }
+
+    fn with_budget(soft_budget_bytes: usize) -> Self {
+        Self { entries: HashMap::new(), lru: VecDeque::new(), bytes: 0, soft_budget_bytes }
     }
 
     fn get(&mut self, path: &PathBuf) -> Option<Arc<PixelBuffer>> {
@@ -51,7 +56,7 @@ impl RetouchCache {
             self.bytes = self.bytes.saturating_sub(previous.data.len());
             self.lru.retain(|entry| entry != &path);
         }
-        while self.bytes.saturating_add(size) > Self::SOFT_BUDGET_BYTES {
+        while self.bytes.saturating_add(size) > self.soft_budget_bytes {
             let Some(oldest) = self.lru.pop_front() else { break; };
             if let Some(removed) = self.entries.remove(&oldest) {
                 self.bytes = self.bytes.saturating_sub(removed.data.len());
@@ -872,15 +877,15 @@ mod motion_tests {
     }
 
     #[test]
-    fn retouch_cache_rejects_single_entries_over_memory_budget() {
-        let mut cache = super::RetouchCache::new();
+    fn retouch_cache_keeps_a_single_entry_over_its_soft_budget() {
+        let mut cache = super::RetouchCache::with_budget(8);
         let oversized = Arc::new(super::PixelBuffer {
-            width: 1, height: 1, channels: 3,
-            data: vec![0; super::RetouchCache::MAX_BYTES + 1],
+            width: 1, height: 1, channels: 3, data: vec![0; 12],
         });
         cache.insert("large.jpg".into(), oversized);
-        assert!(cache.entries.is_empty());
-        assert_eq!(cache.bytes, 0);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.bytes, 12);
+        assert!(cache.get(&PathBuf::from("large.jpg")).is_some());
     }
 
     #[test]
