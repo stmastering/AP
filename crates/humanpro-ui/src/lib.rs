@@ -321,6 +321,10 @@ impl HumanProApp {
             }
         }
         if let Some((path, pixels, size)) = first_image {
+            // The mask overlay belongs to the source image that produced it.
+            // Clear it immediately when opening a different photo.
+            self.show_mask = false;
+            self.mask_texture = None;
             self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &pixels.data), egui::TextureOptions::LINEAR));
             self.show_before = false;
             self.source_pixels = Some(Arc::new(pixels));
