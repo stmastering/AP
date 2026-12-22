@@ -604,6 +604,7 @@ impl HumanProApp {
             });
             if let Err(error) = worker {
                 self.retouch_result = None;
+                if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
                 self.ai_status = format!("AI retouch worker could not start: {error}");
             }
         } else if self.ai_setup.is_some() {
@@ -653,7 +654,10 @@ impl HumanProApp {
                             strength_changed = strength.changed();
                         });
                         ui.label(format!("{:.0}%", self.retouch_strength * 100.0));
-                        if ui.button(if self.show_before { "Показать после" } else { "До / После" }).clicked() {
+                        if ui.add_enabled(self.retouched_pixels.is_some(),
+                            egui::Button::new(if self.show_before { "Показать после" } else { "До / После" }))
+                            .clicked()
+                        {
                             self.show_before = !self.show_before;
                         }
                         if strength_changed {
@@ -969,6 +973,7 @@ impl eframe::App for HumanProApp {
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.retouch_result = None;
+                    if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
                     self.ai_status = "AI retouch worker stopped unexpectedly; original photo preserved.".into();
                 }
             }
