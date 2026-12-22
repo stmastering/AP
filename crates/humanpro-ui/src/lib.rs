@@ -5,11 +5,11 @@ use humanpro_imaging::{decode_path, encode_path, PixelBuffer, RenderStage, Stage
 use humanpro_ai::{FaceBox, PortraitAiPipeline};
 use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
 
-struct PreviewJob { id: u64, source_id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
+struct PreviewJob { id: u64, source_id: u64, source: Arc<PixelBuffer>, original: Arc<PixelBuffer>, edits: EditState, interactive: bool }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RetouchStatus { Running, Complete }
-struct PreviewResult { id: u64, pixels: Arc<PixelBuffer> }
+struct PreviewResult { id: u64, pixels: Arc<PixelBuffer>, original_pixels: Arc<PixelBuffer> }
 
 type RetouchOutput = (PixelBuffer, Vec<u8>);
 type RetouchWorkerResult = Result<RetouchOutput, String>;
@@ -173,6 +173,7 @@ pub struct HumanProApp {
     source_pixels: Option<Arc<PixelBuffer>>,
     image_texture: Option<egui::TextureHandle>,
     source_texture: Option<egui::TextureHandle>,
+    base_preview_texture: Option<egui::TextureHandle>,
     show_before: bool,
     show_mask: bool,
     mask_texture: Option<egui::TextureHandle>,
@@ -220,7 +221,17 @@ impl Default for HumanProApp {
                     worker_cache.insert(key, Arc::clone(&rendered));
                     rendered
                 });
-                if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
+                let original_key = preview_cache_key(job.source_id ^ u64::MAX, &job.edits, job.interactive);
+                let original_pixels = if Arc::ptr_eq(&job.source, &job.original) {
+                    Arc::clone(&pixels)
+                } else {
+                    worker_cache.get(&original_key).unwrap_or_else(|| {
+                        let rendered = render_preview_cached(&job.original, &job.edits, job.interactive, &worker_cache, job.source_id ^ u64::MAX);
+                        worker_cache.insert(original_key, Arc::clone(&rendered));
+                        rendered
+                    })
+                };
+                if preview_results.send(PreviewResult { id: job.id, pixels, original_pixels }).is_err() { break; }
             }
         });
         let preview_worker_error = preview_worker.err().map(|error| error.to_string());
@@ -259,6 +270,7 @@ impl Default for HumanProApp {
             source_pixels: None,
             image_texture: None,
             source_texture: None,
+            base_preview_texture: None,
             show_before: false,
             show_mask: false,
             mask_texture: None,
@@ -269,7 +281,7 @@ impl Default for HumanProApp {
             retouch_result: None,
             retouch_job_path: None,
             retouch_job_id: 0,
-            retouch_strength: 0.5,
+            retouch_strength: 0.7,
             retouched_pixels: None,
             preview_mailbox,
             preview_source_id: 0,
@@ -309,7 +321,7 @@ impl HumanProApp {
             if let Some(pixels) = self.retouched_pixels.as_ref()
                 && let Some(source) = self.source_pixels.as_ref()
             {
-                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength), Arc::clone(pixels));
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), Arc::clone(pixels));
             }
         }
         if !append {
@@ -347,7 +359,7 @@ impl HumanProApp {
             self.view_zoom = 1.0;
             self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-            self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength)));
+            self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 1.0)));
             if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
@@ -397,7 +409,7 @@ impl HumanProApp {
             if let Some(pixels) = self.retouched_pixels.as_ref()
                 && let Some(source) = self.source_pixels.as_ref()
             {
-                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength), Arc::clone(pixels));
+                self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), Arc::clone(pixels));
             }
         }
         match decode_path(&path) {
@@ -413,7 +425,7 @@ impl HumanProApp {
                 self.view_zoom = 1.0;
                 self.view_offset = egui::Vec2::ZERO;
                 self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-                self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength)));
+                self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 1.0)));
                 if let Some(source) = self.source_pixels.clone() { self.restore_cached_mask(ctx, &source); }
                 self.image_dimensions = Some(size);
                 self.image_path = Some(path.clone());
@@ -436,9 +448,10 @@ impl HumanProApp {
             self.status = format!("Preview worker could not start: {error}");
             return;
         }
-        let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
+        let Some(original) = self.source_pixels.as_ref() else { return; };
+        let source = self.retouched_pixels.as_ref().unwrap_or(original);
         self.preview_job_id = self.preview_job_id.wrapping_add(1);
-        let job = PreviewJob { id: self.preview_job_id, source_id: self.preview_source_id, source: Arc::clone(source), edits: self.edits.clone(), interactive: self.preview_interactive };
+        let job = PreviewJob { id: self.preview_job_id, source_id: self.preview_source_id, source: Arc::clone(source), original: Arc::clone(original), edits: self.edits.clone(), interactive: self.preview_interactive };
         let (lock, wake) = &*self.preview_mailbox;
         match lock.lock() {
             Ok(mut pending) => {
@@ -462,7 +475,14 @@ impl HumanProApp {
         {
             let size = [result.pixels.width as usize, result.pixels.height as usize];
             let image = egui::ColorImage::from_rgb(size, &result.pixels.data);
+            let original_size = [result.original_pixels.width as usize, result.original_pixels.height as usize];
+            let original_image = egui::ColorImage::from_rgb(original_size, &result.original_pixels.data);
             self.preview_pending = false;
+            if let Some(texture) = &mut self.base_preview_texture {
+                texture.set(original_image, egui::TextureOptions::LINEAR);
+            } else {
+                self.base_preview_texture = Some(ctx.load_texture("humanpro-base-preview", original_image, egui::TextureOptions::LINEAR));
+            }
             if let Some(texture) = &mut self.image_texture {
                 texture.set(image, egui::TextureOptions::LINEAR);
             } else {
@@ -496,8 +516,11 @@ impl HumanProApp {
 
         // Always render from the full-resolution source (or the full-resolution
         // AI-retouched result), never from the downscaled interactive preview.
-        let base = self.retouched_pixels.as_ref().unwrap_or(source);
-        let rendered = render_develop(base, &self.edits);
+        let rendered = if let Some(retouched) = self.retouched_pixels.as_ref() {
+            let original_rendered = render_develop(source, &self.edits);
+            let retouched_rendered = render_develop(retouched, &self.edits);
+            blend_retouch(&original_rendered, &retouched_rendered, self.retouch_strength)
+        } else { render_develop(source, &self.edits) };
         match encode_path(&path, &rendered) {
             Ok(()) => self.status = format!(
                 "Exported full resolution · {} × {} · {}",
@@ -557,7 +580,7 @@ impl HumanProApp {
 
     fn start_retouch(&mut self, ctx: &egui::Context) {
         let Some(source) = self.source_pixels.clone() else { return; };
-        let strength = self.retouch_strength;
+        let strength = 1.0_f32;
         if let Some(cached) = self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(&source), strength)) {
             self.retouched_pixels = Some(cached);
             self.restore_cached_mask(ctx, &source);
@@ -664,12 +687,8 @@ impl HumanProApp {
                             self.show_before = !self.show_before;
                         }
                         if strength_changed {
-                            self.retouched_pixels = None;
                             self.show_before = false;
-                            if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
-                            self.rendered_signature = None;
-                            self.preview_source_id = self.preview_source_id.wrapping_add(1);
-                            self.refresh_preview(ctx);
+                            ctx.request_repaint();
                         }
                     });
                     ui.separator();
@@ -738,6 +757,18 @@ fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
         image::imageops::FilterType::Lanczos3,
     );
     egui::ColorImage::from_rgb([tw, th], resized.as_raw())
+}
+
+fn blend_retouch(original: &PixelBuffer, retouched: &PixelBuffer, strength: f32) -> PixelBuffer {
+    if original.width != retouched.width || original.height != retouched.height
+        || original.channels != retouched.channels || original.data.len() != retouched.data.len()
+    { return retouched.clone(); }
+    let amount = strength.clamp(0.0, 1.0);
+    let mut blended = original.clone();
+    for (output, (&before, &after)) in blended.data.iter_mut().zip(original.data.iter().zip(retouched.data.iter())) {
+        *output = (before as f32 * (1.0 - amount) + after as f32 * amount).round() as u8;
+    }
+    blended
 }
 
 fn render_preview_cached(
@@ -954,7 +985,7 @@ impl eframe::App for HumanProApp {
                             Ok((retouched, mask)) => {
                                 let retouched = Arc::new(retouched);
                                 if let Some(source) = self.source_pixels.as_ref() {
-                                    self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), self.retouch_strength), Arc::clone(&retouched));
+                                    self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 1.0), Arc::clone(&retouched));
                                 }
                                 self.retouched_pixels = Some(retouched);
                                 self.preview_source_id = self.preview_source_id.wrapping_add(1);
@@ -1116,7 +1147,7 @@ impl eframe::App for HumanProApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
             .show(ctx, |ui| {
-                let texture = if self.show_mask { self.mask_texture.as_ref() } else if self.show_before { self.source_texture.as_ref() } else { self.image_texture.as_ref() };
+                let texture = if self.show_mask { self.mask_texture.as_ref() } else if self.show_before { self.source_texture.as_ref() } else if self.retouched_pixels.is_some() { self.base_preview_texture.as_ref().or(self.image_texture.as_ref()) } else { self.image_texture.as_ref() };
                 let Some(texture) = texture else {
                     ui.centered_and_justified(|ui| ui.vertical_centered(|ui| {
                         ui.heading("HumanPro");
@@ -1157,11 +1188,20 @@ impl eframe::App for HumanProApp {
                     display_size,
                 );
                 ui.painter().with_clip_rect(canvas.rect).image(
-                    texture.id(),
-                    image_rect,
+                    texture.id(), image_rect,
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
+                if !self.show_mask && !self.show_before && self.retouched_pixels.is_some()
+                    && let Some(retouched_texture) = self.image_texture.as_ref()
+                {
+                    let alpha = (self.retouch_strength.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    ui.painter().with_clip_rect(canvas.rect).image(
+                        retouched_texture.id(), image_rect,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        egui::Color32::from_white_alpha(alpha),
+                    );
+                }
             });
     }
 }
