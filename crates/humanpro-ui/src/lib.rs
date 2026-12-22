@@ -864,7 +864,7 @@ mod motion_tests {
 
     #[test]
     fn retouch_cache_restores_results_and_evicts_least_recently_used() {
-        let mut cache = super::RetouchCache::new();
+        let mut cache = super::RetouchCache::with_budget(36);
         let pixels = |value| Arc::new(super::PixelBuffer::new(2, 2, 3, vec![value; 12]).unwrap());
         cache.insert("a.jpg".into(), pixels(1));
         cache.insert("b.jpg".into(), pixels(2));
