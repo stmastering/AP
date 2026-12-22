@@ -1,8 +1,6 @@
 use crate::{RawDecoder, RawError, RawOutputProfile};
-use humanpro_imaging::{decode_bytes, PixelBuffer};
-use rawlib::{
-    extract_image_with_options, extract_thumbnail_with_info, DecodeOptions, ImageFormat,
-};
+use humanpro_imaging::PixelBuffer;
+use rawlib::{extract_image_with_options, DecodeOptions, ImageFormat};
 
 use std::path::Path;
 
@@ -11,15 +9,6 @@ pub struct LibRawDecoder;
 
 impl RawDecoder for LibRawDecoder {
     fn decode(&self, path: &Path, profile: RawOutputProfile) -> Result<PixelBuffer, RawError> {
-        if profile == RawOutputProfile::Srgb
-            && prefers_embedded_jpeg_thumbnail(path)
-            && let Ok(thumbnail) = extract_thumbnail_with_info(path)
-            && matches!(thumbnail.format, ImageFormat::Jpeg)
-            && let Ok(decoded) = decode_bytes(&thumbnail.data)
-        {
-            return Ok(decoded.pixels);
-        }
-
         let options = DecodeOptions {
             half_size: false,
             demosaic_quality: 3,
@@ -72,29 +61,11 @@ fn bitmap_to_pixels(
         .map_err(|error| RawError::Decode(error.to_string()))
 }
 
-fn prefers_embedded_jpeg_thumbnail(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "nef" | "nrw" | "raf"
-            )
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn embedded_thumbnail_preference_matches_python_raw_loader() {
-        assert!(prefers_embedded_jpeg_thumbnail(Path::new("portrait.NEF")));
-        assert!(prefers_embedded_jpeg_thumbnail(Path::new("portrait.nrw")));
-        assert!(prefers_embedded_jpeg_thumbnail(Path::new("portrait.RAF")));
-        assert!(!prefers_embedded_jpeg_thumbnail(Path::new("portrait.CR3")));
-        assert!(!prefers_embedded_jpeg_thumbnail(Path::new("portrait.ARW")));
-    }
+    use rawlib::extract_thumbnail_with_info;
+    use humanpro_imaging::decode_bytes;
 
     #[test]
     fn decodes_real_raw_fixture_when_ci_path_is_set() {
@@ -113,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn uses_jpeg_thumbnail_for_nef_fixture_when_ci_path_is_set() {
+    fn decodes_nef_sensor_image_instead_of_embedded_thumbnail_when_ci_path_is_set() {
         let Ok(path) = std::env::var("HUMANPRO_RAW_NEF_THUMBNAIL_TEST_IMAGE") else {
             return;
         };
@@ -126,11 +97,12 @@ mod tests {
             .pixels;
         let decoded = LibRawDecoder
             .decode(path, RawOutputProfile::Srgb)
-            .expect("RAW loader should use the embedded JPEG preview");
-        assert_eq!(decoded.width, expected.width);
-        assert_eq!(decoded.height, expected.height);
-        assert_eq!(decoded.data, expected.data);
+            .expect("LibRaw should decode the Nikon NEF sensor image");
+        assert!(decoded.width > expected.width || decoded.height > expected.height,
+            "NEF decoding should use sensor resolution ({}x{}), not embedded preview ({}x{})",
+            decoded.width, decoded.height, expected.width, expected.height);
         assert_eq!(decoded.channels, 3);
+        assert_eq!(decoded.data.len(), decoded.width as usize * decoded.height as usize * 3);
     }
 
     #[test]
