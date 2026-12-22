@@ -1159,11 +1159,11 @@ fn render_color_transform(source: &PixelBuffer, edits: &EditState) -> PixelBuffe
     let exposure = 2.0_f32.powf(edits.exposure_ev.clamp(-10.0, 10.0));
     let contrast = 1.0 + edits.contrast.clamp(-100.0, 100.0) / 100.0;
     let kelvin = edits.temperature.clamp(2000.0, 50000.0);
-    let warmth = if kelvin >= 6500.0 {
+    let warmth = (if kelvin >= 6500.0 {
         (kelvin / 6500.0).ln() / (50000.0_f32 / 6500.0).ln()
     } else {
         -(6500.0_f32 / kelvin).ln() / (6500.0_f32 / 2000.0).ln()
-    }.clamp(-1.0, 1.0);
+    }).clamp(-1.0, 1.0);
     let tint = (edits.tint / 150.0).clamp(-1.0, 1.0);
     let red_gain = 1.0 + warmth * 0.22;
     let green_gain = 1.0 - tint * 0.10;
@@ -1581,6 +1581,42 @@ mod motion_tests {
         *x += *velocity * dt;
     }
 
+
+    #[test]
+    fn exposure_uses_linear_light_ev_scaling() {
+        let source = super::PixelBuffer::new(1, 1, 3, vec![128, 128, 128]).unwrap();
+        let mut edits = super::EditState::default();
+        edits.exposure_ev = 1.0;
+        let output = super::render_color_transform(&source, &edits);
+        assert!((174..=178).contains(&output.data[0]), "one EV should double linear intensity: {:?}", output.data);
+    }
+
+    #[test]
+    fn texture_clarity_and_dehaze_each_change_the_render() {
+        let mut data = vec![100_u8; 7 * 7 * 3];
+        let center = (3 * 7 + 3) * 3;
+        data[center..center + 3].copy_from_slice(&[170, 150, 130]);
+        let source = super::PixelBuffer::new(7, 7, 3, data).unwrap();
+        let neutral = super::render_develop(&source, &super::EditState::default());
+        for (field, value) in [("texture", 70.0), ("clarity", 70.0), ("dehaze", 70.0)] {
+            let mut edits = super::EditState::default();
+            match field {
+                "texture" => edits.texture = value,
+                "clarity" => edits.clarity = value,
+                _ => edits.dehaze = value,
+            }
+            assert_ne!(super::render_develop(&source, &edits).data, neutral.data,
+                "{field} must affect the rendered image");
+        }
+    }
+
+    #[test]
+    fn preview_cache_key_tracks_curve_points() {
+        let mut edits = super::EditState::default();
+        let neutral = super::preview_cache_key(7, &edits, false);
+        edits.tone_curves.master = vec![[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]];
+        assert_ne!(neutral, super::preview_cache_key(7, &edits, false));
+    }
 
     #[test]
     fn raw_and_nef_extensions_are_detected_case_insensitively() {
