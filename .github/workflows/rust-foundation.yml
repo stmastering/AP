@@ -25,9 +25,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: windows-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('.github/workflows/rust-foundation.yml') }}
+          key: windows-cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            windows-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            windows-cargo-${{ runner.os }}-
       - name: Verify Rust formatting
         run: cargo fmt --all
       - name: Prepare pinned Windows AI runtimes
