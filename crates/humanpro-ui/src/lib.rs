@@ -907,7 +907,7 @@ impl HumanProApp {
                         let retouch_button = egui::Button::new(if retouch_done { "Ретушь выполнена" } else if retouch_running { "Выполняется…" } else { "Запустить AI-ретушь" })
                             .min_size(egui::vec2(ui.available_width(), 38.0))
                             .fill(if retouch_done { egui::Color32::from_rgb(45, 130, 195) } else { egui::Color32::from_rgb(62, 68, 78) })
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(105, 115, 128)));
+                            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(105, 115, 128)));
                         if ui.add_enabled(self.source_pixels.is_some() && !retouch_running && !retouch_done, retouch_button).clicked() {
                             self.start_retouch(ctx);
                         }
@@ -1006,7 +1006,7 @@ impl HumanProApp {
                     for (index, item) in self.filmstrip.iter().enumerate() {
                         let active = self.selected_filmstrip_index == Some(index);
                         ui.horizontal(|ui| {
-                            let thumb = egui::Image::new(item.thumbnail.id()).fit_to_exact_size(egui::vec2(58.0, 42.0));
+                            let thumb = egui::Image::new(&item.thumbnail).fit_to_exact_size(egui::vec2(58.0, 42.0));
                             ui.add(thumb);
                             ui.vertical(|ui| {
                                 let name = item.path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo");
