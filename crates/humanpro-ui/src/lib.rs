@@ -836,7 +836,9 @@ impl eframe::App for HumanProApp {
                 if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
                 if ui.button("Import XMP preset").clicked() { self.import_preset(); }
                 let can_undo = self.edit_history.can_undo();
-                if ui.add_enabled(can_undo, egui::Button::new("↶ Undo")).clicked()
+                if ui.add_enabled(can_undo, egui::Button::new("↶ Undo"))
+                    .on_hover_text("Undo the last edit (Ctrl/Cmd+Z)")
+                    .clicked()
                     && self.edit_history.undo()
                 {
                     self.edits = self.edit_history.current().clone();
@@ -845,7 +847,9 @@ impl eframe::App for HumanProApp {
                     history_navigation = true;
                 }
                 let can_redo = self.edit_history.can_redo();
-                if ui.add_enabled(can_redo, egui::Button::new("↷ Redo")).clicked()
+                if ui.add_enabled(can_redo, egui::Button::new("↷ Redo"))
+                    .on_hover_text("Redo the last undone edit (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)")
+                    .clicked()
                     && self.edit_history.redo()
                 {
                     self.edits = self.edit_history.current().clone();
