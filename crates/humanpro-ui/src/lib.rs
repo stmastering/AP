@@ -73,12 +73,18 @@ fn ai_mask_cache_key(source: &PixelBuffer) -> AiMaskKey {
     StageCacheKey::derive(RenderStage::SkinMask, &[], &parameters)
 }
 
+fn ai_retouch_cache_key(mask_key: AiMaskKey, strength: f32) -> StageCacheKey {
+    let mut parameters = b"abpn-retouch-contract-v1".to_vec();
+    parameters.extend_from_slice(&strength.to_bits().to_le_bytes());
+    StageCacheKey::derive(RenderStage::SkinRetouch, &[mask_key], &parameters)
+}
+
 /// In-memory LRU for expensive AI results. The 2 GiB budget is a soft
 /// target rather than a hard cap: a single large result is retained, and
 /// callers can keep using an active Arc even after its cache entry is evicted.
 struct RetouchCache {
-    entries: HashMap<PathBuf, Arc<PixelBuffer>>,
-    lru: VecDeque<PathBuf>,
+    entries: HashMap<StageCacheKey, Arc<PixelBuffer>>,
+    lru: VecDeque<StageCacheKey>,
     bytes: usize,
     soft_budget_bytes: usize,
 }
@@ -94,25 +100,23 @@ impl RetouchCache {
         Self { entries: HashMap::new(), lru: VecDeque::new(), bytes: 0, soft_budget_bytes }
     }
 
-    fn get(&mut self, path: &PathBuf) -> Option<Arc<PixelBuffer>> {
-        let pixels = self.entries.get(path).cloned()?;
-        self.lru.retain(|entry| entry != path);
-        self.lru.push_back(path.clone());
+    fn get(&mut self, key: &StageCacheKey) -> Option<Arc<PixelBuffer>> {
+        let pixels = self.entries.get(key).cloned()?;
+        self.lru.retain(|entry| entry != key);
+        self.lru.push_back(*key);
         Some(pixels)
     }
 
-    fn remove(&mut self, path: &PathBuf) {
-        if let Some(removed) = self.entries.remove(path) {
-            self.bytes = self.bytes.saturating_sub(removed.data.len());
-        }
-        self.lru.retain(|entry| entry != path);
+    fn remove(&mut self, key: &StageCacheKey) {
+        if let Some(removed) = self.entries.remove(key) { self.bytes = self.bytes.saturating_sub(removed.data.len()); }
+        self.lru.retain(|entry| entry != key);
     }
 
-    fn insert(&mut self, path: PathBuf, pixels: Arc<PixelBuffer>) {
+    fn insert(&mut self, key: StageCacheKey, pixels: Arc<PixelBuffer>) {
         let size = pixels.data.len();
-        if let Some(previous) = self.entries.remove(&path) {
+        if let Some(previous) = self.entries.remove(&key) {
             self.bytes = self.bytes.saturating_sub(previous.data.len());
-            self.lru.retain(|entry| entry != &path);
+            self.lru.retain(|entry| entry != &key);
         }
         while self.bytes.saturating_add(size) > self.soft_budget_bytes {
             let Some(oldest) = self.lru.pop_front() else { break; };
@@ -122,8 +126,8 @@ impl RetouchCache {
         }
         // Keep a single oversized result instead of immediately discarding it.
         self.bytes = self.bytes.saturating_add(size);
-        self.entries.insert(path.clone(), pixels);
-        self.lru.push_back(path);
+        self.entries.insert(key, pixels);
+        self.lru.push_back(key);
     }
 }
 
@@ -270,7 +274,7 @@ impl HumanProApp {
             self.photo_edits.insert(current_path.clone(), self.edits.clone());
             self.photo_history.insert(current_path.clone(), self.edit_history.clone());
             if let Some(pixels) = self.retouched_pixels.as_ref() {
-                self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
+                if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(pixels)); }
             }
         }
         if !append {
@@ -304,7 +308,7 @@ impl HumanProApp {
             self.view_zoom = 1.0;
             self.view_offset = egui::Vec2::ZERO;
             self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
-            self.retouched_pixels = self.retouch_cache.get(&path);
+            self.retouched_pixels = self.source_pixels.as_ref().and_then(|source| self.retouch_cache.get(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)));
             self.image_dimensions = Some(size);
             self.image_path = Some(path.clone());
             self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
@@ -328,7 +332,7 @@ impl HumanProApp {
         self.photo_edits.remove(&removed);
         self.photo_history.remove(&removed);
         self.retouch_status.remove(&removed);
-        self.retouch_cache.remove(&removed);
+        if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.remove(&ai_retouch_cache_key(ai_mask_cache_key(source), 0.75)); }
         if was_current {
             self.selected_filmstrip_index = None;
             self.image_path = None;
@@ -749,7 +753,7 @@ impl eframe::App for HumanProApp {
                             Ok((retouched, mask)) => {
                                 let retouched = Arc::new(retouched);
                                 if let Some(path) = self.image_path.as_ref() {
-                                    self.retouch_cache.insert(path.clone(), Arc::clone(&retouched));
+                                    if let Some(source) = self.source_pixels.as_ref() { self.retouch_cache.insert(ai_retouch_cache_key(ai_mask_cache_key(source), 0.75), Arc::clone(&retouched)); }
                                 }
                                 self.retouched_pixels = Some(retouched);
                                 self.preview_source_id = self.preview_source_id.wrapping_add(1);
@@ -1037,13 +1041,11 @@ mod motion_tests {
     fn retouch_cache_restores_results_and_evicts_least_recently_used() {
         let mut cache = super::RetouchCache::with_budget(36);
         let pixels = |value| Arc::new(super::PixelBuffer::new(2, 2, 3, vec![value; 12]).unwrap());
-        cache.insert("a.jpg".into(), pixels(1));
-        cache.insert("b.jpg".into(), pixels(2));
-        assert_eq!(cache.get(&PathBuf::from("a.jpg")).unwrap().data[0], 1);
-        cache.insert("c.jpg".into(), pixels(3));
-        cache.insert("d.jpg".into(), pixels(4));
-        assert!(cache.get(&PathBuf::from("a.jpg")).is_some());
-        assert!(cache.get(&PathBuf::from("b.jpg")).is_none());
+        let keys = [1_u8, 2, 3, 4].map(|value| super::StageCacheKey::derive(super::RenderStage::SkinRetouch, &[], &[value]));
+        cache.insert(keys[0], pixels(1)); cache.insert(keys[1], pixels(2));
+        assert_eq!(cache.get(&keys[0]).unwrap().data[0], 1);
+        cache.insert(keys[2], pixels(3)); cache.insert(keys[3], pixels(4));
+        assert!(cache.get(&keys[0]).is_some()); assert!(cache.get(&keys[1]).is_none());
         assert_eq!(cache.entries.len(), 3);
     }
 
@@ -1053,10 +1055,11 @@ mod motion_tests {
         let oversized = Arc::new(super::PixelBuffer {
             width: 1, height: 1, channels: 3, data: vec![0; 12],
         });
-        cache.insert("large.jpg".into(), oversized);
+        let key = super::StageCacheKey::derive(super::RenderStage::SkinRetouch, &[], b"large");
+        cache.insert(key, oversized);
         assert_eq!(cache.entries.len(), 1);
         assert_eq!(cache.bytes, 12);
-        assert!(cache.get(&PathBuf::from("large.jpg")).is_some());
+        assert!(cache.get(&key).is_some());
     }
 
     #[test]
@@ -1130,6 +1133,13 @@ mod motion_tests {
         let reused = cache.get(&key).expect("same source should reuse AI mask");
         assert_eq!(reused.mask.as_slice(), &[0, 255]);
         assert_eq!(reused.boxes.len(), 1);
+    }
+
+    #[test]
+    fn ai_retouch_cache_key_tracks_strength() {
+        let mask = super::StageCacheKey::derive(super::RenderStage::SkinMask, &[], b"source");
+        assert_eq!(super::ai_retouch_cache_key(mask, 0.75), super::ai_retouch_cache_key(mask, 0.75));
+        assert_ne!(super::ai_retouch_cache_key(mask, 0.75), super::ai_retouch_cache_key(mask, 0.5));
     }
 
     #[test]
