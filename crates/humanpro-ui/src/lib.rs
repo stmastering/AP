@@ -1095,8 +1095,8 @@ fn render_preview_cached(
         result
     });
 
-    let mut look_parameters = Vec::with_capacity(128);
-    for value in [edits.saturation, edits.vibrance] {
+    let mut look_parameters = Vec::with_capacity(140);
+    for value in [edits.saturation, edits.vibrance, edits.texture, edits.clarity, edits.dehaze] {
         look_parameters.extend_from_slice(&value.to_bits().to_le_bytes());
     }
     for curve in [&edits.tone_curves.master, &edits.tone_curves.red, &edits.tone_curves.green, &edits.tone_curves.blue] {
@@ -1206,7 +1206,70 @@ fn render_color_look(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
         pixel[2] = (b * 255.0).round() as u8;
     }
     apply_rgb_curves(&mut data, &edits.tone_curves);
-    PixelBuffer { width: source.width, height: source.height, channels: 3, data }
+    let mut result = PixelBuffer { width: source.width, height: source.height, channels: 3, data };
+    apply_presence(&mut result, edits);
+    result
+}
+
+fn apply_presence(image: &mut PixelBuffer, edits: &EditState) {
+    let texture = (edits.texture / 100.0).clamp(-1.0, 1.0);
+    let clarity = (edits.clarity / 100.0).clamp(-1.0, 1.0);
+    let dehaze = (edits.dehaze / 100.0).clamp(-1.0, 1.0);
+    if texture == 0.0 && clarity == 0.0 && dehaze == 0.0 { return; }
+    let width = image.width as usize;
+    let height = image.height as usize;
+    let count = width.saturating_mul(height);
+    if width == 0 || height == 0 || image.channels != 3 || image.data.len() != count * 3 { return; }
+    let luminance: Vec<f32> = image.data.chunks_exact(3).map(|p| {
+        0.2126 * p[0] as f32 / 255.0 + 0.7152 * p[1] as f32 / 255.0 + 0.0722 * p[2] as f32 / 255.0
+    }).collect();
+    let mut blur3 = vec![0.0_f32; count];
+    let mut blur5 = vec![0.0_f32; count];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum3 = 0.0;
+            let mut sum5 = 0.0;
+            for dy in -2_i32..=2 {
+                for dx in -2_i32..=2 {
+                    let sx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
+                    let sy = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
+                    let value = luminance[sy * width + sx];
+                    let weight = match (dx.abs(), dy.abs()) {
+                        (0, 0) => 36.0, (1, 0) | (0, 1) => 24.0, (1, 1) => 16.0,
+                        (2, 0) | (0, 2) => 6.0, (2, 1) | (1, 2) => 4.0, (2, 2) => 1.0,
+                        _ => 0.0,
+                    };
+                    sum5 += value * weight;
+                    if dx.abs() <= 1 && dy.abs() <= 1 { sum3 += value; }
+                }
+            }
+            let index = y * width + x;
+            blur3[index] = sum3 / 9.0;
+            blur5[index] = sum5 / 256.0;
+        }
+    }
+    for index in 0..count {
+        let detail = (luminance[index] - blur3[index]) * texture * 1.35
+            + (luminance[index] - blur5[index]) * clarity * 1.15;
+        let old_luma = luminance[index];
+        let mut new_luma = (old_luma + detail).clamp(0.0, 1.0);
+        if dehaze > 0.0 {
+            let black = dehaze * 0.14;
+            new_luma = ((new_luma - black) / (1.0 - black).max(0.05)).clamp(0.0, 1.0);
+        } else if dehaze < 0.0 {
+            let amount = -dehaze * 0.22;
+            new_luma = (new_luma * (1.0 - amount) + 0.5 * amount).clamp(0.0, 1.0);
+        }
+        let offset = index * 3;
+        let scale = if old_luma > 1.0e-4 { new_luma / old_luma } else { 1.0 };
+        let saturation_boost = 1.0 + dehaze.max(0.0) * 0.18;
+        for channel in 0..3 {
+            let original = image.data[offset + channel] as f32 / 255.0;
+            let value = (new_luma + (original * scale - new_luma) * saturation_boost)
+                .clamp(0.0, 1.0);
+            image.data[offset + channel] = (value * 255.0).round() as u8;
+        }
+    }
 }
 
 impl eframe::App for HumanProApp {
