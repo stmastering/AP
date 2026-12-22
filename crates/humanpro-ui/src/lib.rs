@@ -34,6 +34,11 @@ impl RetouchCache {
         Some(pixels)
     }
 
+    fn remove(&mut self, path: &PathBuf) {
+        if let Some(removed) = self.entries.remove(path) { self.bytes = self.bytes.saturating_sub(removed.data.len()); }
+        self.lru.retain(|entry| entry != path);
+    }
+
     fn insert(&mut self, path: PathBuf, pixels: Arc<PixelBuffer>) {
         let size = pixels.data.len();
         if size > Self::MAX_BYTES { return; }
@@ -77,11 +82,13 @@ pub struct HumanProApp {
     image_texture: Option<egui::TextureHandle>,
     source_texture: Option<egui::TextureHandle>,
     show_before: bool,
-    image_dimensions: Option<[usize; 2]>,
+    show_mask: bool,
+    mask_texture: Option<egui::TextureHandle>,
+    image_dimensions: Option<[usize; 2]>, 
     rendered_signature: Option<EditState>,
     ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
     ai_pipeline: Option<Arc<PortraitAiPipeline>>,
-    retouch_result: Option<Receiver<(u64, Result<PixelBuffer, String>)>>,
+    retouch_result: Option<Receiver<(u64, Result<(PixelBuffer, Vec<u8>), String>)>>,
     retouch_job_id: u64,
     retouched_pixels: Option<Arc<PixelBuffer>>,
     preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
@@ -146,6 +153,8 @@ impl Default for HumanProApp {
             image_texture: None,
             source_texture: None,
             show_before: false,
+            show_mask: false,
+            mask_texture: None,
             image_dimensions: None,
             rendered_signature: None,
             ai_setup,
@@ -224,6 +233,22 @@ impl HumanProApp {
         }
     }
 
+    fn remove_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(removed) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
+        let was_current = self.image_path.as_ref() == Some(&removed);
+        self.filmstrip.remove(index);
+        self.photo_edits.remove(&removed);
+        self.retouch_status.remove(&removed);
+        self.retouch_cache.remove(&removed);
+        if was_current {
+            self.selected_filmstrip_index = None;
+            if !self.filmstrip.is_empty() { self.select_filmstrip_photo(ctx, index.min(self.filmstrip.len() - 1)); }
+        } else if let Some(selected) = self.selected_filmstrip_index && selected > index {
+            self.selected_filmstrip_index = Some(selected - 1);
+        }
+        self.status = format!("Removed from filmstrip · {} photos", self.filmstrip.len());
+    }
+
     fn select_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
         let Some(path) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
         if let Some(current_path) = self.image_path.as_ref() {
@@ -238,6 +263,8 @@ impl HumanProApp {
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
                 self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &decoded.pixels.data), egui::TextureOptions::LINEAR));
                 self.show_before = false;
+                self.show_mask = false;
+                self.mask_texture = None;
                 self.show_mask = false;
                 self.mask_texture = None;
                 self.source_pixels = Some(Arc::new(decoded.pixels));
@@ -524,7 +551,12 @@ impl eframe::App for HumanProApp {
                                 if let Some(path) = self.image_path.as_ref() {
                                     self.retouch_cache.insert(path.clone(), Arc::clone(&pixels));
                                 }
-                                self.retouched_pixels = Some(pixels);
+                                let (retouched, mask) = pixels;
+                                self.retouched_pixels = Some(Arc::new(retouched));
+                                let [mask_width, mask_height] = self.image_dimensions.unwrap_or([1, 1]);
+                                let mask_rgb: Vec<u8> = mask.iter().flat_map(|value| [*value, *value, *value]).collect();
+                                self.mask_texture = Some(ctx.load_texture("humanpro-mask", egui::ColorImage::from_rgb([mask_width, mask_height], &mask_rgb), egui::TextureOptions::LINEAR));
+                                self.show_mask = false;
                                 if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Complete); }
                                 self.rendered_signature = None;
                                 self.refresh_preview(ctx);
@@ -558,6 +590,10 @@ impl eframe::App for HumanProApp {
                     let label = if self.show_before { "Show after" } else { "Show before" };
                     if ui.button(label).clicked() { self.show_before = !self.show_before; }
                 }
+                if self.mask_texture.is_some() {
+                    let label = if self.show_mask { "Скрыть маску" } else { "Показать маску" };
+                    if ui.button(label).clicked() { self.show_mask = !self.show_mask; }
+                }
                 let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
                 if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
                     if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
@@ -573,13 +609,16 @@ impl eframe::App for HumanProApp {
                                 }
                                 let mut bgr = source.data.clone();
                                 for pixel in bgr.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
-                                let output_bgr = pipeline.retouch(
-                                    &bgr, &source.data, source.width, source.height, 0.75,
+                                let (mask, boxes) = pipeline.build_skin_mask(&source.data, source.width, source.height)
+                                    .map_err(|error| error.to_string())?;
+                                let output_bgr = pipeline.retouch_with_mask(
+                                    &bgr, &mask, &boxes, source.width, source.height, 0.75,
                                 ).map_err(|error| error.to_string())?;
                                 let mut output_rgb = output_bgr;
                                 for pixel in output_rgb.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
-                                PixelBuffer::new(source.width, source.height, 3, output_rgb)
-                                    .map_err(|error| error.to_string())
+                                let pixels = PixelBuffer::new(source.width, source.height, 3, output_rgb)
+                                    .map_err(|error| error.to_string())?;
+                                Ok((pixels, mask))
                             })();
                             let _ = sender.send((job_id, result));
                         });
@@ -636,6 +675,7 @@ impl eframe::App for HumanProApp {
                 egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let mut clicked = None;
+                        let mut removed = None;
                         for (index, item) in self.filmstrip.iter().enumerate() {
                             let selected = self.selected_filmstrip_index == Some(index);
                             ui.vertical(|ui| {
@@ -645,6 +685,9 @@ impl eframe::App for HumanProApp {
                                 let thumb_rect = egui::Rect::from_center_size(thumb_box.rect.center(), thumb_size);
                                 ui.painter().image(item.thumbnail.id(), thumb_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                                 if thumb_box.clicked() { clicked = Some(index); }
+                                let close_rect = egui::Rect::from_min_size(thumb_box.rect.right_top() + egui::vec2(-23.0, 1.0), egui::vec2(22.0, 22.0));
+                                let close = ui.put(close_rect, egui::Button::new("×").fill(egui::Color32::from_rgba_unmultiplied(25, 25, 25, 220)));
+                                if close.clicked() { removed = Some(index); clicked = None; }
                                 let bar_rect = egui::Rect::from_min_max(egui::pos2(thumb_box.rect.left() + 2.0, thumb_box.rect.bottom() - 4.0), egui::pos2(thumb_box.rect.right() - 2.0, thumb_box.rect.bottom() - 1.0));
                                 ui.painter().rect_filled(bar_rect, 1.0, egui::Color32::from_gray(55));
                                 if let Some(state) = self.retouch_status.get(&item.path) {
@@ -666,7 +709,8 @@ impl eframe::App for HumanProApp {
                             });
                             ui.add_space(6.0);
                         }
-                        if let Some(index) = clicked { self.select_filmstrip_photo(ctx, index); }
+                        if let Some(index) = removed { self.remove_filmstrip_photo(ctx, index); }
+                        else if let Some(index) = clicked { self.select_filmstrip_photo(ctx, index); }
                     });
                 });
             }
@@ -674,7 +718,7 @@ impl eframe::App for HumanProApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
             .show(ctx, |ui| {
-                let texture = if self.show_before { self.source_texture.as_ref() } else { self.image_texture.as_ref() };
+                let texture = if self.show_mask { self.mask_texture.as_ref() } else if self.show_before { self.source_texture.as_ref() } else { self.image_texture.as_ref() };
                 let Some(texture) = texture else {
                     ui.centered_and_justified(|ui| ui.vertical_centered(|ui| {
                         ui.heading("HumanPro");
