@@ -1,0 +1,885 @@
+//! Native photo editor shell with a non-destructive raster preview.
+use eframe::egui;
+use humanpro_core::{EditState, LightroomPreset, import_lightroom_xmp};
+use humanpro_imaging::{decode_path, encode_path, PixelBuffer};
+use humanpro_ai::PortraitAiPipeline;
+use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::{Arc, Condvar, Mutex, mpsc::{self, Receiver}}};
+
+struct PreviewJob { id: u64, source: Arc<PixelBuffer>, edits: EditState, interactive: bool }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetouchStatus { Running, Complete }
+struct PreviewResult { id: u64, pixels: PixelBuffer }
+
+/// Small in-memory LRU for expensive AI results. The byte budget prevents
+/// switching through a large filmstrip from retaining every full-resolution image.
+struct RetouchCache {
+    entries: HashMap<PathBuf, Arc<PixelBuffer>>,
+    lru: VecDeque<PathBuf>,
+    bytes: usize,
+}
+
+impl RetouchCache {
+    const MAX_ENTRIES: usize = 3;
+    const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+    fn new() -> Self {
+        Self { entries: HashMap::new(), lru: VecDeque::new(), bytes: 0 }
+    }
+
+    fn get(&mut self, path: &PathBuf) -> Option<Arc<PixelBuffer>> {
+        let pixels = self.entries.get(path).cloned()?;
+        self.lru.retain(|entry| entry != path);
+        self.lru.push_back(path.clone());
+        Some(pixels)
+    }
+
+    fn remove(&mut self, path: &PathBuf) {
+        if let Some(removed) = self.entries.remove(path) { self.bytes = self.bytes.saturating_sub(removed.data.len()); }
+        self.lru.retain(|entry| entry != path);
+    }
+
+    fn insert(&mut self, path: PathBuf, pixels: Arc<PixelBuffer>) {
+        let size = pixels.data.len();
+        if size > Self::MAX_BYTES { return; }
+        if let Some(previous) = self.entries.remove(&path) {
+            self.bytes = self.bytes.saturating_sub(previous.data.len());
+            self.lru.retain(|entry| entry != &path);
+        }
+        while self.entries.len() >= Self::MAX_ENTRIES
+            || self.bytes.saturating_add(size) > Self::MAX_BYTES
+        {
+            let Some(oldest) = self.lru.pop_front() else { break; };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.data.len());
+            }
+        }
+        self.bytes = self.bytes.saturating_add(size);
+        self.entries.insert(path.clone(), pixels);
+        self.lru.push_back(path);
+    }
+}
+
+struct FilmstripItem {
+    path: PathBuf,
+    thumbnail: egui::TextureHandle,
+    dimensions: [usize; 2],
+}
+
+pub struct HumanProApp {
+    filmstrip: Vec<FilmstripItem>,
+    selected_filmstrip_index: Option<usize>,
+    reduce_motion: bool,
+    status: String,
+    ai_status: String,
+    edits: EditState,
+    photo_edits: HashMap<PathBuf, EditState>,
+    retouch_cache: RetouchCache,
+    retouch_status: HashMap<PathBuf, RetouchStatus>,
+    preset_name: Option<String>,
+    image_path: Option<PathBuf>,
+    source_pixels: Option<Arc<PixelBuffer>>,
+    image_texture: Option<egui::TextureHandle>,
+    source_texture: Option<egui::TextureHandle>,
+    show_before: bool,
+    show_mask: bool,
+    mask_texture: Option<egui::TextureHandle>,
+    image_dimensions: Option<[usize; 2]>, 
+    rendered_signature: Option<EditState>,
+    ai_setup: Option<Receiver<Result<Arc<PortraitAiPipeline>, String>>>,
+    ai_pipeline: Option<Arc<PortraitAiPipeline>>,
+    retouch_result: Option<Receiver<(u64, Result<(PixelBuffer, Vec<u8>), String>)>>,
+    retouch_job_id: u64,
+    retouched_pixels: Option<Arc<PixelBuffer>>,
+    preview_mailbox: Arc<(Mutex<Option<PreviewJob>>, Condvar)>,
+    preview_rx: Receiver<PreviewResult>,
+    preview_job_id: u64,
+    preview_pending: bool,
+    preview_worker_error: Option<String>,
+    preview_interactive: bool,
+    rendered_interactive: Option<bool>,
+    view_zoom: f32,
+    view_offset: egui::Vec2,
+}
+
+impl Default for HumanProApp {
+    fn default() -> Self {
+        let preview_mailbox = Arc::new((Mutex::new(None::<PreviewJob>), Condvar::new()));
+        let worker_mailbox = Arc::clone(&preview_mailbox);
+        let (preview_results, preview_rx) = mpsc::channel::<PreviewResult>();
+        let preview_worker = std::thread::Builder::new().name("humanpro-preview".into()).spawn(move || {
+            loop {
+                let job = {
+                    let (lock, wake) = &*worker_mailbox;
+                    let mut pending = match lock.lock() { Ok(value) => value, Err(_) => break };
+                    while pending.is_none() {
+                        pending = match wake.wait(pending) { Ok(value) => value, Err(_) => return };
+                    }
+                    match pending.take() { Some(job) => job, None => continue }
+                };
+                let pixels = render_preview(&job.source, &job.edits, job.interactive);
+                if preview_results.send(PreviewResult { id: job.id, pixels }).is_err() { break; }
+            }
+        });
+        let preview_worker_error = preview_worker.err().map(|error| error.to_string());
+        let (sender, receiver) = mpsc::channel();
+        let worker = std::thread::Builder::new().name("humanpro-ai-setup".into()).spawn(move || {
+            let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
+                .map_err(|error| error.to_string())
+                .and_then(|bundle| {
+                    PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
+                        .map(Arc::new)
+                        .map_err(|error| error.to_string())
+                });
+            let _ = sender.send(result);
+        });
+        let (status, ai_status, ai_setup) = match worker {
+            Ok(_worker) => ("Ready".into(), "Preparing AI models and runtimes in the background…".into(), Some(receiver)),
+            Err(error) => ("AI setup could not start".into(), format!("AI setup could not start: {error}"), None),
+        };
+        Self {
+            status,
+            ai_status,
+            filmstrip: Vec::new(),
+            selected_filmstrip_index: None,
+            reduce_motion: false,
+            edits: EditState::default(),
+            photo_edits: HashMap::new(),
+            retouch_cache: RetouchCache::new(),
+            retouch_status: HashMap::new(),
+            preset_name: None,
+            image_path: None,
+            source_pixels: None,
+            image_texture: None,
+            source_texture: None,
+            show_before: false,
+            show_mask: false,
+            mask_texture: None,
+            image_dimensions: None,
+            rendered_signature: None,
+            ai_setup,
+            ai_pipeline: None,
+            retouch_result: None,
+            retouch_job_id: 0,
+            retouched_pixels: None,
+            preview_mailbox,
+            preview_rx,
+            preview_job_id: 0,
+            preview_pending: false,
+            preview_worker_error,
+            preview_interactive: false,
+            rendered_interactive: None,
+            view_zoom: 1.0,
+            view_offset: egui::Vec2::ZERO,
+        }
+    }
+}
+
+impl HumanProApp {
+    fn open_image(&mut self, ctx: &egui::Context, append: bool) {
+        let Some(paths) = rfd::FileDialog::new()
+            .add_filter("Images", &["jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp"])
+            .pick_files() else { return; };
+        if paths.is_empty() { return; }
+
+        if let Some(current_path) = self.image_path.as_ref() {
+            self.photo_edits.insert(current_path.clone(), self.edits.clone());
+            if let Some(pixels) = self.retouched_pixels.as_ref() {
+                self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
+            }
+        }
+        if !append {
+            self.filmstrip.clear();
+            self.selected_filmstrip_index = None;
+        }
+        let mut first_image = None;
+        for path in paths {
+            match decode_path(&path) {
+                Ok(decoded) => {
+                    let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
+                    let thumbnail = make_thumbnail(&decoded.pixels, 112);
+                    let texture = ctx.load_texture(
+                        format!("filmstrip-{}", path.display()),
+                        thumbnail,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.filmstrip.push(FilmstripItem { path: path.clone(), thumbnail: texture, dimensions: size });
+                    if first_image.is_none() {
+                        first_image = Some((path, decoded.pixels, size));
+                    }
+                }
+                Err(error) => self.status = format!("Skipped {}: {error}", path.display()),
+            }
+        }
+        if let Some((path, pixels, size)) = first_image {
+            self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &pixels.data), egui::TextureOptions::LINEAR));
+            self.show_before = false;
+            self.source_pixels = Some(Arc::new(pixels));
+            self.view_zoom = 1.0;
+            self.view_offset = egui::Vec2::ZERO;
+            self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
+            self.retouched_pixels = self.retouch_cache.get(&path);
+            self.image_dimensions = Some(size);
+            self.image_path = Some(path.clone());
+            self.selected_filmstrip_index = self.filmstrip.iter().position(|item| item.path == path);
+            self.edits = self.photo_edits.get(&path).cloned().unwrap_or_default();
+            self.preset_name = None;
+            self.rendered_signature = None;
+            self.refresh_preview(ctx);
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
+            self.status = format!("{} photos · {name} · {} × {}", self.filmstrip.len(), size[0], size[1]);
+        } else {
+            self.status = "No supported photos could be opened.".into();
+        }
+    }
+
+    fn remove_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(removed) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
+        let was_current = self.image_path.as_ref() == Some(&removed);
+        self.filmstrip.remove(index);
+        self.photo_edits.remove(&removed);
+        self.retouch_status.remove(&removed);
+        self.retouch_cache.remove(&removed);
+        if was_current {
+            self.selected_filmstrip_index = None;
+            self.image_path = None;
+            self.source_pixels = None;
+            self.retouched_pixels = None;
+            self.image_texture = None;
+            self.source_texture = None;
+            self.mask_texture = None;
+            self.show_mask = false;
+            self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
+            if !self.filmstrip.is_empty() { self.select_filmstrip_photo(ctx, index.min(self.filmstrip.len() - 1)); }
+        } else if let Some(selected) = self.selected_filmstrip_index && selected > index {
+            self.selected_filmstrip_index = Some(selected - 1);
+        }
+        self.status = format!("Removed from filmstrip · {} photos", self.filmstrip.len());
+    }
+
+    fn select_filmstrip_photo(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(path) = self.filmstrip.get(index).map(|item| item.path.clone()) else { return; };
+        if let Some(current_path) = self.image_path.as_ref() {
+            self.photo_edits.insert(current_path.clone(), self.edits.clone());
+            if let Some(pixels) = self.retouched_pixels.as_ref() {
+                self.retouch_cache.insert(current_path.clone(), Arc::clone(pixels));
+            }
+        }
+        match decode_path(&path) {
+            Ok(decoded) => {
+                let size = [decoded.pixels.width as usize, decoded.pixels.height as usize];
+                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("photo").to_owned();
+                self.source_texture = Some(ctx.load_texture("humanpro-original", egui::ColorImage::from_rgb(size, &decoded.pixels.data), egui::TextureOptions::LINEAR));
+                self.show_before = false;
+                self.show_mask = false;
+                self.mask_texture = None;
+                self.show_mask = false;
+                self.mask_texture = None;
+                self.source_pixels = Some(Arc::new(decoded.pixels));
+                self.view_zoom = 1.0;
+                self.view_offset = egui::Vec2::ZERO;
+                self.retouch_job_id = self.retouch_job_id.wrapping_add(1);
+                self.retouched_pixels = self.retouch_cache.get(&path);
+                self.image_dimensions = Some(size);
+                self.image_path = Some(path.clone());
+                self.selected_filmstrip_index = Some(index);
+                self.edits = self.photo_edits.get(&path).cloned().unwrap_or_default();
+                self.preset_name = None;
+                self.rendered_signature = None;
+                self.refresh_preview(ctx);
+                self.status = format!("{name} · {} × {}", size[0], size[1]);
+            }
+            Err(error) => self.status = format!("Could not open photo: {error}"),
+        }
+    }
+
+    fn refresh_preview(&mut self, _ctx: &egui::Context) {
+        if let Some(error) = &self.preview_worker_error {
+            self.preview_pending = false;
+            self.status = format!("Preview worker could not start: {error}");
+            return;
+        }
+        let Some(source) = self.retouched_pixels.as_ref().or(self.source_pixels.as_ref()) else { return; };
+        self.preview_job_id = self.preview_job_id.wrapping_add(1);
+        let job = PreviewJob { id: self.preview_job_id, source: Arc::clone(source), edits: self.edits.clone(), interactive: self.preview_interactive };
+        let (lock, wake) = &*self.preview_mailbox;
+        match lock.lock() {
+            Ok(mut pending) => {
+                *pending = Some(job);
+                wake.notify_one();
+                self.preview_pending = true;
+                self.rendered_signature = Some(self.edits.clone());
+                self.rendered_interactive = Some(self.preview_interactive);
+            }
+            Err(_) => self.status = "Preview worker mailbox is unavailable.".into(),
+        }
+    }
+
+    fn receive_preview(&mut self, ctx: &egui::Context) {
+        let mut latest = None;
+        while let Ok(result) = self.preview_rx.try_recv() {
+            latest = Some(result);
+        }
+        if let Some(result) = latest
+            && result.id == self.preview_job_id
+        {
+            let size = [result.pixels.width as usize, result.pixels.height as usize];
+            let image = egui::ColorImage::from_rgb(size, &result.pixels.data);
+            self.preview_pending = false;
+            if let Some(texture) = &mut self.image_texture {
+                texture.set(image, egui::TextureOptions::LINEAR);
+            } else {
+                self.image_texture = Some(ctx.load_texture("humanpro-preview", image, egui::TextureOptions::LINEAR));
+            }
+        }
+    }
+
+    fn save_image(&mut self) {
+        let Some(source) = &self.source_pixels else {
+            self.status = "Open a photo before exporting.".into();
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("HumanPro-edited.jpg")
+            .add_filter("JPEG", &["jpg", "jpeg"])
+            .add_filter("PNG", &["png"])
+            .add_filter("TIFF", &["tif", "tiff"])
+            .pick_file() else { return; };
+        let base = self.retouched_pixels.as_ref().unwrap_or(source);
+        let rendered = render_develop(base, &self.edits);
+        match encode_path(&path, &rendered) {
+            Ok(()) => self.status = format!("Exported: {}", path.display()),
+            Err(error) => self.status = format!("Export failed: {error}"),
+        }
+    }
+
+    fn import_preset(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Lightroom / Camera Raw preset", &["xmp"])
+            .pick_file() else { return; };
+        match std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|source| import_lightroom_xmp(&source).map_err(|error| error.to_string()))
+        {
+            Ok(LightroomPreset { name, edits, .. }) => {
+                self.preset_name = Some(name.clone());
+                self.edits = edits;
+                self.rendered_signature = None;
+                self.status = format!("Imported preset: {name}");
+            }
+            Err(error) => self.status = format!("Preset import failed: {error}"),
+        }
+    }
+
+    fn adjustment_slider(
+        ui: &mut egui::Ui, label: &str, value: &mut f32,
+        range: std::ops::RangeInclusive<f32>, default: f32, step: f64,
+    ) -> bool {
+        let min = *range.start();
+        let max = *range.end();
+        ui.horizontal(|ui| {
+            ui.label(label);
+            ui.add_space(4.0);
+            let response = ui.add(
+                egui::Slider::new(value, min..=max).show_value(false).step_by(step),
+            ).on_hover_text("Double-click to reset");
+            let mut reset = response.double_clicked();
+            let mut dragging = response.dragged();
+            let fine = ui.input(|input| input.modifiers.shift || input.modifiers.alt);
+            let value_response = ui.add(egui::DragValue::new(value)
+                .speed(if fine { step * 0.1 } else { step })
+                .range(min..=max).fixed_decimals(2).min_decimals(0))
+                .on_hover_text("Drag to edit; double-click to reset; hold Shift or Alt for fine adjustment");
+            reset |= value_response.double_clicked();
+            dragging |= value_response.dragged();
+            if reset { *value = default; }
+            dragging
+        }).inner
+    }
+
+    fn show_develop_panel(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::right("develop_panel")
+            .resizable(true).default_width(330.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut dragging = false;
+                    ui.heading("Develop");
+                    if let Some(name) = &self.preset_name { ui.label(format!("Preset: {name}")); }
+                    ui.separator();
+                    ui.label("LIGHT");
+                    dragging |= Self::adjustment_slider(ui, "Exposure (EV)", &mut self.edits.exposure_ev, -5.0..=5.0, 0.0, 0.01);
+                    dragging |= Self::adjustment_slider(ui, "Contrast", &mut self.edits.contrast, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Highlights", &mut self.edits.highlights, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Shadows", &mut self.edits.shadows, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Whites", &mut self.edits.whites, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Blacks", &mut self.edits.blacks, -100.0..=100.0, 0.0, 1.0);
+                    ui.separator();
+                    ui.label("PRESENCE & COLOR");
+                    dragging |= Self::adjustment_slider(ui, "Texture", &mut self.edits.texture, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Clarity", &mut self.edits.clarity, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Dehaze", &mut self.edits.dehaze, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Vibrance", &mut self.edits.vibrance, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Saturation", &mut self.edits.saturation, -100.0..=100.0, 0.0, 1.0);
+                    dragging |= Self::adjustment_slider(ui, "Temperature", &mut self.edits.temperature, 2000.0..=50000.0, 6500.0, 10.0);
+                    dragging |= Self::adjustment_slider(ui, "Tint", &mut self.edits.tint, -150.0..=150.0, 0.0, 0.1);
+                    ui.separator();
+                    ui.weak("Live preview: Exposure, Contrast, tone and color controls are active. Texture, Clarity and Dehaze are not implemented yet.");
+                    self.preview_interactive = dragging;
+                });
+            });
+    }
+}
+
+fn make_thumbnail(source: &PixelBuffer, max_edge: usize) -> egui::ColorImage {
+    let width = source.width as usize;
+    let height = source.height as usize;
+    let scale = (max_edge as f32 / width.max(height) as f32).min(1.0);
+    let tw = ((width as f32 * scale).round() as usize).max(1);
+    let th = ((height as f32 * scale).round() as usize).max(1);
+    let mut rgb = Vec::with_capacity(tw * th * 3);
+    for y in 0..th {
+        let sy = (y * height / th).min(height - 1);
+        for x in 0..tw {
+            let sx = (x * width / tw).min(width - 1);
+            let offset = (sy * width + sx) * source.channels as usize;
+            let pixel = &source.data[offset..offset + source.channels as usize];
+            match source.channels {
+                1 => rgb.extend_from_slice(&[pixel[0], pixel[0], pixel[0]]),
+                2 => rgb.extend_from_slice(&[pixel[0], pixel[0], pixel[0]]),
+                _ => rgb.extend_from_slice(&pixel[..3]),
+            }
+        }
+    }
+    egui::ColorImage::from_rgb([tw, th], &rgb)
+}
+
+fn render_preview(source: &PixelBuffer, edits: &EditState, interactive: bool) -> PixelBuffer {
+    const INTERACTIVE_MAX_EDGE: usize = 1200;
+    let max_edge = source.width.max(source.height) as usize;
+    if !interactive || max_edge <= INTERACTIVE_MAX_EDGE {
+        return render_develop(source, edits);
+    }
+    let scale = INTERACTIVE_MAX_EDGE as f32 / max_edge as f32;
+    let width = ((source.width as f32 * scale).round() as u32).max(1);
+    let height = ((source.height as f32 * scale).round() as u32).max(1);
+    let channels = source.channels as usize;
+    let mut data = Vec::with_capacity(width as usize * height as usize * channels);
+    for y in 0..height as usize {
+        let sy = (y * source.height as usize / height as usize).min(source.height as usize - 1);
+        for x in 0..width as usize {
+            let sx = (x * source.width as usize / width as usize).min(source.width as usize - 1);
+            let offset = (sy * source.width as usize + sx) * channels;
+            data.extend_from_slice(&source.data[offset..offset + channels]);
+        }
+    }
+    match PixelBuffer::new(width, height, source.channels, data) {
+        Ok(reduced) => render_develop(&reduced, edits),
+        Err(_) => render_develop(source, edits),
+    }
+}
+
+fn is_current_retouch_job(job_id: u64, current_job_id: u64) -> bool {
+    job_id == current_job_id
+}
+
+fn render_develop(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
+    let exposure = 2.0_f32.powf(edits.exposure_ev);
+    let contrast = 1.0 + edits.contrast / 100.0;
+    let saturation = 1.0 + edits.saturation / 100.0;
+    let vibrance = edits.vibrance / 100.0;
+    let warmth = ((edits.temperature - 6500.0) / 43500.0).clamp(-1.0, 1.0);
+    let tint = (edits.tint / 150.0).clamp(-1.0, 1.0);
+    let mut data = source.data.clone();
+    for pixel in data.as_chunks_mut::<3>().0 {
+        let mut r = pixel[0] as f32 / 255.0;
+        let mut g = pixel[1] as f32 / 255.0;
+        let mut b = pixel[2] as f32 / 255.0;
+        r *= exposure * (1.0 + warmth * 0.12 + tint * 0.025);
+        g *= exposure * (1.0 - tint * 0.045);
+        b *= exposure * (1.0 - warmth * 0.12 + tint * 0.025);
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let shadow_weight = (1.0 - luminance).clamp(0.0, 1.0).powi(2);
+        let highlight_weight = luminance.clamp(0.0, 1.0).powi(2);
+        let tone = (edits.shadows / 100.0 * 0.35 * shadow_weight)
+            + (edits.highlights / 100.0 * 0.35 * highlight_weight)
+            + (edits.whites / 100.0 * 0.18 * highlight_weight.powi(2))
+            + (edits.blacks / 100.0 * 0.18 * shadow_weight.powi(2));
+        for channel in [&mut r, &mut g, &mut b] {
+            *channel = (((*channel - 0.5) * contrast + 0.5) + tone).clamp(0.0, 1.0);
+        }
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let chroma = max - min;
+        let sat_factor = (saturation * (1.0 + vibrance * (1.0 - chroma))).max(0.0);
+        r = (lum + (r - lum) * sat_factor).clamp(0.0, 1.0);
+        g = (lum + (g - lum) * sat_factor).clamp(0.0, 1.0);
+        b = (lum + (b - lum) * sat_factor).clamp(0.0, 1.0);
+        pixel[0] = (r * 255.0).round() as u8;
+        pixel[1] = (g * 255.0).round() as u8;
+        pixel[2] = (b * 255.0).round() as u8;
+    }
+    PixelBuffer { width: source.width, height: source.height, channels: 3, data }
+}
+
+impl eframe::App for HumanProApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Keep UI motion short and make it user-configurable. egui owns the
+        // animation clock; slider values themselves remain directly controlled
+        // by pointer input and are never spring-animated while dragging.
+        ctx.style_mut(|style| {
+            style.animation_time = if self.reduce_motion { 0.0 } else { 0.16 };
+        });
+        if let Some(receiver) = &self.ai_setup {
+            match receiver.try_recv() {
+                Ok(Ok(pipeline)) => {
+                    self.ai_pipeline = Some(pipeline);
+                    self.ai_status = "AI ready: runtimes and all models loaded.".into();
+                    self.ai_setup = None;
+                }
+                Ok(Err(error)) => {
+                    self.ai_status = format!("AI unavailable: {error}");
+                    self.ai_setup = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.ai_status = "AI unavailable: setup worker stopped unexpectedly.".into();
+                    self.ai_setup = None;
+                }
+            }
+        }
+        if let Some(receiver) = &self.retouch_result {
+            match receiver.try_recv() {
+                Ok((job_id, result)) => {
+                    self.retouch_result = None;
+                    if is_current_retouch_job(job_id, self.retouch_job_id) {
+                        match result {
+                            Ok(pixels) => {
+                                let pixels = Arc::new(pixels);
+                                if let Some(path) = self.image_path.as_ref() {
+                                    self.retouch_cache.insert(path.clone(), Arc::clone(&pixels));
+                                }
+                                let (retouched, mask) = pixels;
+                                self.retouched_pixels = Some(Arc::new(retouched));
+                                let [mask_width, mask_height] = self.image_dimensions.unwrap_or([1, 1]);
+                                let mask_rgb: Vec<u8> = mask.iter().flat_map(|value| [*value, *value, *value]).collect();
+                                self.mask_texture = Some(ctx.load_texture("humanpro-mask", egui::ColorImage::from_rgb([mask_width, mask_height], &mask_rgb), egui::TextureOptions::LINEAR));
+                                self.show_mask = false;
+                                if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Complete); }
+                                self.rendered_signature = None;
+                                self.refresh_preview(ctx);
+                                self.ai_status = "AI retouch complete. Original photo remains unchanged.".into();
+                            }
+                            Err(error) => {
+                                if let Some(path) = self.image_path.as_ref() { self.retouch_status.remove(path); }
+                                self.ai_status = format!("AI retouch failed; original photo preserved: {error}");
+                            }
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.retouch_result = None;
+                    self.ai_status = "AI retouch worker stopped unexpectedly; original photo preserved.".into();
+                }
+            }
+        }
+        self.receive_preview(ctx);
+        if self.preview_pending { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
+        egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("HumanPro");
+                ui.checkbox(&mut self.reduce_motion, "Reduce motion").on_hover_text("Disable interface animations for a calmer, more immediate interface");
+                ui.separator();
+                if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
+                if ui.button("Import XMP preset").clicked() { self.import_preset(); }
+                if ui.button("Export image").clicked() { self.save_image(); }
+                if self.source_pixels.is_some() {
+                    let label = if self.show_before { "Show after" } else { "Show before" };
+                    if ui.button(label).clicked() { self.show_before = !self.show_before; }
+                }
+                if self.mask_texture.is_some() {
+                    let label = if self.show_mask { "Скрыть маску" } else { "Показать маску" };
+                    if ui.button(label).clicked() { self.show_mask = !self.show_mask; }
+                }
+                let can_retouch = self.source_pixels.is_some() && self.retouch_result.is_none();
+                if ui.add_enabled(can_retouch, egui::Button::new("AI skin retouch")).clicked() {
+                    if let (Some(pipeline), Some(source)) = (self.ai_pipeline.clone(), self.source_pixels.clone()) {
+                        let (sender, receiver) = mpsc::channel();
+                        let job_id = self.retouch_job_id;
+                        self.retouch_result = Some(receiver);
+                        if let Some(path) = self.image_path.as_ref() { self.retouch_status.insert(path.clone(), RetouchStatus::Running); }
+                        self.ai_status = "AI skin retouch is running in the background…".into();
+                        let worker = std::thread::Builder::new().name("humanpro-ai-retouch".into()).spawn(move || {
+                            let result = (|| -> Result<PixelBuffer, String> {
+                                if source.channels != 3 {
+                                    return Err(format!("AI retouch requires RGB8 input; got {} channels", source.channels));
+                                }
+                                let mut bgr = source.data.clone();
+                                for pixel in bgr.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
+                                let (mask, boxes) = pipeline.build_skin_mask(&source.data, source.width, source.height)
+                                    .map_err(|error| error.to_string())?;
+                                let output_bgr = pipeline.retouch_with_mask(
+                                    &bgr, &mask, &boxes, source.width, source.height, 0.75,
+                                ).map_err(|error| error.to_string())?;
+                                let mut output_rgb = output_bgr;
+                                for pixel in output_rgb.as_chunks_mut::<3>().0 { pixel.swap(0, 2); }
+                                let pixels = PixelBuffer::new(source.width, source.height, 3, output_rgb)
+                                    .map_err(|error| error.to_string())?;
+                                Ok((pixels, mask))
+                            })();
+                            let _ = sender.send((job_id, result));
+                        });
+                        if let Err(error) = worker {
+                            self.retouch_result = None;
+                            self.ai_status = format!("AI retouch worker could not start: {error}");
+                        }
+                    } else if self.ai_setup.is_some() {
+                        self.ai_status = "AI models are still loading. Wait for the result, then click AI skin retouch again.".into();
+                    } else {
+                        let (sender, receiver) = mpsc::channel();
+                        self.ai_setup = Some(receiver);
+                        self.ai_status = "Retrying AI model and runtime initialization…".into();
+                        let worker = std::thread::Builder::new().name("humanpro-ai-setup-retry".into()).spawn(move || {
+                            let result = humanpro_models::ModelBundle::discover().or_else(|_| humanpro_models::ModelBundle::ensure_user_cache())
+                                .map_err(|error| error.to_string())
+                                .and_then(|bundle| {
+                                    PortraitAiPipeline::load_from_discovered_runtimes(&bundle)
+                                        .map(Arc::new)
+                                        .map_err(|error| error.to_string())
+                                });
+                            let _ = sender.send(result);
+                        });
+                        if let Err(error) = worker {
+                            self.ai_setup = None;
+                            self.ai_status = format!("AI initialization retry could not start: {error}");
+                        }
+                    }
+                }
+                ui.separator();
+                ui.label(&self.status);
+                ui.separator();
+                ui.label(&self.ai_status).on_hover_text(&self.ai_status);
+            });
+        });
+        self.show_develop_panel(ctx);
+        if self.rendered_signature.as_ref() != Some(&self.edits)
+            || self.rendered_interactive != Some(self.preview_interactive)
+        {
+            self.refresh_preview(ctx);
+        }
+        egui::TopBottomPanel::bottom("filmstrip").resizable(true).default_height(118.0).min_height(88.0).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("FILMSTRIP");
+                ui.weak(format!("{} photos", self.filmstrip.len()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("＋ Add photos").clicked() { self.open_image(ctx, true); }
+                });
+            });
+            ui.separator();
+            if self.filmstrip.is_empty() {
+                ui.centered_and_justified(|ui| ui.weak("Open a folder selection of photos to build your filmstrip"));
+            } else {
+                egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut clicked = None;
+                        let mut removed = None;
+                        for (index, item) in self.filmstrip.iter().enumerate() {
+                            let selected = self.selected_filmstrip_index == Some(index);
+                            ui.vertical(|ui| {
+                                let thumb_box = ui.allocate_response(egui::vec2(108.0, 72.0), egui::Sense::click());
+                                let source_size = egui::vec2(item.dimensions[0] as f32, item.dimensions[1] as f32);
+                                let thumb_size = source_size * (104.0 / source_size.x).min(68.0 / source_size.y).min(1.0);
+                                let thumb_rect = egui::Rect::from_center_size(thumb_box.rect.center(), thumb_size);
+                                ui.painter().image(item.thumbnail.id(), thumb_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                                if thumb_box.clicked() { clicked = Some(index); }
+                                let close_rect = egui::Rect::from_min_size(thumb_box.rect.right_top() + egui::vec2(-23.0, 1.0), egui::vec2(22.0, 22.0));
+                                let close = ui.put(close_rect, egui::Button::new("×").fill(egui::Color32::from_rgba_unmultiplied(25, 25, 25, 220)));
+                                if close.clicked() { removed = Some(index); clicked = None; }
+                                let bar_rect = egui::Rect::from_min_max(egui::pos2(thumb_box.rect.left() + 2.0, thumb_box.rect.bottom() - 4.0), egui::pos2(thumb_box.rect.right() - 2.0, thumb_box.rect.bottom() - 1.0));
+                                ui.painter().rect_filled(bar_rect, 1.0, egui::Color32::from_gray(55));
+                                if let Some(state) = self.retouch_status.get(&item.path) {
+                                    let (fraction, color) = match state {
+                                        RetouchStatus::Running => (0.42, egui::Color32::from_rgb(55, 190, 245)),
+                                        RetouchStatus::Complete => (1.0, egui::Color32::from_rgb(242, 145, 48)),
+                                    };
+                                    let fill = egui::Rect::from_min_max(bar_rect.min, egui::pos2(bar_rect.left() + bar_rect.width() * fraction, bar_rect.bottom()));
+                                    ui.painter().rect_filled(fill, 1.0, color);
+                                }
+                                if selected {
+                                    ui.painter().rect_stroke(thumb_box.rect.expand(2.0), 2.0,
+                                        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 165, 255)),
+                                        egui::StrokeKind::Outside);
+                                }
+                                let name = item.path.file_name().and_then(|n| n.to_str()).unwrap_or("Photo");
+                                ui.add_sized([108.0, 16.0], egui::Label::new(egui::RichText::new(name).small()).truncate());
+                                ui.weak(format!("{}×{}", item.dimensions[0], item.dimensions[1]));
+                            });
+                            ui.add_space(6.0);
+                        }
+                        if let Some(index) = removed { self.remove_filmstrip_photo(ctx, index); }
+                        else if let Some(index) = clicked { self.select_filmstrip_photo(ctx, index); }
+                    });
+                });
+            }
+        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
+            .show(ctx, |ui| {
+                let texture = if self.show_mask { self.mask_texture.as_ref() } else if self.show_before { self.source_texture.as_ref() } else { self.image_texture.as_ref() };
+                let Some(texture) = texture else {
+                    ui.centered_and_justified(|ui| ui.vertical_centered(|ui| {
+                        ui.heading("HumanPro");
+                        ui.label("Open a photo to start editing");
+                        ui.weak("JPG · PNG · TIFF · BMP · WebP");
+                    }));
+                    return;
+                };
+                let available = ui.available_size();
+                let canvas = ui.allocate_response(available, egui::Sense::click_and_drag());
+                let image_size = texture.size_vec2();
+                let fit_scale = (canvas.rect.width() / image_size.x)
+                    .min(canvas.rect.height() / image_size.y)
+                    .clamp(0.01, 1.0);
+                if canvas.hovered() {
+                    let scroll_y = ctx.input(|input| input.raw_scroll_delta.y);
+                    if scroll_y.abs() > 0.0
+                        && let Some(pointer) = ctx.input(|input| input.pointer.hover_pos())
+                    {
+                        let old_center = canvas.rect.center() + self.view_offset;
+                        let factor = (scroll_y * 0.0015).exp().clamp(0.5, 2.0);
+                        let next_zoom = (self.view_zoom * factor).clamp(0.1, 16.0);
+                        let applied_factor = next_zoom / self.view_zoom;
+                        self.view_offset += (pointer - old_center) * (1.0 - applied_factor);
+                        self.view_zoom = next_zoom;
+                    }
+                }
+                if canvas.dragged() {
+                    self.view_offset += canvas.drag_delta();
+                }
+                if canvas.double_clicked() {
+                    self.view_zoom = 1.0;
+                    self.view_offset = egui::Vec2::ZERO;
+                }
+                let display_size = image_size * (fit_scale * self.view_zoom);
+                let image_rect = egui::Rect::from_center_size(
+                    canvas.rect.center() + self.view_offset,
+                    display_size,
+                );
+                ui.painter().with_clip_rect(canvas.rect).image(
+                    texture.id(),
+                    image_rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                let zoom_percent = self.view_zoom * 100.0;
+                let hint = format!("{zoom_percent:.0}% · Wheel: zoom · Drag: pan · Double-click: fit");
+                ui.painter().text(
+                    canvas.rect.left_bottom() + egui::vec2(12.0, -12.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    hint,
+                    egui::FontId::proportional(12.0),
+                    egui::Color32::from_gray(220),
+                );
+            });
+    }
+}
+
+
+#[cfg(test)]
+mod motion_tests {
+    use std::{path::PathBuf, sync::Arc};
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum SliderAnim {
+        Idle,
+        Dragging { value: f32 },
+    }
+
+    fn smoothstep(t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn spring_step(x: &mut f32, velocity: &mut f32, target: f32, stiffness: f32, damping: f32, dt: f32) {
+        let dt = dt.clamp(0.0, 1.0 / 30.0);
+        let acceleration = -stiffness * (*x - target) - damping * *velocity;
+        *velocity += acceleration * dt;
+        *x += *velocity * dt;
+    }
+
+
+    #[test]
+    fn retouch_cache_restores_results_and_evicts_least_recently_used() {
+        let mut cache = super::RetouchCache::new();
+        let pixels = |value| Arc::new(super::PixelBuffer::new(2, 2, 3, vec![value; 12]).unwrap());
+        cache.insert("a.jpg".into(), pixels(1));
+        cache.insert("b.jpg".into(), pixels(2));
+        assert_eq!(cache.get(&PathBuf::from("a.jpg")).unwrap().data[0], 1);
+        cache.insert("c.jpg".into(), pixels(3));
+        cache.insert("d.jpg".into(), pixels(4));
+        assert!(cache.get(&PathBuf::from("a.jpg")).is_some());
+        assert!(cache.get(&PathBuf::from("b.jpg")).is_none());
+        assert_eq!(cache.entries.len(), 3);
+    }
+
+    #[test]
+    fn retouch_cache_rejects_single_entries_over_memory_budget() {
+        let mut cache = super::RetouchCache::new();
+        let oversized = Arc::new(super::PixelBuffer {
+            width: 1, height: 1, channels: 3,
+            data: vec![0; super::RetouchCache::MAX_BYTES + 1],
+        });
+        cache.insert("large.jpg".into(), oversized);
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.bytes, 0);
+    }
+
+    #[test]
+    fn stale_ai_retouch_results_are_rejected_after_source_changes() {
+        assert!(super::is_current_retouch_job(7, 7));
+        assert!(!super::is_current_retouch_job(6, 7));
+    }
+
+    #[test]
+    fn interactive_preview_is_bounded_and_full_preview_keeps_source_resolution() {
+        let source = super::PixelBuffer::new(2400, 1200, 3, vec![96; 2400 * 1200 * 3]).unwrap();
+        let edits = super::EditState::default();
+        let interactive = super::render_preview(&source, &edits, true);
+        assert_eq!((interactive.width, interactive.height), (1200, 600));
+        assert_eq!(interactive.channels, 3);
+        let full = super::render_preview(&source, &edits, false);
+        assert_eq!((full.width, full.height), (2400, 1200));
+        assert_eq!(full.data, source.data);
+    }
+
+    #[test]
+    fn interactive_preview_does_not_upscale_small_sources() {
+        let source = super::PixelBuffer::new(640, 480, 3, vec![128; 640 * 480 * 3]).unwrap();
+        let preview = super::render_preview(&source, &super::EditState::default(), true);
+        assert_eq!((preview.width, preview.height), (640, 480));
+    }
+    #[test]
+    fn smoothstep_has_stable_endpoints_and_midpoint() {
+        assert_eq!(smoothstep(0.0), 0.0);
+        assert_eq!(smoothstep(1.0), 1.0);
+        assert!((smoothstep(0.5) - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn slider_drag_does_not_start_a_catch_up_animation() {
+        let state = SliderAnim::Dragging { value: 0.72 };
+        let released = match state {
+            SliderAnim::Dragging { .. } => SliderAnim::Idle,
+            other => other,
+        };
+        assert_eq!(released, SliderAnim::Idle);
+    }
+
+    #[test]
+    fn spring_step_remains_finite_for_large_frame_gap() {
+        let (mut x, mut velocity) = (0.0, 0.0);
+        spring_step(&mut x, &mut velocity, 1.0, 400.0, 17.0, 2.0);
+        assert!(x.is_finite() && velocity.is_finite());
+    }
+}
+

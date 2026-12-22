@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from humanpro.abpn import ABPNRetouchEngine
+
+
+class _FakeInterpreter:
+    def __init__(self, input_shape, output_shape, value):
+        self.input_shape = np.array(input_shape, dtype=np.int32)
+        self.output_shape = np.array(output_shape, dtype=np.int32)
+        self.value = value
+        self.input = None
+
+    def allocate_tensors(self):
+        pass
+
+    def get_input_details(self):
+        return [{"shape": self.input_shape, "dtype": np.float32, "index": 0}]
+
+    def get_output_details(self):
+        return [{"shape": self.output_shape, "dtype": np.float32, "index": 1}]
+
+    def set_tensor(self, _index, value):
+        self.input = value
+
+    def invoke(self):
+        assert self.input is not None
+        assert np.isfinite(self.input).all()
+
+    def get_tensor(self, _index):
+        return np.full(self.output_shape, self.value, dtype=np.float32)
+
+
+def _engine(smooth=0.8, blemish=0.0):
+    return ABPNRetouchEngine(
+        smooth_interpreter=_FakeInterpreter((1,512,512,3),(1,512,512,3),smooth),
+        blemish_interpreter=_FakeInterpreter((1,768,768,3),(1,768,768,1),blemish),
+    )
+
+
+def test_abpn_preserves_pixels_outside_existing_skin_mask():
+    engine = _engine()
+    image = np.full((180,180,3), 80, dtype=np.uint8)
+    mask = np.zeros((180,180), dtype=np.uint8)
+    mask[40:140,40:140] = 255
+    result = engine.retouch(image,mask,[(45,35,135,145)],strength=1.0)
+    assert result.shape == image.shape and result.dtype == np.uint8
+    assert np.array_equal(result[0:25,0:25], image[0:25,0:25])
+    assert np.any(result[65:115,65:115] != image[65:115,65:115])
+
+
+def test_abpn_strength_zero_is_noop_without_model_invocation():
+    engine = _engine()
+    image = np.full((90,100,3), 93, dtype=np.uint8)
+    result = engine.retouch(image,np.full(image.shape[:2],255,np.uint8),
+                            [(10,10,80,80)],strength=0)
+    assert np.array_equal(result,image)
+
+
+def test_abpn_uses_neural_blemish_map_and_reports_progress():
+    engine = _engine(blemish=0.6)
+    image = np.full((160,160,3), 100, dtype=np.uint8)
+    mask = np.full(image.shape[:2],255,dtype=np.uint8)
+    progress=[]
+    result=engine.retouch(image,mask,[(20,20,140,140)],strength=0.7,
+                          progress=lambda done,total: progress.append((done,total)))
+    assert result.shape == image.shape
+    assert progress == [(1,1)]
+
+
+def test_abpn_rejects_unexpected_tensor_shape():
+    bad = _FakeInterpreter((1,256,256,3),(1,512,512,3),0.5)
+    good = _FakeInterpreter((1,768,768,3),(1,768,768,1),0.0)
+    with pytest.raises(RuntimeError,match="несовместимый вход"):
+        ABPNRetouchEngine(smooth_interpreter=bad,blemish_interpreter=good)
