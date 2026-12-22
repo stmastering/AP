@@ -157,7 +157,6 @@ pub struct HumanProApp {
     filmstrip: Vec<FilmstripItem>,
     selected_filmstrip_index: Option<usize>,
     filmstrip_visible: bool,
-    reduce_motion: bool,
     status: String,
     ai_status: String,
     edits: EditState,
@@ -244,7 +243,6 @@ impl Default for HumanProApp {
             filmstrip: Vec::new(),
             selected_filmstrip_index: None,
             filmstrip_visible: true,
-            reduce_motion: false,
             edits: EditState::default(),
             photo_edits: HashMap::new(),
             photo_history: HashMap::new(),
@@ -761,11 +759,14 @@ fn render_color_look(source: &PixelBuffer, edits: &EditState) -> PixelBuffer {
 
 impl eframe::App for HumanProApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Keep UI motion short and make it user-configurable. egui owns the
-        // animation clock; slider values themselves remain directly controlled
-        // by pointer input and are never spring-animated while dragging.
+        // Keep interface animations enabled by default with a short, polished transition.
         ctx.style_mut(|style| {
-            style.animation_time = if self.reduce_motion { 0.0 } else { 0.16 };
+            style.animation_time = 0.16;
+            style.visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(9);
+            style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(9);
+            style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(9);
+            style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(9);
+            style.visuals.widgets.open.corner_radius = egui::CornerRadius::same(9);
         });
 
         // Keep standard editor shortcuts out of text-entry widgets.
@@ -850,7 +851,6 @@ impl eframe::App for HumanProApp {
         egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("HumanPro");
-                ui.checkbox(&mut self.reduce_motion, "Reduce motion").on_hover_text("Disable interface animations for a calmer, more immediate interface");
                 ui.separator();
                 if ui.button("Open photos").clicked() { self.open_image(ctx, true); }
                 if ui.button(if self.filmstrip_visible { "Hide filmstrip" } else { "Show filmstrip" }).clicked() { self.filmstrip_visible = !self.filmstrip_visible; }
@@ -974,8 +974,30 @@ impl eframe::App for HumanProApp {
         {
             self.refresh_preview(ctx);
         }
+        // Compact technical and operation information stays on one line at the bottom.
+        egui::TopBottomPanel::bottom("technical_status").exact_height(25.0).show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(path) = self.image_path.as_ref() {
+                    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo");
+                    ui.label(egui::RichText::new(name).small().strong()).on_hover_text(path.display().to_string());
+                } else {
+                    ui.weak(egui::RichText::new("No photo").small());
+                }
+                if let Some([width, height]) = self.image_dimensions {
+                    ui.weak(egui::RichText::new(format!("{width} × {height} px")).small());
+                }
+                ui.separator();
+                ui.weak(egui::RichText::new(format!("{:.0}%", self.view_zoom * 100.0)).small());
+                ui.weak(egui::RichText::new("Scroll: zoom · Drag: pan · Double-click: fit").small());
+                ui.separator();
+                ui.label(egui::RichText::new(&self.status).small());
+                ui.separator();
+                ui.label(egui::RichText::new(&self.ai_status).small()).on_hover_text(&self.ai_status);
+            });
+        });
         if self.filmstrip_visible {
-        egui::TopBottomPanel::bottom("filmstrip").resizable(true).default_height(118.0).min_height(88.0).show(ctx, |ui| {
+        egui::TopBottomPanel::bottom("filmstrip").resizable(true).default_height(150.0).min_height(88.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.strong("FILMSTRIP");
                 ui.weak(format!("{} photos", self.filmstrip.len()));
@@ -994,9 +1016,12 @@ impl eframe::App for HumanProApp {
                         for (index, item) in self.filmstrip.iter().enumerate() {
                             let selected = self.selected_filmstrip_index == Some(index);
                             ui.vertical(|ui| {
-                                let thumb_box = ui.allocate_response(egui::vec2(108.0, 72.0), egui::Sense::click());
+                                let thumb_height = (ui.available_height() - 6.0).clamp(48.0, 280.0);
                                 let source_size = egui::vec2(item.dimensions[0] as f32, item.dimensions[1] as f32);
-                                let thumb_size = source_size * (104.0 / source_size.x).min(68.0 / source_size.y).min(1.0);
+                                let aspect = (source_size.x / source_size.y).clamp(0.45, 2.2);
+                                let thumb_width = (thumb_height * aspect).clamp(58.0, 360.0);
+                                let thumb_box = ui.allocate_response(egui::vec2(thumb_width, thumb_height), egui::Sense::click());
+                                let thumb_size = source_size * ((thumb_width - 8.0) / source_size.x).min((thumb_height - 8.0) / source_size.y).min(1.0);
                                 let thumb_rect = egui::Rect::from_center_size(thumb_box.rect.center(), thumb_size);
                                 ui.painter().image(item.thumbnail.id(), thumb_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                                 if thumb_box.clicked() { clicked = Some(index); }
@@ -1018,8 +1043,6 @@ impl eframe::App for HumanProApp {
                                         egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 165, 255)),
                                         egui::StrokeKind::Outside);
                                 }
-                                let name = item.path.file_name().and_then(|n| n.to_str()).unwrap_or("Photo");
-                                ui.add_sized([108.0, 16.0], egui::Label::new(egui::RichText::new(name).small()).truncate());
                             });
                             ui.add_space(6.0);
                         }
@@ -1033,28 +1056,6 @@ impl eframe::App for HumanProApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::from_rgb(28, 29, 32)))
             .show(ctx, |ui| {
-                // Keep image metadata and operation feedback in the editor chrome,
-                // never painted over the photograph itself.
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(path) = self.image_path.as_ref() {
-                        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo");
-                        ui.strong(name).on_hover_text(path.display().to_string());
-                    } else {
-                        ui.weak("No photo selected");
-                    }
-                    if let Some([width, height]) = self.image_dimensions {
-                        ui.weak(format!("{width} × {height} px"));
-                    }
-                    ui.separator();
-                    ui.weak(format!("{:.0}%", self.view_zoom * 100.0));
-                    ui.weak("Scroll: zoom · Drag: pan · Double-click: fit");
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(&self.status);
-                    ui.separator();
-                    ui.label(&self.ai_status).on_hover_text(&self.ai_status);
-                });
-                ui.separator();
                 let texture = if self.show_mask { self.mask_texture.as_ref() } else if self.show_before { self.source_texture.as_ref() } else { self.image_texture.as_ref() };
                 let Some(texture) = texture else {
                     ui.centered_and_justified(|ui| ui.vertical_centered(|ui| {
