@@ -217,7 +217,8 @@ pub struct HumanProApp {
     preview_interactive: bool,
     rendered_interactive: Option<bool>,
     view_zoom: f32,
-    view_offset: egui::Vec2,\n    curve_channel: usize,\n    curve_drag_index: Option<usize>,
+    view_offset: egui::Vec2,
+    curve_channel: usize,\n    curve_drag_index: Option<usize>,
 }
 
 impl Default for HumanProApp {
@@ -316,7 +317,8 @@ impl Default for HumanProApp {
             preview_interactive: false,
             rendered_interactive: None,
             view_zoom: 1.0,
-            view_offset: egui::Vec2::ZERO,\n            curve_channel: 0,\n            curve_drag_index: None,
+            view_offset: egui::Vec2::ZERO,
+            curve_channel: 0,\n            curve_drag_index: None,
         }
     }
 }
