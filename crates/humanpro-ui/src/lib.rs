@@ -518,6 +518,7 @@ impl HumanProApp {
 
     fn show_develop_panel(&mut self, ctx: &egui::Context) {
         let edits_before_frame = self.edits.clone();
+        let mut history_navigation = false;
         egui::SidePanel::right("develop_panel")
             .resizable(true).default_width(330.0)
             .show(ctx, |ui| {
@@ -547,7 +548,7 @@ impl HumanProApp {
                     self.preview_interactive = dragging;
                 });
             });
-        if self.preview_interactive {
+        if !history_navigation && self.preview_interactive {
             if self.history_drag_start.is_none() && edits_before_frame != self.edits {
                 self.history_drag_start = Some(edits_before_frame);
             }
@@ -839,6 +840,7 @@ impl eframe::App for HumanProApp {
                     self.edits = self.edit_history.current().clone();
                     self.history_drag_start = None;
                     self.rendered_signature = None;
+                    history_navigation = true;
                 }
                 let can_redo = self.edit_history.can_redo();
                 if ui.add_enabled(can_redo, egui::Button::new("↷ Redo")).clicked()
@@ -847,6 +849,7 @@ impl eframe::App for HumanProApp {
                     self.edits = self.edit_history.current().clone();
                     self.history_drag_start = None;
                     self.rendered_signature = None;
+                    history_navigation = true;
                 }
                 if ui.button("Export image").clicked() { self.save_image(); }
                 if self.source_pixels.is_some() {
