@@ -433,7 +433,12 @@ jobs:
           $webViewData = Join-Path $env:RUNNER_TEMP 'HumanPro-WebView2-DevTools'
           New-Item -ItemType Directory -Path $webViewData -Force | Out-Null
           $env:WEBVIEW2_USER_DATA_FOLDER = $webViewData
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222 --remote-allow-origins=*'
+          # GitHub-hosted Windows runners can execute the host elevated. WebView2
+          # ignores browser flags from environment variables for elevated hosts,
+          # so use the documented per-user policy override for this CI-only run.
+          $webViewPolicyPath = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $webViewPolicyPath -Force | Out-Null
+          New-ItemProperty -Path $webViewPolicyPath -Name '*' -Value '--remote-debugging-port=9222 --remote-allow-origins=*' -PropertyType String -Force | Out-Null
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $deadline = (Get-Date).AddSeconds(35)
@@ -509,8 +514,8 @@ jobs:
           }
           finally {
             if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
-            Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
             Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
+            Remove-Item $webViewPolicyPath -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item $webViewData -Recurse -Force -ErrorAction SilentlyContinue
           }
           Write-Host 'Packaged app starts and renders the React photo workspace in WebView2.'
