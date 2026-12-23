@@ -147,8 +147,27 @@ impl ModelBundle {
                 output.flush().map_err(|e| e.to_string())?;
                 drop(output);
                 verify_asset(&temp, &spec)?;
-                if target.exists() { std::fs::remove_file(&target).map_err(|e| e.to_string())?; }
-                std::fs::rename(&temp, &target).map_err(|e| e.to_string())?;
+                // Preserve the last known-good model until the new file is installed.
+                let backup = directory.join(format!(".{}.{}.backup", spec.filename, std::process::id()));
+                let had_target = target.exists();
+                if had_target {
+                    if backup.exists() { std::fs::remove_file(&backup).map_err(|e| e.to_string())?; }
+                    std::fs::rename(&target, &backup).map_err(|e| e.to_string())?;
+                }
+                if let Err(install_error) = std::fs::rename(&temp, &target) {
+                    if had_target {
+                        if let Err(restore_error) = std::fs::rename(&backup, &target) {
+                            return Err(format!(
+                                "install failed: {install_error}; restoring previous model also failed: {restore_error}; backup retained at {}",
+                                backup.display()
+                            ));
+                        }
+                    }
+                    return Err(install_error.to_string());
+                }
+                if had_target {
+                    let _ = std::fs::remove_file(&backup);
+                }
                 Ok(())
             })();
             if let Err(reason) = result {
