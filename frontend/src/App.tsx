@@ -203,7 +203,7 @@ function ExposureControl({
   onChange: (value: number) => void;
   onCommit: (value: number) => void;
 }) {
-  const formatted = \`\${value > 0 ? "+" : ""}\${value.toFixed(1)} EV\`;
+  const formatted = (value > 0 ? "+" : "") + value.toFixed(1) + " EV";
   return <section className="exposure-control">
     <div className="exposure-heading">
       <label htmlFor="exposure-ev">Экспозиция</label>
