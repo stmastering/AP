@@ -7,7 +7,7 @@ The active desktop application is Tauri 2 + React + TypeScript. The Python/PySid
 Current runtime paths:
 - Tauri frontend invokes `humanpro-desktop` commands over Tauri IPC.
 - `open_image_path` decodes raster images with `humanpro-imaging` and RAW images with `humanpro-raw`.
-- Both inputs are now converted to `LinearPixelBuffer` inside the Tauri image-opening command. The PNG preview is the explicit sRGB8 display boundary.
+- Raster and RAW inputs are decoded into linear sRGB and converted to a documented linear-light Rec.2020 D65 working buffer before entering `DocumentStore`. The PNG preview explicitly converts Rec.2020 back to linear sRGB, then encodes sRGB8 at the display boundary. Bradford XYZ white-point adaptation primitives are available in `humanpro-imaging`; interactive Kelvin/tint integration remains a follow-up.
 - The separate egui editor in `humanpro-ui` owns the richer `EditState`, preview cache, AI-mask/retouch orchestration, and current GPU develop integration.
 - `humanpro-gpu` currently accepts only packed RGB8 `PixelBuffer`; it is not yet the Tauri rendering backend. The linear Tauri decode change does not imply HDR GPU processing is complete.
 - `humanpro-ai`, `humanpro-models`, `humanpro-storage`, and `humanpro-batch` are workspace components; inclusion in the workspace alone does not mean they are wired into the Tauri application lifecycle.
@@ -25,7 +25,7 @@ Do not remove the egui implementation, Python reference, or duplicate runtime de
 ## Migration invariants
 
 - RAW decode must use `RawDecoder::decode_linear`; never route RAW through the legacy RGB8 method before develop.
-- Camera/working/display color spaces must be explicit. `RawOutputProfile::Camera` is not considered implemented until camera primaries and profile behavior are validated.
+- Camera/working/display color spaces must be explicit. The active Tauri document buffer is linear Rec.2020 D65; RAW decoding currently uses Rawler's extended-range linear sRGB output before conversion. `RawOutputProfile::Camera` is not considered implemented until camera primaries and profile behavior are validated. ICC input/output profile management remains pending.
 - Intermediate render stages must not clamp HDR values to 0..1. Clipping/tone mapping belongs at a named output transform.
 - Cache keys include source identity, upstream stage keys, parameters, profile, and implementation/version fingerprints.
 - UI IPC carries document identifiers, parameters, progress, and bounded preview payloads; do not serialize full-resolution float frames as JSON.
