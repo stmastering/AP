@@ -436,13 +436,11 @@ jobs:
           # ignores browser flags from environment variables for elevated hosts,
           # so use the documented per-user policy overrides for this CI-only run.
           # Keep both overrides in policy to avoid mixing env and registry sources.
+          $env:WEBVIEW2_USER_DATA_FOLDER = $webViewData
           $webViewPolicyRoot = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2'
           $webViewArgsPolicyPath = Join-Path $webViewPolicyRoot 'AdditionalBrowserArguments'
-          $webViewDataPolicyPath = Join-Path $webViewPolicyRoot 'UserDataFolder'
           New-Item -Path $webViewArgsPolicyPath -Force | Out-Null
-          New-Item -Path $webViewDataPolicyPath -Force | Out-Null
           New-ItemProperty -Path $webViewArgsPolicyPath -Name '*' -Value '--remote-debugging-port=9222 --remote-allow-origins=*' -PropertyType String -Force | Out-Null
-          New-ItemProperty -Path $webViewDataPolicyPath -Name '*' -Value $webViewData -PropertyType String -Force | Out-Null
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $deadline = (Get-Date).AddSeconds(35)
@@ -518,8 +516,8 @@ jobs:
           }
           finally {
             if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
             Remove-Item $webViewArgsPolicyPath -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item $webViewDataPolicyPath -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item $webViewData -Recurse -Force -ErrorAction SilentlyContinue
           }
           Write-Host 'Packaged app starts and renders the React photo workspace in WebView2.'
