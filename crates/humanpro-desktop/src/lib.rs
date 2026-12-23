@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::Cursor,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -153,6 +153,39 @@ async fn open_image_path(
         .map_err(|error| format!("Image worker failed: {error}"))??;
     response.document_id = documents.insert(pixels)?;
     Ok(response)
+}
+
+#[tauri::command]
+fn ui_smoke_fixture_path() -> Option<String> {
+    // Expose the fixture only to the packaged-app smoke test, never to normal users.
+    if std::env::var_os("HUMANPRO_UI_SMOKE_REPORT").is_none() {
+        return None;
+    }
+    let path = std::env::var_os("HUMANPRO_RAW_TEST_IMAGE")?;
+    let path = PathBuf::from(path);
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn ui_smoke_image_ready(
+    width: u32,
+    height: u32,
+    exposure_ev: f32,
+    preview_changed: bool,
+) -> Result<(), String> {
+    if std::env::var_os("HUMANPRO_UI_SMOKE_REPORT").is_none() {
+        return Err("UI smoke reporting is disabled".into());
+    }
+    if width == 0 || height == 0 || (exposure_ev - 0.5).abs() > 0.001 || !preview_changed {
+        return Err(format!(
+            "RAW preview smoke check failed ({}x{}, exposure={} EV, changed={})",
+            width, height, exposure_ev, preview_changed
+        ));
+    }
+    append_ui_smoke_report(&format!(
+        "ui-image-ready=true\\nimage-width={}\\nimage-height={}\\nexposure-ev={}\\nexposure-preview-changed={}\\n",
+        width, height, exposure_ev, preview_changed
+    ))
 }
 
 #[tauri::command]
@@ -327,6 +360,8 @@ pub fn run() {
             app_info,
             frontend_ready,
             open_image_path,
+            ui_smoke_fixture_path,
+            ui_smoke_image_ready,
             close_image_document,
             render_image_preview
         ])

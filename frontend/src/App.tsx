@@ -51,6 +51,36 @@ function App() {
           width: bounds?.width ?? 0,
           height: bounds?.height ?? 0
         }
+      }).then(async () => {
+        // In CI only, exercise the exact image-open and exposure IPC used by
+        // the visible controls. Normal app launches receive no fixture path.
+        const fixturePath = await invoke<string | null>("ui_smoke_fixture_path");
+        if (!fixturePath) return;
+        const opened = await invoke<OpenImageResponse>("open_image_path", { path: fixturePath });
+        setImage(opened);
+        const exposureEv = 0.5;
+        const rendered = await invoke<PreviewUpdateResponse>("render_image_preview", {
+          documentId: opened.documentId,
+          exposureEv
+        });
+        const previewChanged = rendered.previewDataUrl !== opened.previewDataUrl;
+        setExposureEv(exposureEv);
+        setImage({ ...opened, previewDataUrl: rendered.previewDataUrl });
+        requestAnimationFrame(() => {
+          const preview = document.querySelector<HTMLImageElement>(".photo-preview");
+          if (!preview) {
+            setError("RAW smoke test did not mount the image preview");
+            return;
+          }
+          void preview.decode().then(() => invoke("ui_smoke_image_ready", {
+            width: preview.naturalWidth,
+            height: preview.naturalHeight,
+            exposureEv,
+            previewChanged
+          })).catch((reason) => {
+            setError(reason instanceof Error ? reason.message : String(reason));
+          });
+        });
       }).catch((reason) => {
         setError(reason instanceof Error ? reason.message : String(reason));
       });
