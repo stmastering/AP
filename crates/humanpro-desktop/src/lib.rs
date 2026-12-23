@@ -80,36 +80,42 @@ struct FrontendReadyReport {
     height: f64,
 }
 
+fn write_ui_smoke_report(contents: &str) -> Result<(), String> {
+    if let Some(path) = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT") {
+        std::fs::write(PathBuf::from(path), contents)
+            .map_err(|error| format!("Could not write UI smoke report: {error}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn frontend_ready(
     window: tauri::WebviewWindow,
     report: FrontendReadyReport,
 ) -> Result<(), String> {
-    if !report.shell
-        || !report.inspector
-        || report.width < 900.0
-        || report.height < 600.0
-        || !report.root_text.contains("Библиотека")
-        || !report.root_text.contains("Инспектор")
-        || !report.heading.to_lowercase().contains("фотостудия")
-    {
+    let valid = report.shell
+        && report.inspector
+        && report.width >= 900.0
+        && report.height >= 600.0
+        && report.root_text.contains("Библиотека")
+        && report.root_text.contains("Инспектор")
+        && report.heading.to_lowercase().contains("фотостудия");
+    let diagnostic = format!(
+        "ui-ready={}\nshell={}\ninspector={}\nheading={}\nroot-text={}\nwidth={}\nheight={}\n",
+        valid,
+        report.shell,
+        report.inspector,
+        report.heading,
+        report.root_text.replace('\n', " "),
+        report.width,
+        report.height
+    );
+    write_ui_smoke_report(&diagnostic)?;
+    if !valid {
         return Err(format!(
             "React workspace did not pass readiness checks ({}x{}, shell={}, inspector={})",
             report.width, report.height, report.shell, report.inspector
         ));
-    }
-
-    // CI opts into a machine-readable handshake. Normal desktop launches do
-    // not write files or depend on any browser debugging flags.
-    if let Some(path) = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT") {
-        std::fs::write(
-            PathBuf::from(path),
-            format!(
-                "HumanPro React UI ready\nwidth={}\nheight={}\n",
-                report.width, report.height
-            ),
-        )
-        .map_err(|error| format!("Could not write UI smoke report: {error}"))?;
     }
 
     window
@@ -121,6 +127,9 @@ fn frontend_ready(
 
 #[tauri::command]
 fn app_info() -> AppInfo {
+    // This marker distinguishes a loaded React runtime from a native window
+    // whose WebView never navigated to the bundled frontend.
+    let _ = write_ui_smoke_report("react-mounted=true\nwaiting-for-ui-ready=true\n");
     AppInfo {
         name: "HumanPro",
         version: env!("CARGO_PKG_VERSION"),

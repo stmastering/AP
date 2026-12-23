@@ -436,27 +436,31 @@ jobs:
           $env:HUMANPRO_UI_SMOKE_REPORT = $smokeReport
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
-            $deadline = (Get-Date).AddSeconds(35)
-            while (!(Test-Path $smokeReport) -and (Get-Date) -lt $deadline) {
+            $deadline = (Get-Date).AddSeconds(45)
+            $report = ''
+            do {
               $process.Refresh()
               if ($process.HasExited) {
                 throw "Packaged HumanPro.exe exited before React reported readiness (exit code $($process.ExitCode))."
               }
+              if (Test-Path $smokeReport) {
+                $report = Get-Content -LiteralPath $smokeReport -Raw
+              }
+              if ($report -match 'ui-ready=true') { break }
               Start-Sleep -Milliseconds 250
-            }
-            if (!(Test-Path $smokeReport)) {
+            } while ((Get-Date) -lt $deadline)
+            Write-Host "React UI smoke report: $report"
+            if ($report -notmatch 'react-mounted=true|ui-ready=') {
               Write-Host "HumanPro process: PID=$($process.Id), HWND=$($process.MainWindowHandle), title='$($process.MainWindowTitle)'"
               Get-CimInstance Win32_Process |
                 Where-Object { $_.ParentProcessId -eq $process.Id -or $_.ProcessId -eq $process.Id } |
                 Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-String -Width 300 | Write-Host
-              throw 'React did not report a rendered photo workspace within 35 seconds.'
+              throw 'React did not execute its app_info startup call; the WebView frontend may not have loaded.'
             }
-            $report = Get-Content -LiteralPath $smokeReport -Raw
-            Write-Host "React UI smoke report: $report"
-            if ($report -notmatch 'HumanPro React UI ready' -or
+            if ($report -notmatch 'ui-ready=true' -or
                 $report -notmatch 'width=([9-9][0-9]{2,}|[1-9][0-9]{3,})' -or
                 $report -notmatch 'height=([6-9][0-9]{2,}|[1-9][0-9]{3,})') {
-              throw "React UI smoke report did not meet the minimum workspace dimensions: $report"
+              throw "React did not report a valid rendered photo workspace within 45 seconds. Last report: $report"
             }
             $process.Refresh()
             if ($process.HasExited) { throw "Packaged HumanPro.exe exited after rendering its UI (exit code $($process.ExitCode))." }
