@@ -10,3 +10,4 @@ bytemuck = { version = "1.25", features = ["derive"] }
 humanpro-core = { path = "../humanpro-core" }
 humanpro-imaging = { path = "../humanpro-imaging" }
 wgpu = "27.0.1"
+pollster = "0.4"
