@@ -124,7 +124,7 @@ fn frontend_ready(
         report.width,
         report.height
     );
-    write_ui_smoke_report(&diagnostic)?;
+    append_ui_smoke_report(&diagnostic)?;
     if !valid {
         return Err(format!(
             "React workspace did not pass readiness checks ({}x{}, shell={}, inspector={})",
@@ -143,7 +143,7 @@ fn frontend_ready(
 fn app_info() -> AppInfo {
     // This marker distinguishes a loaded React runtime from a native window
     // whose WebView never navigated to the bundled frontend.
-    let _ = write_ui_smoke_report("react-mounted=true\nwaiting-for-ui-ready=true\n");
+    let _ = append_ui_smoke_report("react-mounted=true\nwaiting-for-ui-ready=true\n");
     AppInfo {
         name: "HumanPro",
         version: env!("CARGO_PKG_VERSION"),
@@ -290,6 +290,12 @@ pub fn run() {
                 .find(|window| window.label == "main")
                 .cloned()
                 .ok_or_else(|| std::io::Error::other("Main window configuration is missing"))?;
+            // The generated config may retain the Vite devUrl when the binary is
+            // built directly with cargo. A packaged executable must always load
+            // the bundled frontend through Tauri's asset protocol.
+            let mut window_config = window_config;
+            window_config.url = tauri::WebviewUrl::App("index.html".into());
+            let _ = append_ui_smoke_report("configured-window-url=app://index.html\n");
             let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .visible(false)
                 .on_navigation(|url| {
