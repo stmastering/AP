@@ -241,15 +241,21 @@ jobs:
           }
           '@
           [void][NativeLoaderProbe]::SetDllDirectoryW($bundle)
-          foreach ($runtimeName in @('libmediapipe.dll', 'onnxruntime.dll', 'libLiteRt.dll')) {
-            $runtimePath = Join-Path $bundle $runtimeName
-            $module = [NativeLoaderProbe]::LoadLibraryW($runtimePath)
+          # Probe every bundled DLL, not just the AI runtimes. This catches
+          # transitive imports in WebView2, graphics, and Rust native dependencies.
+          $bundledDlls = @(Get-ChildItem $bundle -Filter '*.dll' -File | Sort-Object Name)
+          foreach ($dll in $bundledDlls) {
+            $module = [NativeLoaderProbe]::LoadLibraryW($dll.FullName)
             if ($module -eq [IntPtr]::Zero) {
               $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-              throw "Native loader failed for $runtimeName (Win32 error $errorCode)"
+              Write-Host "Native loader probe failed: $($dll.Name), Win32 error $errorCode"
+              if ($errorCode -eq 127) {
+                & $dumpbin /nologo /imports $dll.FullName
+              }
+              throw "Native loader failed for $($dll.Name) (Win32 error $errorCode)"
             }
             [void][NativeLoaderProbe]::FreeLibrary($module)
-            Write-Host "Native loader probe passed: $runtimeName"
+            Write-Host "Native loader probe passed: $($dll.Name)"
           }
           @'
           HumanPro Windows preview (x64)
@@ -294,6 +300,11 @@ jobs:
             if (Test-Path $stdout) { Get-Content $stdout }
             Write-Host '--- startup stderr ---'
             if (Test-Path $stderr) { Get-Content $stderr }
+            Write-Host '--- recent Windows application error events ---'
+            $since = (Get-Date).AddMinutes(-3)
+            Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
+              Select-Object -First 12 TimeCreated, ProviderName, Id, Message |
+              Format-List | Out-String -Width 300 | Write-Host
             throw "Packaged HumanPro.exe exited during startup (exit code $($process.ExitCode))."
           }
           Stop-Process -Id $process.Id -Force
