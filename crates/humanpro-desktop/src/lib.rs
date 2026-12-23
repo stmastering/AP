@@ -171,9 +171,8 @@ fn ui_smoke_image_ready(
     exposure_ev: f32,
     preview_changed: bool,
 ) -> Result<(), String> {
-    if std::env::var_os("HUMANPRO_UI_SMOKE_REPORT").is_none() {
-        return Err("UI smoke reporting is disabled".into());
-    }
+    std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")
+        .ok_or_else(|| "UI smoke reporting is disabled".to_string())?;
     if width == 0 || height == 0 || (exposure_ev - 0.5).abs() > 0.001 || !preview_changed {
         return Err(format!(
             "RAW preview smoke check failed ({}x{}, exposure={} EV, changed={})",
