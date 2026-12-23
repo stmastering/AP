@@ -4,10 +4,10 @@ permissions:
   contents: read
 
 on:
-  # Validate the isolated Windows packaging fix on its own branch.
-  # Main remains unchanged; the PR targets the feature branch.
+  # Run on direct pushes only for the main branch. Feature branches are
+  # validated by their pull_request event, avoiding duplicate builds.
   push:
-    branches: [main, work/fix-windows-import-diagnostics-current]
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
