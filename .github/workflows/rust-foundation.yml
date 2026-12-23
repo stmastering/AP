@@ -293,6 +293,25 @@ jobs:
           Write-Host '--- executable imports ---'
           & $dumpbin /nologo /imports (Join-Path $bundle 'HumanPro.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Could not inspect executable imports' }
+          Write-Host '--- embedded Windows application manifest ---'
+          # TaskDialogIndirect is provided by Common Controls v6, not the
+          # default v5 comctl32.dll loaded into an unrelated PowerShell process.
+          # Validate the EXE's own SxS manifest before deferring that one import
+          # to the real application startup smoke test below.
+          $mt = (Get-Command mt.exe -ErrorAction Stop).Source
+          $bundleExe = Join-Path $bundle 'HumanPro.exe'
+          $embeddedManifest = Join-Path $env:RUNNER_TEMP 'HumanPro.embedded.manifest.xml'
+          & $mt "-inputresource:$($bundleExe);#1" "-out:$embeddedManifest"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $embeddedManifest)) {
+            throw 'HumanPro.exe does not contain an extractable embedded application manifest.'
+          }
+          $manifestText = Get-Content -LiteralPath $embeddedManifest -Raw
+          if ($manifestText -notmatch 'Microsoft\.Windows\.Common-Controls' -or
+              $manifestText -notmatch 'version="6\.0\.0\.0"' -or
+              $manifestText -notmatch '6595b64144ccf1df') {
+            throw 'HumanPro.exe manifest does not declare the Common Controls v6 activation context.'
+          }
+          Write-Host 'Embedded manifest declares Microsoft.Windows.Common-Controls v6.'
           Write-Host '--- executable import compatibility ---'
           $diagnostic = Join-Path $env:GITHUB_WORKSPACE '.github\scripts\diagnose-windows-imports.ps1'
           & $diagnostic -Executable (Join-Path $bundle 'HumanPro.exe') -Dumpbin $dumpbin -DllDirectory $bundle
