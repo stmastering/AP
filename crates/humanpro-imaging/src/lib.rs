@@ -4,7 +4,7 @@ mod lut;
 mod stage_cache;
 pub use io::{decode_bytes, decode_path, encode_path, DecodedImage, ImageIoError, ImageMetadata};
 pub use lut::{Lut3D, LutError};
-pub use stage_cache::{RenderStage, StageCache, StageCacheKey, StageCacheStats};
+pub use stage_cache::{RenderStage, StageCache, StageCacheKey, StageCacheStats, StageCacheValue};
 
 use thiserror::Error;
 
