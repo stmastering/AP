@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -18,12 +18,15 @@ type OpenImageResponse = {
   previewDataUrl: string;
 };
 type AppInfo = { name: string; version: string; frontend: string };
+type PreviewUpdateResponse = { previewDataUrl: string };
 
 function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [image, setImage] = useState<OpenImageResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exposureEv, setExposureEv] = useState(0);
+  const previewRequestId = useRef(0);
   const [activePanel, setActivePanel] = useState("Разработка");
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -56,6 +59,8 @@ function App() {
         if (image) {
           await invoke("close_image_document", { documentId: image.documentId }).catch(() => undefined);
         }
+        previewRequestId.current += 1;
+        setExposureEv(0);
         setImage(result);
       } finally {
         setBusy(false);
@@ -65,13 +70,37 @@ function App() {
     }
   };
 
+  const renderExposure = async (value: number) => {
+    if (!image) return;
+    const documentId = image.documentId;
+    const requestId = ++previewRequestId.current;
+    setError(null);
+    try {
+      const result = await invoke<PreviewUpdateResponse>("render_image_preview", {
+        documentId,
+        exposureEv: value
+      });
+      if (requestId !== previewRequestId.current) return;
+      setImage((current) => current?.documentId === documentId
+        ? { ...current, previewDataUrl: result.previewDataUrl }
+        : current);
+    } catch (reason) {
+      if (requestId === previewRequestId.current) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    }
+  };
+
   return (
     <main className="app-shell">
       <header className="titlebar" data-tauri-drag-region>
         <div className="brand"><Aperture size={18} /><span>HumanPro</span><span className="brand-version">PHOTO WORKSPACE</span></div>
         <div className="top-actions">
           <button className="toolbar-button" disabled={busy} onClick={() => void openPhoto()}><FolderOpen size={15} /> Открыть</button>
-          <button className="toolbar-button" disabled={!image}><RotateCcw size={15} /> Сброс</button>
+          <button className="toolbar-button" disabled={!image || exposureEv === 0} onClick={() => {
+            setExposureEv(0);
+            void renderExposure(0);
+          }}><RotateCcw size={15} /> Сброс</button>
           <button className="toolbar-button" disabled={!image}><Download size={15} /> Экспорт</button>
         </div>
         <div className="window-actions">
@@ -137,11 +166,20 @@ function App() {
           </div>
           {activePanel === "Разработка" && <div className="inspector-content">
             <div className="section-caption">ОСНОВНЫЕ НАСТРОЙКИ</div>
-            <AdjustmentGroup title="Свет" icon={<Sun size={15} />} rows={["Экспозиция", "Контраст", "Света", "Тени", "Белые", "Чёрные"]} />
+            <ExposureControl
+              value={exposureEv}
+              disabled={!image || busy}
+              onChange={setExposureEv}
+              onCommit={(value) => {
+                setExposureEv(value);
+                void renderExposure(value);
+              }}
+            />
+            <AdjustmentGroup title="Свет" icon={<Sun size={15} />} rows={["Контраст", "Света", "Тени", "Белые", "Чёрные"]} />
             <AdjustmentGroup title="Цвет" icon={<Sparkles size={15} />} rows={["Температура", "Оттенок", "Красочность", "Насыщенность"]} />
             <AdjustmentGroup title="Детали" icon={<WandSparkles size={15} />} rows={["Текстура", "Чёткость", "Удаление дымки"]} />
             <AdjustmentGroup title="Кривые" icon={<SlidersHorizontal size={15} />} rows={["RGB", "Красный", "Зелёный", "Синий"]} />
-            <div className="backend-note">Интерфейсный каркас готов. Регуляторы будут подключены к Rust-пайплайну на следующем этапе.</div>
+            <div className="backend-note">Экспозиция уже применяется в линейном свете на Rust. Исходный документ остаётся неизменным; остальные регуляторы подключаются поэтапно.</div>
           </div>}
           {activePanel === "Маски" && <div className="placeholder-panel"><Layers3 size={24} /><b>Маски и локальные коррекции</b><span>Интеграция с HumanPro backend — следующий этап.</span></div>}
           {activePanel === "AI" && <div className="placeholder-panel"><WandSparkles size={24} /><b>AI-инструменты HumanPro</b><span>Сегментация, ретушь кожи и восстановление текстуры будут подключены к этой панели.</span></div>}
@@ -151,6 +189,41 @@ function App() {
       </div>
     </main>
   );
+}
+
+
+function ExposureControl({
+  value,
+  disabled,
+  onChange,
+  onCommit
+}: {
+  value: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+  onCommit: (value: number) => void;
+}) {
+  const formatted = \`\${value > 0 ? "+" : ""}\${value.toFixed(1)} EV\`;
+  return <section className="exposure-control">
+    <div className="exposure-heading">
+      <label htmlFor="exposure-ev">Экспозиция</label>
+      <span>{formatted}</span>
+    </div>
+    <input
+      id="exposure-ev"
+      className="exposure-slider"
+      type="range"
+      min={-5}
+      max={5}
+      step={0.1}
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(Number(event.currentTarget.value))}
+      onPointerUp={(event) => onCommit(Number(event.currentTarget.value))}
+      onKeyUp={(event) => onCommit(Number(event.currentTarget.value))}
+    />
+    <div className="exposure-scale"><span>−5 EV</span><span>0</span><span>+5 EV</span></div>
+  </section>;
 }
 
 function AdjustmentGroup({ title, icon, rows }: { title: string; icon: ReactNode; rows: string[] }) {
