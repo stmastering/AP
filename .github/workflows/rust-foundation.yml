@@ -179,6 +179,60 @@ jobs:
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
           cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
+      - name: Install WebView2 Evergreen Runtime when missing
+        shell: pwsh
+        run: |
+          $webViewKeys = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          )
+          function Get-WebView2RuntimeVersion {
+            foreach ($key in $webViewKeys) {
+              if (Test-Path $key) {
+                $pv = (Get-ItemProperty -Path $key -Name pv -ErrorAction SilentlyContinue).pv
+                $parsedVersion = [version]'0.0.0.0'
+                if ($pv -and [version]::TryParse([string]$pv, [ref]$parsedVersion) -and $parsedVersion -gt [version]'0.0.0.0') {
+                  return $parsedVersion
+                }
+              }
+            }
+            return $null
+          }
+
+          $installedVersion = Get-WebView2RuntimeVersion
+          if ($installedVersion) {
+            Write-Host "WebView2 Evergreen Runtime already installed: $installedVersion"
+            exit 0
+          }
+
+          # Windows Server 2025 hosted images do not guarantee that the
+          # Evergreen Runtime is installed. Tauri requires it to create a WebView.
+          $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+          if (!(Test-Path $installer)) { throw 'Microsoft WebView2 bootstrapper download failed.' }
+          $signature = Get-AuthenticodeSignature -FilePath $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft') {
+            throw "WebView2 bootstrapper signature validation failed: $($signature.Status)"
+          }
+
+          # Non-elevated installation is per-user; the HKCU registration above
+          # is intentionally checked as well as the per-machine registration.
+          $process = Start-Process -FilePath $installer -ArgumentList @('/silent', '/install') -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+            throw "WebView2 bootstrapper failed with exit code $($process.ExitCode)."
+          }
+
+          $deadline = (Get-Date).AddMinutes(3)
+          $installedVersion = $null
+          do {
+            Start-Sleep -Seconds 2
+            $installedVersion = Get-WebView2RuntimeVersion
+          } while (!$installedVersion -and (Get-Date) -lt $deadline)
+          if (!$installedVersion) {
+            throw 'WebView2 installer exited successfully, but no valid Evergreen Runtime registration appeared.'
+          }
+          Write-Host "WebView2 Evergreen Runtime installed: $installedVersion"
       - name: Package Windows preview
         shell: pwsh
         run: |
