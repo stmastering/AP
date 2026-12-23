@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use humanpro_imaging::{decode_path, LinearPixelBuffer};
+use humanpro_imaging::{decode_path, linear_rec2020_to_srgb, linear_srgb_to_rec2020, LinearPixelBuffer};
 use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
@@ -143,7 +143,9 @@ fn decode_image(path: String) -> Result<(OpenImageResponse, LinearPixelBuffer), 
 
     // Keep the application boundary in linear light. RAW must never pass through
     // the legacy RGB8 decoder; raster inputs are explicitly linearized here too.
-    let linear = if is_raw_extension(&extension) {
+    // Decode into linear sRGB, then move once into the editor's D65 Rec.2020
+    // working space. The document store therefore has one explicit color-space contract.
+    let linear_srgb = if is_raw_extension(&extension) {
         RawlerDecoder
             .decode_linear(&source, RawOutputProfile::Srgb)
             .map_err(|error| error.to_string())?
@@ -152,6 +154,8 @@ fn decode_image(path: String) -> Result<(OpenImageResponse, LinearPixelBuffer), 
         LinearPixelBuffer::from_srgb8(&decoded.pixels)
             .map_err(|error| format!("Could not convert raster image to linear working space: {error}"))?
     };
+    let linear = linear_srgb_to_rec2020(&linear_srgb)
+        .map_err(|error| format!("Could not convert source pixels to Rec.2020 working space: {error}"))?;
 
     let response = encode_preview(&source, &linear)?;
     Ok((response, linear))
@@ -174,7 +178,9 @@ fn encode_preview_data_url(linear: &LinearPixelBuffer) -> Result<String, String>
     }
     // This is the explicit display boundary. The document source remains linear;
     // only this bounded PNG preview is converted to sRGB8 and quantized.
-    let pixels = linear.to_srgb8().map_err(|error| error.to_string())?;
+    let display_linear = linear_rec2020_to_srgb(linear)
+        .map_err(|error| format!("Could not convert Rec.2020 working pixels to display sRGB: {error}"))?;
+    let pixels = display_linear.to_srgb8().map_err(|error| error.to_string())?;
     let rgb = image::RgbImage::from_raw(linear.width, linear.height, pixels.data)
         .ok_or_else(|| "Converted preview buffer has an invalid shape".to_string())?;
     let preview = DynamicImage::ImageRgb8(rgb).thumbnail(1600, 1600);
