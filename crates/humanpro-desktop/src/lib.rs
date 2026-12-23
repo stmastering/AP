@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::Cursor,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -183,7 +183,7 @@ fn ui_smoke_image_ready(
         ));
     }
     append_ui_smoke_report(&format!(
-        "ui-image-ready=true\\nimage-width={}\\nimage-height={}\\nexposure-ev={}\\nexposure-preview-changed={}\\n",
+        "ui-image-ready=true\nimage-width={}\nimage-height={}\nexposure-ev={}\nexposure-preview-changed={}\n",
         width, height, exposure_ev, preview_changed
     ))
 }
