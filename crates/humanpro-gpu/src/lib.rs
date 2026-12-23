@@ -381,6 +381,8 @@ fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_>
 
 
 
+mod texture_develop;
+
 /// Application-owned WGPU runtime for Tauri and other non-eframe hosts.
 /// The instance, adapter, device and queue live for the lifetime of the app.
 pub struct GpuRuntime {
@@ -456,8 +458,6 @@ impl GpuRuntime {
     ) -> Result<LinearPixelBuffer, String> {
         self.develop.render_linear_exposure(source, exposure_ev)
     }
-
-mod texture_develop;
 
     pub fn device_limits(&self) -> wgpu::Limits {
         self.device.limits()

@@ -291,10 +291,32 @@ async fn render_tone_preview(
     document_id: u64,
     adjustments: ToneAdjustments,
     documents: State<'_, DocumentStore>,
+    gpu: State<'_, GpuRuntimeStore>,
 ) -> Result<PreviewUpdateResponse, String> {
     let source = documents.get(document_id)?;
+    let mut active = gpu.runtime.lock()
+        .map_err(|_| "GPU runtime state is unavailable".to_string())?.clone();
+    if active.is_none() {
+        let initialized = tauri::async_runtime::spawn_blocking(
+            humanpro_gpu::GpuRuntime::initialize_blocking,
+        ).await.map_err(|error| format!("GPU initialization worker failed: {error}"))?;
+        if let Ok(runtime) = initialized {
+            let runtime = Arc::new(runtime);
+            let mut slot = gpu.runtime.lock()
+                .map_err(|_| "GPU runtime state is unavailable".to_string())?;
+            if slot.is_none() { *slot = Some(Arc::clone(&runtime)); }
+            active = slot.clone();
+        }
+    }
     let preview_data_url = tauri::async_runtime::spawn_blocking(move || {
-        let developed = apply_tone_adjustments(&source, adjustments)?;
+        let developed = if let Some(runtime) = active {
+            runtime.render_tone_texture(
+                &source, adjustments.exposure_ev, adjustments.contrast,
+                adjustments.highlights, adjustments.shadows, adjustments.whites, adjustments.blacks,
+            ).or_else(|_| apply_tone_adjustments(&source, adjustments))?
+        } else {
+            apply_tone_adjustments(&source, adjustments)?
+        };
         encode_preview_data_url(&developed)
     })
     .await
