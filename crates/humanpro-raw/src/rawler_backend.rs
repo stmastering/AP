@@ -136,9 +136,14 @@ mod tests {
         let image = RawlerDecoder.decode(Path::new(&path), RawOutputProfile::Srgb)
             .expect("rawler should decode Nikon NEF sensor data");
         if let Some(preview) = preview {
-            assert!(image.width > preview.width() || image.height > preview.height(),
-                "NEF output should use sensor resolution ({}x{}), not embedded preview ({}x{})",
-                image.width, image.height, preview.width(), preview.height());
+            // Some cameras embed a preview at the same dimensions as the active
+            // sensor area. Compare pixels rather than assuming the RAW render
+            // must always have larger dimensions than its embedded JPEG.
+            assert_ne!(
+                image.data,
+                preview.to_rgb8().into_raw(),
+                "NEF decoding must develop sensor data, not return the embedded preview"
+            );
         }
         assert_eq!(image.channels, 3);
     }
