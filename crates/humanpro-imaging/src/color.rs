@@ -118,6 +118,8 @@ pub fn linear_rec2020_rgb_to_oklab(rgb: [f32; 3]) -> [f32; 3] {
 
 /// Convert an OKLab (D65) triplet to linear-light Rec.2020 RGB.
 /// No gamut clipping or tone mapping is performed.
+/// The canonical published coefficients are retained verbatim; f32 stores their nearest values.
+#[allow(clippy::excessive_precision)]
 pub fn oklab_to_linear_rec2020_rgb(lab: [f32; 3]) -> [f32; 3] {
     let l = (lab[0] + 0.396_337_777_4 * lab[1] + 0.215_803_757_3 * lab[2]).powi(3);
     let m = (lab[0] - 0.105_561_345_8 * lab[1] - 0.063_854_172_8 * lab[2]).powi(3);

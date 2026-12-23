@@ -5,7 +5,12 @@ mod white_balance;
 mod io;
 mod lut;
 mod stage_cache;
-pub use white_balance::{WhiteBalance, adaptation_log_gains, camera_to_working, from_adjustments, pick_white_balance, rgb_to_lms, MIN_TEMPERATURE, MAX_TEMPERATURE, MAX_TINT};
+pub use white_balance::{
+    WhiteBalance, adaptation_log_gains, camera_to_working, from_adjustments,
+    from_dual_illuminant_camera_neutral, pick_white_balance, rgb_to_lms,
+    MAX_TEMPERATURE, MAX_TINT, MIN_TEMPERATURE, MIRED_PER_RELATIVE_UNIT,
+    TINT_PER_RELATIVE_UNIT,
+};
 pub use color::{adapt_xyz_bradford, linear_rec2020_rgb_to_oklab, linear_rec2020_to_srgb, linear_srgb_to_rec2020, oklab_to_linear_rec2020_rgb, ColorTransformError};
 pub use io::{decode_bytes, decode_path, encode_path, DecodedImage, ImageIoError, ImageMetadata};
 pub use lut::{Lut3D, LutError};
