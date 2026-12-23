@@ -88,6 +88,20 @@ fn write_ui_smoke_report(contents: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn append_ui_smoke_report(contents: &str) -> Result<(), String> {
+    if let Some(path) = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT") {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(PathBuf::from(path))
+            .map_err(|error| format!("Could not open UI smoke report: {error}"))?;
+        file.write_all(contents.as_bytes())
+            .map_err(|error| format!("Could not append UI smoke report: {error}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn frontend_ready(
     window: tauri::WebviewWindow,
