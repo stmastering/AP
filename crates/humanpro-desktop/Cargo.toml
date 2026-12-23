@@ -9,6 +9,9 @@ license.workspace = true
 name = "humanpro_desktop"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = "2.13.0"
 tauri-plugin-dialog = "2.9.0"
@@ -17,6 +20,7 @@ base64 = "0.22"
 image.workspace = true
 humanpro-imaging = { path = "../humanpro-imaging" }
 humanpro-raw = { path = "../humanpro-raw" }
+humanpro-gpu = { path = "../humanpro-gpu" }
 
 [build-dependencies]
 tauri-build = "2.8.0"

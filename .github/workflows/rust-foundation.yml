@@ -5,7 +5,7 @@ concurrency:
   cancel-in-progress: true
 on:
   push:
-    branches: [main, feature/rust-rewrite-foundation, feature/rust-ai-ui-integration, fix/ignore-stale-ai-retouch-results]
+    branches: [main, feature/rust-rewrite-foundation, feature/rust-ai-ui-integration, fix/ignore-stale-ai-retouch-results, work/fix-windows-import-diagnostics-current]
   pull_request:
     branches: [main]
 jobs:
@@ -178,7 +178,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-          cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
+          cargo build --release -p humanpro-app --features custom-protocol --target x86_64-pc-windows-msvc
       - name: Install WebView2 Evergreen Runtime when missing
         shell: pwsh
         run: |
@@ -428,22 +428,65 @@ jobs:
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $app = Join-Path $bundle 'HumanPro.exe'
-          # Keep the matching app-local MSVC CRT in place: the package must be
-          # tested in the same dependency layout that will be shipped.
+          # The frontend reports measured DOM state through the existing Tauri
+          # IPC command. This avoids relying on WebView2 remote-debugging flags,
+          # which elevated hosted runners may ignore.
+          # Fail early if the release binary still falls back to the Vite development server.
+          # The frontend readiness report below must contain the bundled Tauri asset URL.
+          $smokeReport = Join-Path $env:RUNNER_TEMP 'HumanPro-ui-smoke-report.txt'
+          Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
+          $env:HUMANPRO_UI_SMOKE_REPORT = $smokeReport
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          Start-Sleep -Seconds 8
-          $process.Refresh()
-          if ($process.HasExited) {
-            Write-Host "Packaged startup exited: $($process.ExitCode)"
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            $report = ''
+            do {
+              $process.Refresh()
+              if ($process.HasExited) {
+                throw "Packaged HumanPro.exe exited before React reported readiness (exit code $($process.ExitCode))."
+              }
+              if (Test-Path $smokeReport) {
+                $report = Get-Content -LiteralPath $smokeReport -Raw
+              }
+              if ($report -match 'ui-image-ready=true') { break }
+              Start-Sleep -Milliseconds 250
+            } while ((Get-Date) -lt $deadline)
+            Write-Host "React UI smoke report: $report"
+            if ($report -match 'localhost:1420|127\.0\.0\.1:1420') {
+              throw "Packaged executable navigated to the Vite development server instead of bundled assets: $report"
+            }
+            if ($report -notmatch 'react-mounted=true|ui-ready=') {
+              Write-Host "HumanPro process: PID=$($process.Id), HWND=$($process.MainWindowHandle), title='$($process.MainWindowTitle)'"
+              Get-CimInstance Win32_Process |
+                Where-Object { $_.ParentProcessId -eq $process.Id -or $_.ProcessId -eq $process.Id } |
+                Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-String -Width 300 | Write-Host
+              throw 'React did not execute its app_info startup call; the WebView frontend may not have loaded.'
+            }
+            if ($report -notmatch 'ui-ready=true' -or
+                $report -notmatch 'ui-image-ready=true' -or
+                $report -notmatch 'exposure-preview-changed=true' -or
+                $report -notmatch 'image-width=[1-9][0-9]*' -or
+                $report -notmatch 'image-height=[1-9][0-9]*') {
+              throw "Packaged UI did not import the RAW fixture and render the exposure-adjusted preview within 45 seconds. Last report: $report"
+            }
+            $process.Refresh()
+            if ($process.HasExited) { throw "Packaged HumanPro.exe exited after rendering its UI (exit code $($process.ExitCode))." }
+          }
+          catch {
+            Write-Host "Packaged UI smoke test failed: $_"
             if (Test-Path $stdout) { Get-Content $stdout }
             if (Test-Path $stderr) { Get-Content $stderr }
             $since = (Get-Date).AddMinutes(-3)
             Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
               Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
-            throw "Packaged HumanPro.exe failed to stay running with its bundled MSVC CRT (exit code $($process.ExitCode))."
+            throw
           }
-          Stop-Process -Id $process.Id -Force
-          Write-Host 'Packaged app starts successfully with its bundled MSVC CRT.'
+          finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            Remove-Item Env:HUMANPRO_UI_SMOKE_REPORT -ErrorAction SilentlyContinue
+            Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
+          }
+          Write-Host 'Packaged app starts and renders the React photo workspace in WebView2.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview

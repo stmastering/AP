@@ -5,7 +5,7 @@
 use bytemuck::{Pod, Zeroable};
 use humanpro_core::{EditState, curve_lut};
 use humanpro_imaging::{LinearPixelBuffer, PixelBuffer};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use wgpu::util::DeviceExt;
 
 const PIXELS_PER_BATCH: usize = 1_000_000;
@@ -29,8 +29,8 @@ struct LinearDevelopParams {
 }
 
 pub struct GpuDevelopEngine {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
     pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     linear_pipeline: wgpu::ComputePipeline,
@@ -41,6 +41,15 @@ pub struct GpuDevelopEngine {
 impl GpuDevelopEngine {
     /// Reuse eframe's active WGPU device and queue; no second GPU instance is created.
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, adapter_name: String) -> Self {
+        Self::from_shared_device(Arc::new(device), Arc::new(queue), adapter_name)
+    }
+
+    /// Build the develop pipelines on a device owned by the application runtime.
+    pub fn from_shared_device(
+        device: Arc<wgpu::Device>,
+        queue: Arc<wgpu::Queue>,
+        adapter_name: String,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("HumanPro Develop WGSL"),
             source: wgpu::ShaderSource::Wgsl(include_str!("develop.wgsl").into()),
@@ -368,6 +377,99 @@ fn storage_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutE
 
 fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
+}
+
+
+
+mod texture_develop;
+
+/// Application-owned WGPU runtime for Tauri and other non-eframe hosts.
+/// The instance, adapter, device and queue live for the lifetime of the app.
+pub struct GpuRuntime {
+    _instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+    develop: GpuDevelopEngine,
+    adapter_name: String,
+    backend: String,
+}
+
+impl GpuRuntime {
+    pub async fn initialize() -> Result<Self, String> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+            })
+            .await
+            .map_err(|error| format!("No compatible GPU adapter was found: {error}"))?;
+        let info = adapter.get_info();
+        let adapter_name = info.name.clone();
+        let backend = format!("{:?}", info.backend);
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("HumanPro Processing Device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: adapter.limits(),
+                experimental_features: Default::default(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+            })
+            .await
+            .map_err(|error| format!("Could not open GPU device {adapter_name}: {error}"))?;
+        let device = Arc::new(device);
+        let queue = Arc::new(queue);
+        let develop = GpuDevelopEngine::from_shared_device(
+            Arc::clone(&device),
+            Arc::clone(&queue),
+            adapter_name.clone(),
+        );
+        Ok(Self {
+            _instance: instance,
+            adapter,
+            device,
+            queue,
+            develop,
+            adapter_name,
+            backend,
+        })
+    }
+
+    /// Blocking initializer for worker threads; never call this on the UI thread.
+    pub fn initialize_blocking() -> Result<Self, String> {
+        pollster::block_on(Self::initialize())
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    pub fn backend(&self) -> &str {
+        &self.backend
+    }
+
+    pub fn render_linear_exposure(
+        &self,
+        source: &LinearPixelBuffer,
+        exposure_ev: f32,
+    ) -> Result<LinearPixelBuffer, String> {
+        self.develop.render_linear_exposure(source, exposure_ev)
+    }
+
+    pub fn device_limits(&self) -> wgpu::Limits {
+        self.device.limits()
+    }
+
+    pub fn adapter_info(&self) -> wgpu::AdapterInfo {
+        self.adapter.get_info()
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
 }
 
 #[cfg(test)]
