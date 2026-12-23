@@ -5,7 +5,7 @@ concurrency:
   cancel-in-progress: true
 on:
   push:
-    branches: [main, feature/rust-rewrite-foundation, feature/rust-ai-ui-integration, fix/ignore-stale-ai-retouch-results]
+    branches: [main, feature/rust-rewrite-foundation, feature/rust-ai-ui-integration, fix/ignore-stale-ai-retouch-results, work/fix-windows-import-diagnostics-current]
   pull_request:
     branches: [main]
 jobs:
