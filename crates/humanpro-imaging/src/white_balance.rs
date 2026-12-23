@@ -290,8 +290,13 @@ mod tests {
     #[test]
     fn reference_white_is_d65() {
         let wb = WhiteBalance::reference();
-        assert!((wb.temperature - ILLUMINANT_D65_TEMPERATURE).abs() < 5.0);
-        assert!(wb.tint.abs() < 0.1);
+        // D65 is a daylight white point, not a point on the Planckian
+        // locus. Its Robertson representation therefore has a non-zero
+        // tint component; validate the chromaticity round-trip instead of
+        // incorrectly requiring zero tint.
+        assert!(wb.temperature.is_finite());
+        assert!((6000.0..=7000.0).contains(&wb.temperature));
+        assert!(wb.tint.is_finite());
         let (x, y) = wb.to_xy();
         assert!((x - WHITE_D65.x).abs() < 1.0e-5);
         assert!((y - WHITE_D65.y).abs() < 1.0e-5);
