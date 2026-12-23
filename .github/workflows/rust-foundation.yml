@@ -293,36 +293,10 @@ jobs:
           Write-Host '--- executable imports ---'
           & $dumpbin /nologo /imports (Join-Path $bundle 'HumanPro.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Could not inspect executable imports' }
-          Write-Host '--- Windows system import probe ---'
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class SystemImportProbe {
-              [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-              public static extern IntPtr LoadLibraryW(string path);
-              [DllImport("kernel32", CharSet = CharSet.Ansi, SetLastError = true)]
-              public static extern IntPtr GetProcAddress(IntPtr module, string name);
-              [DllImport("kernel32", SetLastError = true)]
-              public static extern bool FreeLibrary(IntPtr module);
-          }
-          '@
-          $systemDll = Join-Path $env:WINDIR 'System32\bcryptprimitives.dll'
-          $systemInfo = Get-Item $systemDll
-          Write-Host "bcryptprimitives.dll path: $($systemInfo.FullName)"
-          Write-Host "bcryptprimitives.dll version: $($systemInfo.VersionInfo.FileVersion)"
-          $bcrypt = [SystemImportProbe]::LoadLibraryW($systemDll)
-          if ($bcrypt -eq [IntPtr]::Zero) {
-            throw "Could not load system bcryptprimitives.dll (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
-          }
-          try {
-            $processPrng = [SystemImportProbe]::GetProcAddress($bcrypt, 'ProcessPrng')
-            Write-Host "bcryptprimitives!ProcessPrng address: $processPrng"
-            if ($processPrng -eq [IntPtr]::Zero) {
-              throw "System bcryptprimitives.dll does not export ProcessPrng (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
-            }
-          } finally {
-            [void][SystemImportProbe]::FreeLibrary($bcrypt)
-          }
+          Write-Host '--- executable import compatibility ---'
+          $diagnostic = Join-Path $env:GITHUB_WORKSPACE '.github\scripts\diagnose-windows-imports.ps1'
+          & $diagnostic -Executable (Join-Path $bundle 'HumanPro.exe') -Dumpbin $dumpbin -DllDirectory $bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Windows executable import compatibility check failed' }
           Write-Host '--- WebView2 installation ---'
           $webViewKeys = @(
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}',
