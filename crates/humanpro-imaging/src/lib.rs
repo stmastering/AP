@@ -1,6 +1,6 @@
 //! Pixel buffers and image I/O.
 mod color;
-mod color_space;
+pub mod color_space;
 mod white_balance;
 mod io;
 mod lut;
