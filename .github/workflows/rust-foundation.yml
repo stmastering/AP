@@ -250,7 +250,28 @@ jobs:
           $currentImportDll = $null
           $missingImports = @()
           foreach ($line in $importDump) {
-            if ($line -match '^\s{4}([A-Za-z0-9_.-]+\.dll)\s*
+            if ($line -match '^\s{4}([A-Za-z0-9_.-]+\.dll)\s*$') {
+              $currentImportDll = $Matches[1]
+              continue
+            }
+            if ($currentImportDll -and $line -match '^\s{20,}[0-9A-Fa-f]{1,4}\s+([A-Za-z_?$@][^\s]*)') {
+              $symbol = $Matches[1]
+              $module = [NativeLoaderProbe]::LoadLibraryW($currentImportDll)
+              if ($module -eq [IntPtr]::Zero) {
+                $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                $missingImports += "$currentImportDll!$symbol (module load error $errorCode)"
+                continue
+              }
+              $address = [NativeLoaderProbe]::GetProcAddress($module, $symbol)
+              if ($address -eq [IntPtr]::Zero) { $missingImports += "$currentImportDll!$symbol" }
+              [void][NativeLoaderProbe]::FreeLibrary($module)
+            }
+          }
+          if ($missingImports.Count -gt 0) {
+            $missingImports | ForEach-Object { Write-Host "Missing executable import: $_" }
+            throw 'The packaged executable imports symbols not exported by the resolved Windows DLLs.'
+          }
+          Write-Host 'All named executable imports resolve against the packaged/system DLL search path.'
           # Probe every bundled DLL, not just the AI runtimes. This catches
           # transitive imports in WebView2, graphics, and Rust native dependencies.
           $bundledDlls = @(Get-ChildItem $bundle -Filter '*.dll' -File | Sort-Object Name)
