@@ -17,6 +17,11 @@ pub struct RawlerDecoder;
 
 impl RawDecoder for RawlerDecoder {
     fn decode(&self, path: &Path, profile: RawOutputProfile) -> Result<PixelBuffer, RawError> {
+        if profile != RawOutputProfile::Srgb {
+            return Err(RawError::Decode(
+                "Camera-linear RAW data cannot be encoded as display sRGB8; use decode_linear".into()
+            ));
+        }
         self.decode_linear(path, profile)?
             .to_srgb8()
             .map_err(|error| RawError::Decode(format!("Could not convert linear RAW image to sRGB preview: {error}")))
