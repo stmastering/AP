@@ -5,6 +5,7 @@ use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
 use std::{
     collections::HashMap,
+    time::Duration,
     io::Cursor,
     path::PathBuf,
     sync::{
@@ -67,6 +68,15 @@ impl DocumentStore {
             .cloned()
             .ok_or_else(|| format!("Image document {id} is no longer open"))
     }
+}
+
+#[tauri::command]
+fn frontend_ready(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .show()
+        .map_err(|error| format!("Failed to show HumanPro window: {error}"))?;
+    let _ = window.set_focus();
+    Ok(())
 }
 
 #[tauri::command]
@@ -208,9 +218,37 @@ fn encode_preview(path: &std::path::Path, linear: &LinearPixelBuffer) -> Result<
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let window_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .cloned()
+                .ok_or_else(|| std::io::Error::other("Main window configuration is missing"))?;
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
+                .visible(false)
+                .build()?;
+
+            // Match RapidRAW's startup handshake: React explicitly reveals the
+            // window after mounting. Never leave users with an invisible app if
+            // frontend initialization fails before it can send that signal.
+            let fallback_window = window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                if !matches!(fallback_window.is_visible(), Ok(true)) {
+                    eprintln!("HumanPro frontend readiness timed out; forcing window visible.");
+                    let _ = fallback_window.show();
+                    let _ = fallback_window.set_focus();
+                }
+            });
+            Ok(())
+        })
         .manage(DocumentStore::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            frontend_ready,
             open_image_path,
             close_image_document,
             render_image_preview

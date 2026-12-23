@@ -34,6 +34,10 @@ function App() {
 
   useEffect(() => {
     void invoke<AppInfo>("app_info").then(setInfo).catch(() => undefined);
+    // Tell the Rust host that React has mounted and the window can be shown.
+    void invoke("frontend_ready").catch((reason) => {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    });
   }, []);
 
   const openPhoto = async () => {
