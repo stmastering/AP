@@ -14,6 +14,71 @@ use std::{
 };
 use tauri::State;
 
+/// Lazily initialized, app-lifetime GPU runtime. A failed GPU probe never prevents startup.
+#[derive(Default)]
+struct GpuRuntimeStore {
+    runtime: Mutex<Option<Arc<humanpro_gpu::GpuRuntime>>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GpuRuntimeStatus {
+    available: bool,
+    adapter_name: Option<String>,
+    backend: Option<String>,
+    error: Option<String>,
+}
+
+#[tauri::command]
+async fn gpu_runtime_status(runtime: State<'_, GpuRuntimeStore>) -> GpuRuntimeStatus {
+    if let Some(active) = runtime.runtime.lock().ok().and_then(|guard| guard.clone()) {
+        return GpuRuntimeStatus {
+            available: true,
+            adapter_name: Some(active.adapter_name().to_string()),
+            backend: Some(active.backend().to_string()),
+            error: None,
+        };
+    }
+
+    let initialized = tauri::async_runtime::spawn_blocking(
+        humanpro_gpu::GpuRuntime::initialize_blocking,
+    )
+    .await
+    .map_err(|error| format!("GPU initialization worker failed: {error}"))
+    .and_then(|result| result);
+
+    match initialized {
+        Ok(active) => {
+            let active = Arc::new(active);
+            let adapter_name = active.adapter_name().to_string();
+            let backend = active.backend().to_string();
+            match runtime.runtime.lock() {
+                Ok(mut slot) => *slot = Some(active),
+                Err(_) => {
+                    return GpuRuntimeStatus {
+                        available: false,
+                        adapter_name: None,
+                        backend: None,
+                        error: Some("GPU runtime state is unavailable".into()),
+                    };
+                }
+            }
+            GpuRuntimeStatus {
+                available: true,
+                adapter_name: Some(adapter_name),
+                backend: Some(backend),
+                error: None,
+            }
+        }
+        Err(error) => GpuRuntimeStatus {
+            available: false,
+            adapter_name: None,
+            backend: None,
+            error: Some(error),
+        },
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
@@ -435,8 +500,10 @@ pub fn run() {
             Ok(())
         })
         .manage(DocumentStore::default())
+        .manage(GpuRuntimeStore::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            gpu_runtime_status,
             frontend_ready,
             open_image_path,
             ui_smoke_fixture_path,
