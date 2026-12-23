@@ -158,9 +158,7 @@ async fn open_image_path(
 #[tauri::command]
 fn ui_smoke_fixture_path() -> Option<String> {
     // Expose the fixture only to the packaged-app smoke test, never to normal users.
-    if std::env::var_os("HUMANPRO_UI_SMOKE_REPORT").is_none() {
-        return None;
-    }
+    std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")?;
     let path = std::env::var_os("HUMANPRO_RAW_TEST_IMAGE")?;
     let path = PathBuf::from(path);
     path.is_file().then(|| path.to_string_lossy().into_owned())
