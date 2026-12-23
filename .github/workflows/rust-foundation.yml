@@ -201,12 +201,21 @@ jobs:
           $redistRoot = Join-Path $vsPath 'VC\Redist\MSVC'
           if (!(Test-Path $redistRoot)) { throw "MSVC redistributable directory was not found: $redistRoot" }
           $redistVersions = @(Get-ChildItem $redistRoot -Directory | Sort-Object Name -Descending)
-          $crtCandidates = @()
+          $crtDir = $null
           foreach ($version in $redistVersions) {
             $archRoot = Join-Path $version.FullName 'x64'
             if (Test-Path $archRoot) {
-              $crtCandidates += @(Get-ChildItem $archRoot -Directory |
-                Where-Object { $_.Name -match '^Microsoft\.VC\d+\.CRT          $releaseDir = Split-Path $exe -Parent
+              $candidate = Get-ChildItem $archRoot -Directory |
+                Where-Object { $_.Name -match '^Microsoft\.VC\d+\.CRT$' } |
+                Select-Object -First 1
+              if ($candidate) { $crtDir = $candidate.FullName; break }
+            }
+          }
+          if (!$crtDir) { throw "No x64 MSVC CRT redistributable directory found under $redistRoot" }
+          $crtDlls = @(Get-ChildItem $crtDir -Filter '*.dll' -File)
+          if ($crtDlls.Count -eq 0) { throw "No MSVC CRT DLLs found in $crtDir" }
+          $crtDlls | ForEach-Object { Copy-Item $_.FullName $bundle }
+          $releaseDir = Split-Path $exe -Parent
           Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $bundle }
           & $dumpbin /nologo /dependents (Join-Path $bundle 'HumanPro.exe')
           if ($LASTEXITCODE -ne 0) { throw "Could not inspect executable DLL dependencies" }
