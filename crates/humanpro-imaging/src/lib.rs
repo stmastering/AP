@@ -3,7 +3,7 @@ mod color;
 mod io;
 mod lut;
 mod stage_cache;
-pub use color::{adapt_xyz_bradford, linear_rec2020_to_srgb, linear_srgb_to_rec2020, ColorTransformError};
+pub use color::{adapt_xyz_bradford, linear_rec2020_rgb_to_oklab, linear_rec2020_to_srgb, linear_srgb_to_rec2020, oklab_to_linear_rec2020_rgb, ColorTransformError};
 pub use io::{decode_bytes, decode_path, encode_path, DecodedImage, ImageIoError, ImageMetadata};
 pub use lut::{Lut3D, LutError};
 pub use stage_cache::{RenderStage, StageCache, StageCacheKey, StageCacheStats, StageCacheValue};
