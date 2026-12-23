@@ -3,7 +3,16 @@ use humanpro_imaging::{decode_path, LinearPixelBuffer};
 use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
-use std::{io::Cursor, path::PathBuf};
+use std::{
+    collections::HashMap,
+    io::Cursor,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+use tauri::State;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,11 +25,38 @@ struct AppInfo {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenImageResponse {
+    document_id: u64,
     file_name: String,
     width: u32,
     height: u32,
     format: String,
     preview_data_url: String,
+}
+
+/// App-lifetime document storage. IPC returns bounded previews and IDs, never full frames.
+#[derive(Default)]
+struct DocumentStore {
+    next_id: AtomicU64,
+    images: Mutex<HashMap<u64, Arc<LinearPixelBuffer>>>,
+}
+
+impl DocumentStore {
+    fn insert(&self, pixels: LinearPixelBuffer) -> Result<u64, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        let mut images = self.images.lock().map_err(|_| "Document store is unavailable".to_string())?;
+        images.insert(id, Arc::new(pixels));
+        Ok(id)
+    }
+
+    fn close(&self, id: u64) -> Result<bool, String> {
+        let mut images = self.images.lock().map_err(|_| "Document store is unavailable".to_string())?;
+        Ok(images.remove(&id).is_some())
+    }
+
+    #[cfg(test)]
+    fn get(&self, id: u64) -> Option<Arc<LinearPixelBuffer>> {
+        self.images.lock().ok()?.get(&id).cloned()
+    }
 }
 
 #[tauri::command]
@@ -33,13 +69,23 @@ fn app_info() -> AppInfo {
 }
 
 #[tauri::command]
-async fn open_image_path(path: String) -> Result<OpenImageResponse, String> {
-    tauri::async_runtime::spawn_blocking(move || decode_preview(path))
+async fn open_image_path(
+    path: String,
+    documents: State<'_, DocumentStore>,
+) -> Result<OpenImageResponse, String> {
+    let (mut response, pixels) = tauri::async_runtime::spawn_blocking(move || decode_image(path))
         .await
-        .map_err(|error| format!("Image worker failed: {error}"))?
+        .map_err(|error| format!("Image worker failed: {error}"))??;
+    response.document_id = documents.insert(pixels)?;
+    Ok(response)
 }
 
-fn decode_preview(path: String) -> Result<OpenImageResponse, String> {
+#[tauri::command]
+fn close_image_document(document_id: u64, documents: State<'_, DocumentStore>) -> Result<bool, String> {
+    documents.close(document_id)
+}
+
+fn decode_image(path: String) -> Result<(OpenImageResponse, LinearPixelBuffer), String> {
     let source = PathBuf::from(&path);
     let extension = source
         .extension()
@@ -59,7 +105,8 @@ fn decode_preview(path: String) -> Result<OpenImageResponse, String> {
             .map_err(|error| format!("Could not convert raster image to linear working space: {error}"))?
     };
 
-    encode_preview(&source, linear)
+    let response = encode_preview(&source, &linear)?;
+    Ok((response, linear))
 }
 
 fn is_raw_extension(extension: &str) -> bool {
@@ -73,7 +120,7 @@ fn is_raw_extension(extension: &str) -> bool {
     )
 }
 
-fn encode_preview(path: &std::path::Path, linear: LinearPixelBuffer) -> Result<OpenImageResponse, String> {
+fn encode_preview(path: &std::path::Path, linear: &LinearPixelBuffer) -> Result<OpenImageResponse, String> {
     let width = linear.width;
     let height = linear.height;
     if linear.channels != 3 {
@@ -102,6 +149,7 @@ fn encode_preview(path: &std::path::Path, linear: LinearPixelBuffer) -> Result<O
         .to_ascii_uppercase();
 
     Ok(OpenImageResponse {
+        document_id: 0,
         file_name,
         width,
         height,
@@ -113,7 +161,8 @@ fn encode_preview(path: &std::path::Path, linear: LinearPixelBuffer) -> Result<O
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![app_info, open_image_path])
+        .manage(DocumentStore::default())
+        .invoke_handler(tauri::generate_handler![app_info, open_image_path, close_image_document])
         .run(tauri::generate_context!())
         .expect("error while running HumanPro");
 }
@@ -123,9 +172,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn document_store_keeps_linear_pixels_until_closed() {
+        let documents = DocumentStore::default();
+        let pixels = LinearPixelBuffer::new(1, 1, 3, vec![1.5, 0.25, -0.1]).unwrap();
+        let id = documents.insert(pixels).unwrap();
+
+        assert_eq!(documents.get(id).unwrap().data, vec![1.5, 0.25, -0.1]);
+        assert!(documents.close(id).unwrap());
+        assert!(documents.get(id).is_none());
+        assert!(!documents.close(id).unwrap());
+    }
+
+    #[test]
     fn preview_encoding_is_an_explicit_linear_to_srgb_boundary() {
         let linear = LinearPixelBuffer::new(1, 1, 3, vec![1.5, 0.25, -0.1]).unwrap();
-        let response = encode_preview(std::path::Path::new("fixture.raw"), linear.clone())
+        let response = encode_preview(std::path::Path::new("fixture.raw"), &linear)
             .expect("linear pixels should encode as an sRGB PNG preview");
 
         assert_eq!((response.width, response.height), (1, 1));
