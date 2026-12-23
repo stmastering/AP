@@ -5,11 +5,12 @@ concurrency:
   cancel-in-progress: true
 on:
   push:
-    branches: [main, feature/rust-rewrite-foundation, feature/rust-ai-ui-integration, fix/ignore-stale-ai-retouch-results]
+    branches: [feature/rust-ai-ui-integration]
   pull_request:
     branches: [main]
 jobs:
   check:
+    if: github.event_name == 'push' || github.head_ref == 'feature/rust-ai-ui-integration'
     # The legacy Python main branch does not contain a Cargo workspace.
     # Keep this Rust validation active only where the workspace manifest exists.
     runs-on: windows-latest
