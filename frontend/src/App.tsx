@@ -60,9 +60,16 @@ function App() {
         const opened = await invoke<OpenImageResponse>("open_image_path", { path: fixturePath });
         setImage(opened);
         const exposureEv = 0.5;
-        const rendered = await invoke<PreviewUpdateResponse>("render_image_preview", {
+        const rendered = await invoke<PreviewUpdateResponse>("render_tone_preview", {
           documentId: opened.documentId,
-          exposureEv
+          adjustments: {
+            exposureEv,
+            contrast: 0,
+            highlights: 0,
+            shadows: 0,
+            whites: 0,
+            blacks: 0
+          }
         });
         const previewChanged = rendered.previewDataUrl !== opened.previewDataUrl;
         setExposureEv(exposureEv);
@@ -248,7 +255,7 @@ function App() {
             <AdjustmentGroup title="Цвет" icon={<Sparkles size={15} />} rows={["Температура", "Оттенок", "Красочность", "Насыщенность"]} />
             <AdjustmentGroup title="Детали" icon={<WandSparkles size={15} />} rows={["Текстура", "Чёткость", "Удаление дымки"]} />
             <AdjustmentGroup title="Кривые" icon={<SlidersHorizontal size={15} />} rows={["RGB", "Красный", "Зелёный", "Синий"]} />
-            <div className="backend-note">Экспозиция уже применяется в линейном свете на Rust. Исходный документ остаётся неизменным; остальные регуляторы подключаются поэтапно.</div>
+            <div className="backend-note">Экспозиция и тоновые регуляторы работают в линейном свете на Rust. Исходный документ остаётся неизменным; цвет и детализация подключаются следующими этапами.</div>
           </div>}
           {activePanel === "Маски" && <div className="placeholder-panel"><Layers3 size={24} /><b>Маски и локальные коррекции</b><span>Интеграция с HumanPro backend — следующий этап.</span></div>}
           {activePanel === "AI" && <div className="placeholder-panel"><WandSparkles size={24} /><b>AI-инструменты HumanPro</b><span>Сегментация, ретушь кожи и восстановление текстуры будут подключены к этой панели.</span></div>}
