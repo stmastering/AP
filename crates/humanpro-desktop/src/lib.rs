@@ -5,7 +5,6 @@ use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    time::Duration,
     io::Cursor,
     path::PathBuf,
     sync::{
@@ -236,7 +235,7 @@ pub fn run() {
             // frontend initialization fails before it can send that signal.
             let fallback_window = window.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(5));
+                std::thread::sleep(std::time::Duration::from_secs(5));
                 if !matches!(fallback_window.is_visible(), Ok(true)) {
                     eprintln!("HumanPro frontend readiness timed out; forcing window visible.");
                     let _ = fallback_window.show();
