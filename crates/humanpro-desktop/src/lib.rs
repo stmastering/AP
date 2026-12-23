@@ -278,7 +278,23 @@ pub fn run() {
                 .ok_or_else(|| std::io::Error::other("Main window configuration is missing"))?;
             let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .visible(false)
+                .on_navigation(|url| {
+                    let _ = append_ui_smoke_report(&format!("webview-navigation={}\\n", url));
+                    true
+                })
+                .on_page_load(|_webview, payload| {
+                    let _ = append_ui_smoke_report(&format!(
+                        "webview-page-load={:?}\\nwebview-page-url={}\\n",
+                        payload.event(),
+                        payload.url()
+                    ));
+                })
                 .build()?;
+            let startup_url = window.url().map(|url| url.to_string()).unwrap_or_else(|error| format!("url-error:{error}"));
+            let _ = append_ui_smoke_report(&format!(
+                "native-window-created=true\\nnative-window-url={}\\n",
+                startup_url
+            ));
 
             // Match RapidRAW's startup handshake: React explicitly reveals the
             // window after mounting. Never leave users with an invisible app if
