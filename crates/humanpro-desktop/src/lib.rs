@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use humanpro_imaging::{decode_path, PixelBuffer};
+use humanpro_imaging::{decode_path, LinearPixelBuffer, PixelBuffer};
 use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
@@ -47,17 +47,19 @@ fn decode_preview(path: String) -> Result<OpenImageResponse, String> {
         .unwrap_or_default()
         .to_ascii_lowercase();
 
-    let pixels = if is_raw_extension(&extension) {
+    // Keep the application boundary in linear light. RAW must never pass through
+    // the legacy RGB8 decoder; raster inputs are explicitly linearized here too.
+    let linear = if is_raw_extension(&extension) {
         RawlerDecoder
-            .decode(&source, RawOutputProfile::Srgb)
+            .decode_linear(&source, RawOutputProfile::Srgb)
             .map_err(|error| error.to_string())?
     } else {
-        decode_path(&source)
-            .map_err(|error| error.to_string())?
-            .pixels
+        let decoded = decode_path(&source).map_err(|error| error.to_string())?;
+        LinearPixelBuffer::from_srgb8(&decoded.pixels)
+            .map_err(|error| format!("Could not convert raster image to linear working space: {error}"))?
     };
 
-    encode_preview(&source, pixels)
+    encode_preview(&source, linear)
 }
 
 fn is_raw_extension(extension: &str) -> bool {
@@ -71,14 +73,17 @@ fn is_raw_extension(extension: &str) -> bool {
     )
 }
 
-fn encode_preview(path: &std::path::Path, pixels: PixelBuffer) -> Result<OpenImageResponse, String> {
-    let width = pixels.width;
-    let height = pixels.height;
-    if pixels.channels != 3 {
+fn encode_preview(path: &std::path::Path, linear: LinearPixelBuffer) -> Result<OpenImageResponse, String> {
+    let width = linear.width;
+    let height = linear.height;
+    if linear.channels != 3 {
         return Err("Only RGB images are supported by the preview bridge".into());
     }
+    // This is the explicit display boundary. The develop pipeline will consume
+    // LinearPixelBuffer directly; only this PNG preview is quantized to sRGB8.
+    let pixels = linear.to_srgb8().map_err(|error| error.to_string())?;
     let rgb = image::RgbImage::from_raw(width, height, pixels.data)
-        .ok_or_else(|| "Decoded pixel buffer has an invalid shape".to_string())?;
+        .ok_or_else(|| "Converted preview buffer has an invalid shape".to_string())?;
     let preview = DynamicImage::ImageRgb8(rgb).thumbnail(1600, 1600);
     let mut output = Cursor::new(Vec::new());
     preview
