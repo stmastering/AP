@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use humanpro_imaging::{decode_path, LinearPixelBuffer, PixelBuffer};
+use humanpro_imaging::{decode_path, LinearPixelBuffer};
 use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
