@@ -177,3 +177,32 @@ mod tests {
         );
     }
 }
+
+
+#[cfg(test)]
+mod oklab_tests {
+    use super::{linear_rec2020_rgb_to_oklab, oklab_to_linear_rec2020_rgb};
+
+    #[test]
+    fn oklab_round_trip_preserves_hdr_and_out_of_gamut_values() {
+        for source in [
+            [0.18, 0.18, 0.18],
+            [1.8, 0.2, 0.05],
+            [0.1, 0.5, 1.2],
+            [-0.2, 0.4, 0.7],
+        ] {
+            let lab = linear_rec2020_rgb_to_oklab(source);
+            let actual = oklab_to_linear_rec2020_rgb(lab);
+            for (actual, expected) in actual.into_iter().zip(source) {
+                assert!((actual - expected).abs() < 3.0e-5, "{actual} != {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn neutral_rec2020_values_have_near_zero_oklab_chroma() {
+        let lab = linear_rec2020_rgb_to_oklab([0.25, 0.25, 0.25]);
+        assert!(lab[1].abs() < 2.0e-4);
+        assert!(lab[2].abs() < 2.0e-4);
+    }
+}
