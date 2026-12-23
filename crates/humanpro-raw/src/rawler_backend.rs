@@ -1,7 +1,15 @@
 //! RAW decoding and linear development through the pinned `rawler` engine used by RapidRAW.
 use crate::{RawDecoder, RawError, RawOutputProfile};
 use humanpro_imaging::{LinearPixelBuffer, PixelBuffer};
-use rawler::{decoders::RawDecodeParams, rawimage::RawImageData, rawsource::RawSource};
+use rawler::{
+    decoders::RawDecodeParams,
+    imgop::{
+        color::OutputSpace,
+        render::{render, ProcessingStep, RenderOptions, StepSet},
+    },
+    rawimage::RawImageData,
+    rawsource::RawSource,
+};
 use std::path::Path;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -14,7 +22,7 @@ impl RawDecoder for RawlerDecoder {
             .map_err(|error| RawError::Decode(format!("Could not convert linear RAW image to sRGB preview: {error}")))
     }
 
-    fn decode_linear(&self, path: &Path, _profile: RawOutputProfile) -> Result<LinearPixelBuffer, RawError> {
+    fn decode_linear(&self, path: &Path, profile: RawOutputProfile) -> Result<LinearPixelBuffer, RawError> {
         let source = RawSource::new(path)
             .map_err(|error| RawError::Decode(format!("Could not open RAW file: {error}")))?;
         let decoder = rawler::get_decoder(&source)
@@ -23,11 +31,48 @@ impl RawDecoder for RawlerDecoder {
             .raw_image(&source, &RawDecodeParams::default(), false)
             .map_err(|error| RawError::Decode(error.to_string()))?;
 
-        // Rawler's linearize pipeline applies DNG opcodes, black/white scaling,
-        // camera white balance, active-area crop and its sensor-specific demosaic.
-        let developed = raw.linearize()
-            .map_err(|error| RawError::Decode(format!("RAW development failed: {error}")))?;
-        let (width, height, channels) = (developed.width, developed.height, developed.cpp);
+        // RawImage::linearize() deliberately stops in camera space. For the
+        // normal editor working space, use Rawler's color calibration matrix
+        // but omit display rendering (tone curve, profile look and transfer
+        // function), preserving scene-linear sRGB values and HDR headroom.
+        let (width, height, channels, samples) = match profile {
+            RawOutputProfile::Srgb => {
+                let options = RenderOptions {
+                    steps: StepSet::all()
+                        .without(ProcessingStep::ToneCurve)
+                        .without(ProcessingStep::HueSatMap)
+                        .without(ProcessingStep::ProfileRender)
+                        .without(ProcessingStep::TransferFunction),
+                    color_space: OutputSpace::Srgb,
+                    extended_range: true,
+                    ..RenderOptions::default()
+                };
+                let rendered = render(raw, &options)
+                    .map_err(|error| RawError::Decode(format!("Linear sRGB RAW development failed: {error}")))?;
+                (rendered.width, rendered.height, rendered.channels, rendered.data)
+            }
+            RawOutputProfile::Camera => {
+                // Rawler's linearize pipeline applies sensor scaling, DNG
+                // opcodes, demosaic and active-area crop without camera-to-RGB
+                // calibration. Keep these values explicitly camera-linear.
+                let developed = raw.linearize()
+                    .map_err(|error| RawError::Decode(format!("Camera-linear RAW development failed: {error}")))?;
+                let expected = developed.width.checked_mul(developed.height)
+                    .and_then(|n| n.checked_mul(developed.cpp))
+                    .ok_or_else(|| RawError::Decode("Developed RAW dimensions overflow".into()))?;
+                let samples = match &developed.data {
+                    RawImageData::Float(values) if values.len() == expected => values.clone(),
+                    RawImageData::Float(_) => return Err(RawError::Decode(
+                        "Rawler returned a developed float buffer with an unexpected length".into()
+                    )),
+                    RawImageData::Integer(_) => return Err(RawError::Decode(
+                        "Rawler linearize returned integer samples; expected scene-linear f32 data".into()
+                    )),
+                };
+                (developed.width, developed.height, developed.cpp, samples)
+            }
+        };
+
         if width == 0 || height == 0 || !matches!(channels, 1 | 3 | 4) {
             return Err(RawError::Decode(format!(
                 "Unsupported developed RAW layout: {width}x{height}, {channels} channels"
@@ -35,22 +80,14 @@ impl RawDecoder for RawlerDecoder {
         }
         let expected = width.checked_mul(height).and_then(|n| n.checked_mul(channels))
             .ok_or_else(|| RawError::Decode("Developed RAW dimensions overflow".into()))?;
-        // Rawler's linearize() includes its Rescale step, which converts
-        // integer sensor samples to scene-linear f32. Do not guess a 16-bit
-        // divisor here: the source may have a different bit depth, and a
-        // second normalization would silently corrupt the working values.
-        let samples: Vec<f32> = match &developed.data {
-            RawImageData::Float(values) if values.len() == expected => values.clone(),
-            RawImageData::Float(_) => return Err(RawError::Decode(
+        if samples.len() != expected {
+            return Err(RawError::Decode(
                 "Rawler returned a developed float buffer with an unexpected length".into()
-            )),
-            RawImageData::Integer(_) => return Err(RawError::Decode(
-                "Rawler linearize returned integer samples; expected scene-linear f32 data".into()
-            )),
-        };
+            ));
+        }
 
-        // Preserve scene-linear headroom and negative intermediate values. The
-        // display transform is applied only by decode() or the final GPU output.
+        // Preserve scene-linear headroom and negative intermediate values.
+        // Grayscale is expanded; four-channel data drops the auxiliary plane.
         let output_len = width.checked_mul(height).and_then(|n| n.checked_mul(3))
             .ok_or_else(|| RawError::Decode("RGB output dimensions overflow".into()))?;
         let mut rgb = Vec::with_capacity(output_len);
