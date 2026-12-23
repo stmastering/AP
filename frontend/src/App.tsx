@@ -34,9 +34,26 @@ function App() {
 
   useEffect(() => {
     void invoke<AppInfo>("app_info").then(setInfo).catch(() => undefined);
-    // Tell the Rust host that React has mounted and the window can be shown.
-    void invoke("frontend_ready").catch((reason) => {
-      setError(reason instanceof Error ? reason.message : String(reason));
+    // Measure the actual mounted workspace before asking Rust to reveal the
+    // window. The CI smoke test receives the same validated DOM report.
+    requestAnimationFrame(() => {
+      const shell = document.querySelector<HTMLElement>("#root .app-shell");
+      const inspector = document.querySelector(".inspector-panel");
+      const heading = document.querySelector(".empty-state h1")?.textContent ?? "";
+      const rootText = document.querySelector("#root")?.textContent ?? "";
+      const bounds = shell?.getBoundingClientRect();
+      void invoke("frontend_ready", {
+        report: {
+          shell: Boolean(shell),
+          inspector: Boolean(inspector),
+          heading,
+          rootText,
+          width: bounds?.width ?? 0,
+          height: bounds?.height ?? 0
+        }
+      }).catch((reason) => {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      });
     });
   }, []);
 

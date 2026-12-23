@@ -428,80 +428,36 @@ jobs:
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $app = Join-Path $bundle 'HumanPro.exe'
-          # Use an isolated WebView2 profile so an already-running shared
-          # browser process cannot swallow the DevTools launch arguments.
-          $webViewData = Join-Path $env:RUNNER_TEMP 'HumanPro-WebView2-DevTools'
-          New-Item -ItemType Directory -Path $webViewData -Force | Out-Null
-          # GitHub-hosted Windows runners can execute the host elevated. WebView2
-          # ignores browser flags from environment variables for elevated hosts,
-          # so use the documented per-user policy overrides for this CI-only run.
-          # Keep both overrides in policy to avoid mixing env and registry sources.
-          $env:WEBVIEW2_USER_DATA_FOLDER = $webViewData
-          $webViewPolicyRoot = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2'
-          $webViewArgsPolicyPath = Join-Path $webViewPolicyRoot 'AdditionalBrowserArguments'
-          New-Item -Path $webViewArgsPolicyPath -Force | Out-Null
-          New-ItemProperty -Path $webViewArgsPolicyPath -Name '*' -Value '--remote-debugging-port=9222 --remote-allow-origins=*' -PropertyType String -Force | Out-Null
+          # The frontend reports measured DOM state through the existing Tauri
+          # IPC command. This avoids relying on WebView2 remote-debugging flags,
+          # which elevated hosted runners may ignore.
+          $smokeReport = Join-Path $env:RUNNER_TEMP 'HumanPro-ui-smoke-report.txt'
+          Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
+          $env:HUMANPRO_UI_SMOKE_REPORT = $smokeReport
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $deadline = (Get-Date).AddSeconds(35)
-            $devtools = $null
-            do {
+            while (!(Test-Path $smokeReport) -and (Get-Date) -lt $deadline) {
               $process.Refresh()
               if ($process.HasExited) {
-                throw "Packaged HumanPro.exe exited before the UI became available (exit code $($process.ExitCode))."
+                throw "Packaged HumanPro.exe exited before React reported readiness (exit code $($process.ExitCode))."
               }
-              try { $devtools = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 2 } catch { Start-Sleep -Milliseconds 500 }
-            } while (!$devtools -and (Get-Date) -lt $deadline)
-            if (!$devtools) {
+              Start-Sleep -Milliseconds 250
+            }
+            if (!(Test-Path $smokeReport)) {
               Write-Host "HumanPro process: PID=$($process.Id), HWND=$($process.MainWindowHandle), title='$($process.MainWindowTitle)'"
               Get-CimInstance Win32_Process |
                 Where-Object { $_.ParentProcessId -eq $process.Id -or $_.ProcessId -eq $process.Id } |
                 Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-String -Width 300 | Write-Host
-              throw 'WebView2 DevTools endpoint did not become available; UI startup cannot be verified.'
+              throw 'React did not report a rendered photo workspace within 35 seconds.'
             }
-
-            # Node 22 provides the WebSocket client used to query the actual
-            # WebView DOM. A live process or a created native window alone is
-            # not enough: require the React app shell and visible workspace.
-            @'
-            const targets = await fetch("http://127.0.0.1:9222/json").then(r => r.json());
-            const page = targets.find(t => t.type === "page" && t.webSocketDebuggerUrl);
-            if (!page) throw new Error("No WebView2 page target was exposed");
-            const ws = new WebSocket(page.webSocketDebuggerUrl);
-            await new Promise((resolve, reject) => {
-              ws.addEventListener("open", resolve, { once: true });
-              ws.addEventListener("error", reject, { once: true });
-            });
-            const result = await new Promise((resolve, reject) => {
-              const timeout = setTimeout(() => reject(new Error("Timed out waiting for React DOM inspection")), 10000);
-              ws.addEventListener("message", event => {
-                const message = JSON.parse(event.data);
-                if (message.id !== 1) return;
-                clearTimeout(timeout);
-                resolve(message);
-              });
-              ws.send(JSON.stringify({
-                id: 1,
-                method: "Runtime.evaluate",
-                params: {
-                  expression: "JSON.stringify({title:document.title, shell:!!document.querySelector('#root .app-shell'), heading:document.querySelector('.empty-state h1')?.textContent || '', inspector:!!document.querySelector('.inspector-panel'), rootText:document.querySelector('#root')?.innerText || '', width:document.querySelector('.app-shell')?.getBoundingClientRect().width || 0, height:document.querySelector('.app-shell')?.getBoundingClientRect().height || 0})",
-                  returnByValue: true
-                }
-              }));
-            });
-            ws.close();
-            if (result.error) throw new Error(JSON.stringify(result.error));
-            const ui = JSON.parse(result.result.result.value);
-            console.log("WebView2 React UI:", JSON.stringify(ui));
-            if (!ui.shell || !ui.inspector || ui.width < 900 || ui.height < 600 ||
-                !ui.rootText.includes("Библиотека") || !ui.rootText.includes("Инспектор") ||
-                !ui.heading.includes("фотостудия")) {
-              throw new Error("HumanPro window is alive but the expected React photo workspace did not render.");
+            $report = Get-Content -LiteralPath $smokeReport -Raw
+            Write-Host "React UI smoke report: $report"
+            if ($report -notmatch 'HumanPro React UI ready' -or
+                $report -notmatch 'width=([9-9][0-9]{2,}|[1-9][0-9]{3,})' -or
+                $report -notmatch 'height=([6-9][0-9]{2,}|[1-9][0-9]{3,})') {
+              throw "React UI smoke report did not meet the minimum workspace dimensions: $report"
             }
-            console.log("React photo workspace rendered and is visible in WebView2.");
-          '@ | node --input-type=module
-            if ($LASTEXITCODE -ne 0) { throw 'WebView2 React UI smoke test failed.' }
-
             $process.Refresh()
             if ($process.HasExited) { throw "Packaged HumanPro.exe exited after rendering its UI (exit code $($process.ExitCode))." }
           }
@@ -516,9 +472,8 @@ jobs:
           }
           finally {
             if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
-            Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
-            Remove-Item $webViewArgsPolicyPath -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item $webViewData -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:HUMANPRO_UI_SMOKE_REPORT -ErrorAction SilentlyContinue
+            Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
           }
           Write-Host 'Packaged app starts and renders the React photo workspace in WebView2.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue

@@ -2,7 +2,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use humanpro_imaging::{decode_path, LinearPixelBuffer};
 use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use image::{DynamicImage, ImageFormat};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::Cursor,
@@ -69,8 +69,49 @@ impl DocumentStore {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FrontendReadyReport {
+    shell: bool,
+    inspector: bool,
+    heading: String,
+    root_text: String,
+    width: f64,
+    height: f64,
+}
+
 #[tauri::command]
-fn frontend_ready(window: tauri::WebviewWindow) -> Result<(), String> {
+fn frontend_ready(
+    window: tauri::WebviewWindow,
+    report: FrontendReadyReport,
+) -> Result<(), String> {
+    if !report.shell
+        || !report.inspector
+        || report.width < 900.0
+        || report.height < 600.0
+        || !report.root_text.contains("Библиотека")
+        || !report.root_text.contains("Инспектор")
+        || !report.heading.to_lowercase().contains("фотостудия")
+    {
+        return Err(format!(
+            "React workspace did not pass readiness checks ({}x{}, shell={}, inspector={})",
+            report.width, report.height, report.shell, report.inspector
+        ));
+    }
+
+    // CI opts into a machine-readable handshake. Normal desktop launches do
+    // not write files or depend on any browser debugging flags.
+    if let Some(path) = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT") {
+        std::fs::write(
+            PathBuf::from(path),
+            format!(
+                "HumanPro React UI ready\nwidth={}\nheight={}\n",
+                report.width, report.height
+            ),
+        )
+        .map_err(|error| format!("Could not write UI smoke report: {error}"))?;
+    }
+
     window
         .show()
         .map_err(|error| format!("Failed to show HumanPro window: {error}"))?;
