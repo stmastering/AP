@@ -226,6 +226,31 @@ jobs:
             if (!(Test-Path $runtimeFile)) { throw "Pinned AI runtime is missing from staging: $runtimeFile" }
             Copy-Item $runtimeFile $bundle
           }
+          # Resolve each staged native runtime explicitly before launching the GUI.
+          # This identifies the exact DLL whose import table requests a missing entry point.
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class NativeLoaderProbe {
+              [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+              public static extern IntPtr LoadLibraryW(string path);
+              [DllImport("kernel32", SetLastError = true)]
+              public static extern bool FreeLibrary(IntPtr module);
+              [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+              public static extern bool SetDllDirectoryW(string path);
+          }
+          '@
+          [void][NativeLoaderProbe]::SetDllDirectoryW($bundle)
+          foreach ($runtimeName in @('libmediapipe.dll', 'onnxruntime.dll', 'libLiteRt.dll')) {
+            $runtimePath = Join-Path $bundle $runtimeName
+            $module = [NativeLoaderProbe]::LoadLibraryW($runtimePath)
+            if ($module -eq [IntPtr]::Zero) {
+              $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+              throw "Native loader failed for $runtimeName (Win32 error $errorCode)"
+            }
+            [void][NativeLoaderProbe]::FreeLibrary($module)
+            Write-Host "Native loader probe passed: $runtimeName"
+          }
           @'
           HumanPro Windows preview (x64)
 
