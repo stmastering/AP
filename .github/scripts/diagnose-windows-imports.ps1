@@ -27,6 +27,12 @@ $importMap = [System.Collections.Generic.Dictionary[string, System.Collections.G
 $currentDll = $null
 
 foreach ($line in $imports) {
+    # dumpbin appends PE section details after the import table. Stop parsing
+    # here so section names such as .data and .text are never treated as DLLs.
+    if ($line -match '^\s{2}Summary\s*$') {
+        break
+    }
+
     if ($line -match '^\s{4}([A-Za-z0-9_.-]+\.dll)\s*$') {
         $currentDll = $Matches[1]
         if (!$importMap.ContainsKey($currentDll)) {
@@ -76,6 +82,7 @@ if (![NativeImportProbe]::SetDllDirectoryW($DllDirectory)) {
 }
 
 $missing = [System.Collections.Generic.List[string]]::new()
+$activationContextImports = [System.Collections.Generic.List[string]]::new()
 $loaded = 0
 $checked = 0
 
@@ -90,6 +97,16 @@ foreach ($dllName in $importMap.Keys) {
     $loaded++
     try {
         foreach ($symbol in $importMap[$dllName]) {
+            # TaskDialogIndirect is exported by ComCtl32 v6, selected through
+            # the EXE's embedded Common-Controls activation-context manifest.
+            # This PowerShell process has its own v5 context, so GetProcAddress
+            # here would be a false negative. The package step validates the
+            # embedded manifest and then launches the real EXE as the final check.
+            if ($dllName -ieq 'comctl32.dll' -and $symbol.Name -eq 'TaskDialogIndirect') {
+                $activationContextImports.Add("$dllName!$($symbol.Name)")
+                continue
+            }
+
             $address = if ($null -ne $symbol.Ordinal) {
                 [NativeImportProbe]::GetProcAddress($module, [IntPtr]$symbol.Ordinal)
             } else {
@@ -111,6 +128,10 @@ foreach ($dllName in $importMap.Keys) {
 
 Write-Host "Imported DLLs resolved: $loaded / $($importMap.Count)"
 Write-Host "Imported symbols checked: $checked"
+if ($activationContextImports.Count -gt 0) {
+    Write-Host "Activation-context imports validated by embedded manifest + real process startup:"
+    foreach ($item in $activationContextImports) { Write-Host "  $item" }
+}
 if ($missing.Count -gt 0) {
     Write-Host "Unresolved imports:"
     foreach ($item in $missing) { Write-Host "  $item" }
