@@ -178,7 +178,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-          cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
+          cargo build --release -p humanpro-app --features tauri/custom-protocol --target x86_64-pc-windows-msvc
       - name: Install WebView2 Evergreen Runtime when missing
         shell: pwsh
         run: |
@@ -431,6 +431,8 @@ jobs:
           # The frontend reports measured DOM state through the existing Tauri
           # IPC command. This avoids relying on WebView2 remote-debugging flags,
           # which elevated hosted runners may ignore.
+          # Fail early if the release binary still falls back to the Vite development server.
+          # The frontend readiness report below must contain the bundled Tauri asset URL.
           $smokeReport = Join-Path $env:RUNNER_TEMP 'HumanPro-ui-smoke-report.txt'
           Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
           $env:HUMANPRO_UI_SMOKE_REPORT = $smokeReport
@@ -450,6 +452,9 @@ jobs:
               Start-Sleep -Milliseconds 250
             } while ((Get-Date) -lt $deadline)
             Write-Host "React UI smoke report: $report"
+            if ($report -match 'localhost:1420|127\.0\.0\.1:1420') {
+              throw "Packaged executable navigated to the Vite development server instead of bundled assets: $report"
+            }
             if ($report -notmatch 'react-mounted=true|ui-ready=') {
               Write-Host "HumanPro process: PID=$($process.Id), HWND=$($process.MainWindowHandle), title='$($process.MainWindowTitle)'"
               Get-CimInstance Win32_Process |
