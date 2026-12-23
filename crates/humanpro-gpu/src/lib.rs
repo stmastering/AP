@@ -142,7 +142,7 @@ impl GpuDevelopEngine {
         let mut output = Vec::with_capacity(expected);
         for pixel_batch in source.data.chunks(PIXELS_PER_BATCH * 3) {
             let count = pixel_batch.len() / 3;
-            let packed: Vec<[f32; 4]> = pixel_batch.chunks_exact(3)
+            let packed: Vec<[f32; 4]> = pixel_batch.as_chunks::<3>().0.iter()
                 .map(|pixel| [pixel[0], pixel[1], pixel[2], 1.0])
                 .collect();
             let params = LinearDevelopParams {
