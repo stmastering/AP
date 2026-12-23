@@ -2,6 +2,7 @@ use super::GpuRuntime;
 use half::f16;
 use humanpro_imaging::LinearPixelBuffer;
 use std::sync::mpsc;
+use wgpu::util::DeviceExt;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -31,9 +32,9 @@ impl GpuRuntime {
             || source.height > self.device.limits().max_texture_dimension_2d {
             return Err("Image exceeds the GPU 2D texture dimension limit".into());
         }
-        let mut rgba = Vec::<f16>::with_capacity(count * 4);
+        let mut rgba = Vec::<u16>::with_capacity(count * 4);
         for rgb in source.data.chunks_exact(3) {
-            rgba.extend([f16::from_f32(rgb[0]), f16::from_f32(rgb[1]), f16::from_f32(rgb[2]), f16::ONE]);
+            rgba.extend([f16::from_f32(rgb[0]).to_bits(), f16::from_f32(rgb[1]).to_bits(), f16::from_f32(rgb[2]).to_bits(), f16::ONE.to_bits()]);
         }
         let extent = wgpu::Extent3d { width: source.width, height: source.height, depth_or_array_layers: 1 };
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING
