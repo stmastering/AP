@@ -207,6 +207,88 @@ async fn render_image_preview(
     Ok(PreviewUpdateResponse { preview_data_url })
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToneAdjustments {
+    exposure_ev: f32,
+    contrast: f32,
+    highlights: f32,
+    shadows: f32,
+    whites: f32,
+    blacks: f32,
+}
+
+#[tauri::command]
+async fn render_tone_preview(
+    document_id: u64,
+    adjustments: ToneAdjustments,
+    documents: State<'_, DocumentStore>,
+) -> Result<PreviewUpdateResponse, String> {
+    let source = documents.get(document_id)?;
+    let preview_data_url = tauri::async_runtime::spawn_blocking(move || {
+        let developed = apply_tone_adjustments(&source, adjustments)?;
+        encode_preview_data_url(&developed)
+    })
+    .await
+    .map_err(|error| format!("Tone preview worker failed: {error}"))??;
+
+    Ok(PreviewUpdateResponse { preview_data_url })
+}
+
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn apply_tone_adjustments(
+    source: &LinearPixelBuffer,
+    edits: ToneAdjustments,
+) -> Result<LinearPixelBuffer, String> {
+    let values = [
+        edits.exposure_ev,
+        edits.contrast,
+        edits.highlights,
+        edits.shadows,
+        edits.whites,
+        edits.blacks,
+    ];
+    if values.iter().any(|value| !value.is_finite()) {
+        return Err("Tone adjustments must contain only finite values".into());
+    }
+    if source.channels != 3 || source.data.len() != source.width as usize * source.height as usize * 3 {
+        return Err("Tone development requires a packed RGB linear image".into());
+    }
+
+    let exposure = 2.0_f32.powf(edits.exposure_ev.clamp(-20.0, 20.0));
+    let contrast = 1.0 + edits.contrast.clamp(-100.0, 100.0) / 100.0;
+    let highlights = edits.highlights.clamp(-100.0, 100.0) / 100.0;
+    let shadows = edits.shadows.clamp(-100.0, 100.0) / 100.0;
+    let whites = edits.whites.clamp(-100.0, 100.0) / 100.0;
+    let blacks = edits.blacks.clamp(-100.0, 100.0) / 100.0;
+
+    let mut output = Vec::with_capacity(source.data.len());
+    for pixel in source.data.chunks_exact(3) {
+        let exposed = [pixel[0] * exposure, pixel[1] * exposure, pixel[2] * exposure];
+        let luminance = (0.2126 * exposed[0] + 0.7152 * exposed[1] + 0.0722 * exposed[2]).max(0.0);
+        let shadow_mask = 1.0 - smoothstep(0.0, 0.5, luminance);
+        let highlight_mask = smoothstep(0.5, 1.5, luminance);
+        let black_mask = 1.0 - smoothstep(0.0, 0.35, luminance);
+        let white_mask = smoothstep(0.65, 1.5, luminance);
+
+        for channel in exposed {
+            let contrasted = (channel - 0.18) * contrast + 0.18;
+            let tonal = shadows * shadow_mask * 0.25
+                + highlights * highlight_mask * 0.25
+                + blacks * black_mask * 0.2
+                + whites * white_mask * 0.2;
+            output.push((contrasted + tonal).max(0.0));
+        }
+    }
+
+    LinearPixelBuffer::new(source.width, source.height, 3, output)
+        .map_err(|error| format!("Tone development produced an invalid image: {error}"))
+}
+
 fn apply_linear_exposure(
     source: &LinearPixelBuffer,
     exposure_ev: f32,
@@ -360,7 +442,8 @@ pub fn run() {
             ui_smoke_fixture_path,
             ui_smoke_image_ready,
             close_image_document,
-            render_image_preview
+            render_image_preview,
+            render_tone_preview
         ])
         .run(tauri::generate_context!())
         .expect("error while running HumanPro");
@@ -393,6 +476,41 @@ mod tests {
         assert!(encode_preview_data_url(&exposed)
             .expect("exposed pixels should encode as a display preview")
             .starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn tone_adjustments_are_neutral_by_default_and_preserve_source() {
+        let source = LinearPixelBuffer::new(1, 1, 3, vec![0.2, 0.4, 0.8]).unwrap();
+        let edits = ToneAdjustments {
+            exposure_ev: 0.0, contrast: 0.0, highlights: 0.0,
+            shadows: 0.0, whites: 0.0, blacks: 0.0,
+        };
+        let result = apply_tone_adjustments(&source, edits).unwrap();
+        assert_eq!(result.data, source.data);
+        assert_eq!(source.data, vec![0.2, 0.4, 0.8]);
+    }
+
+    #[test]
+    fn tone_adjustments_change_pixels_without_mutating_the_document() {
+        let source = LinearPixelBuffer::new(2, 1, 3, vec![0.05, 0.05, 0.05, 0.8, 0.8, 0.8]).unwrap();
+        let edits = ToneAdjustments {
+            exposure_ev: 0.0, contrast: 25.0, highlights: -40.0,
+            shadows: 35.0, whites: -20.0, blacks: 15.0,
+        };
+        let result = apply_tone_adjustments(&source, edits).unwrap();
+        assert_ne!(result.data, source.data);
+        assert_eq!(source.data, vec![0.05, 0.05, 0.05, 0.8, 0.8, 0.8]);
+        assert!(result.data.iter().all(|value| value.is_finite() && *value >= 0.0));
+    }
+
+    #[test]
+    fn tone_adjustments_reject_non_finite_values() {
+        let source = LinearPixelBuffer::new(1, 1, 3, vec![0.5, 0.5, 0.5]).unwrap();
+        let edits = ToneAdjustments {
+            exposure_ev: 0.0, contrast: f32::NAN, highlights: 0.0,
+            shadows: 0.0, whites: 0.0, blacks: 0.0,
+        };
+        assert!(apply_tone_adjustments(&source, edits).is_err());
     }
 
     #[test]

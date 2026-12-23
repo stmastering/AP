@@ -26,6 +26,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exposureEv, setExposureEv] = useState(0);
+  const [tone, setTone] = useState({ contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0 });
   const previewRequestId = useRef(0);
   const [activePanel, setActivePanel] = useState("Разработка");
   const [libraryOpen, setLibraryOpen] = useState(true);
@@ -112,6 +113,7 @@ function App() {
         }
         previewRequestId.current += 1;
         setExposureEv(0);
+        setTone({ contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0 });
         setImage(result);
       } finally {
         setBusy(false);
@@ -121,15 +123,15 @@ function App() {
     }
   };
 
-  const renderExposure = async (value: number) => {
+  const renderDevelop = async (exposure: number, adjustments: typeof tone) => {
     if (!image) return;
     const documentId = image.documentId;
     const requestId = ++previewRequestId.current;
     setError(null);
     try {
-      const result = await invoke<PreviewUpdateResponse>("render_image_preview", {
+      const result = await invoke<PreviewUpdateResponse>("render_tone_preview", {
         documentId,
-        exposureEv: value
+        adjustments: { exposureEv: exposure, ...adjustments }
       });
       if (requestId !== previewRequestId.current) return;
       setImage((current) => current?.documentId === documentId
@@ -142,6 +144,13 @@ function App() {
     }
   };
 
+  const renderExposure = (value: number) => renderDevelop(value, tone);
+  const commitTone = (key: keyof typeof tone, value: number) => {
+    const next = { ...tone, [key]: value };
+    setTone(next);
+    void renderDevelop(exposureEv, next);
+  };
+
   return (
     <main className="app-shell">
       <header className="titlebar" data-tauri-drag-region>
@@ -150,7 +159,9 @@ function App() {
           <button className="toolbar-button" disabled={busy} onClick={() => void openPhoto()}><FolderOpen size={15} /> Открыть</button>
           <button className="toolbar-button" disabled={!image || exposureEv === 0} onClick={() => {
             setExposureEv(0);
-            void renderExposure(0);
+            const neutralTone = { contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0 };
+            setTone(neutralTone);
+            void renderDevelop(0, neutralTone);
           }}><RotateCcw size={15} /> Сброс</button>
           <button className="toolbar-button" disabled={!image}><Download size={15} /> Экспорт</button>
         </div>
@@ -226,7 +237,14 @@ function App() {
                 void renderExposure(value);
               }}
             />
-            <AdjustmentGroup title="Свет" icon={<Sun size={15} />} rows={["Контраст", "Света", "Тени", "Белые", "Чёрные"]} />
+            <ToneAdjustmentGroup
+              title="Свет"
+              icon={<Sun size={15} />}
+              disabled={!image || busy}
+              values={tone}
+              onChange={(key, value) => setTone((current) => ({ ...current, [key]: value }))}
+              onCommit={commitTone}
+            />
             <AdjustmentGroup title="Цвет" icon={<Sparkles size={15} />} rows={["Температура", "Оттенок", "Красочность", "Насыщенность"]} />
             <AdjustmentGroup title="Детали" icon={<WandSparkles size={15} />} rows={["Текстура", "Чёткость", "Удаление дымки"]} />
             <AdjustmentGroup title="Кривые" icon={<SlidersHorizontal size={15} />} rows={["RGB", "Красный", "Зелёный", "Синий"]} />
@@ -274,6 +292,50 @@ function ExposureControl({
       onKeyUp={(event) => onCommit(Number(event.currentTarget.value))}
     />
     <div className="exposure-scale"><span>−5 EV</span><span>0</span><span>+5 EV</span></div>
+  </section>;
+}
+
+type ToneKey = "contrast" | "highlights" | "shadows" | "whites" | "blacks";
+const toneRows: { key: ToneKey; label: string }[] = [
+  { key: "contrast", label: "Контраст" },
+  { key: "highlights", label: "Света" },
+  { key: "shadows", label: "Тени" },
+  { key: "whites", label: "Белые" },
+  { key: "blacks", label: "Чёрные" }
+];
+
+function ToneAdjustmentGroup({
+  title, icon, disabled, values, onChange, onCommit
+}: {
+  title: string;
+  icon: ReactNode;
+  disabled: boolean;
+  values: Record<ToneKey, number>;
+  onChange: (key: ToneKey, value: number) => void;
+  onCommit: (key: ToneKey, value: number) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  return <section className="adjustment-group">
+    <button className="adjustment-heading" onClick={() => setExpanded(!expanded)}>
+      {icon}<b>{title}</b><span>{expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+    </button>
+    {expanded && <div className="tone-adjustments">
+      {toneRows.map(({ key, label }) => <div className="tone-row" key={key}>
+        <div className="tone-row-heading"><label htmlFor={`tone-${key}`}>{label}</label><span>{values[key] > 0 ? "+" : ""}{values[key]}</span></div>
+        <input
+          id={`tone-${key}`}
+          type="range"
+          min={-100}
+          max={100}
+          step={1}
+          value={values[key]}
+          disabled={disabled}
+          onChange={(event) => onChange(key, Number(event.currentTarget.value))}
+          onPointerUp={(event) => onCommit(key, Number(event.currentTarget.value))}
+          onKeyUp={(event) => onCommit(key, Number(event.currentTarget.value))}
+        />
+      </div>)}
+    </div>}
   </section>;
 }
 
