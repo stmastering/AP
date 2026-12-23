@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 
 type OpenImageResponse = {
+  documentId: number;
   fileName: string;
   width: number;
   height: number;
@@ -52,6 +53,9 @@ function App() {
       setBusy(true);
       try {
         const result = await invoke<OpenImageResponse>("open_image_path", { path: selected });
+        if (image) {
+          await invoke("close_image_document", { documentId: image.documentId }).catch(() => undefined);
+        }
         setImage(result);
       } finally {
         setBusy(false);
