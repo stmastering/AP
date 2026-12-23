@@ -261,7 +261,7 @@ jobs:
           HumanPro Windows preview (x64)
 
           Start HumanPro.exe. Keep the executable, models folder and runtime DLLs together.
-          No Rust toolchain is required. Microsoft Visual C++ 2015-2022 Redistributable (x64) must be installed.
+          No Rust toolchain or separately installed Visual C++ Redistributable is required; the matching x64 MSVC runtime DLLs are bundled beside the executable.
 
           Included in this preview:
           - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by rawler (including Nikon NEF/NRW).
@@ -304,30 +304,22 @@ jobs:
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $app = Join-Path $bundle 'HumanPro.exe'
-          # Run once with the bundled MSVC CRT, then without it. This A/B test
-          # distinguishes an incompatible app-local CRT from a system/runtime issue.
-          $crtBackup = Join-Path $bundle 'crt-backup'
-          New-Item -ItemType Directory -Force -Path $crtBackup | Out-Null
-          $crtNames = @('concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','msvcp140_codecvt_ids.dll','vccorlib140.dll','vcruntime140.dll','vcruntime140_1.dll','vcruntime140_threads.dll')
-          foreach ($name in $crtNames) {
-            $path = Join-Path $bundle $name
-            if (Test-Path $path) { Move-Item $path $crtBackup }
-          }
+          # Keep the matching app-local MSVC CRT in place: the package must be
+          # tested in the same dependency layout that will be shipped.
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           Start-Sleep -Seconds 8
           $process.Refresh()
           if ($process.HasExited) {
-            Write-Host "Startup without app-local CRT exited: $($process.ExitCode)"
+            Write-Host "Packaged startup exited: $($process.ExitCode)"
             if (Test-Path $stdout) { Get-Content $stdout }
             if (Test-Path $stderr) { Get-Content $stderr }
             $since = (Get-Date).AddMinutes(-3)
             Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
               Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
-            throw "Packaged HumanPro.exe failed without app-local CRT (exit code $($process.ExitCode))."
+            throw "Packaged HumanPro.exe failed to stay running with its bundled MSVC CRT (exit code $($process.ExitCode))."
           }
           Stop-Process -Id $process.Id -Force
-          Write-Host 'Packaged app starts successfully with system MSVC CRT.'
-          Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
+          Write-Host 'Packaged app starts successfully with its bundled MSVC CRT.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview
