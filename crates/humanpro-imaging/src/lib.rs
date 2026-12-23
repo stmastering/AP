@@ -7,7 +7,7 @@ mod lut;
 mod stage_cache;
 pub use white_balance::{
     WhiteBalance, adaptation_log_gains, camera_to_working, from_adjustments,
-    from_dual_illuminant_camera_neutral, pick_white_balance, rgb_to_lms,
+    pick_white_balance, rgb_to_lms,
     MAX_TEMPERATURE, MAX_TINT, MIN_TEMPERATURE, MIRED_PER_RELATIVE_UNIT,
     TINT_PER_RELATIVE_UNIT,
 };
