@@ -4,7 +4,7 @@
 //! ports its per-pixel color processing to HumanPro's recipe model.
 use bytemuck::{Pod, Zeroable};
 use humanpro_core::{EditState, curve_lut};
-use humanpro_imaging::PixelBuffer;
+use humanpro_imaging::{LinearPixelBuffer, PixelBuffer};
 use std::sync::mpsc;
 use wgpu::util::DeviceExt;
 
@@ -21,11 +21,20 @@ struct DevelopParams {
     color: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LinearDevelopParams {
+    dims: [u32; 4],
+    exposure: [f32; 4],
+}
+
 pub struct GpuDevelopEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
+    linear_pipeline: wgpu::ComputePipeline,
+    linear_bind_group_layout: wgpu::BindGroupLayout,
     adapter_name: String,
 }
 
@@ -67,11 +76,145 @@ impl GpuDevelopEngine {
             compilation_options: Default::default(),
             cache: None,
         });
-        Self { device, queue, pipeline, bind_group_layout, adapter_name }
+        let linear_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("HumanPro Linear Develop WGSL"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("linear_develop.wgsl").into()),
+        });
+        let linear_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("HumanPro Linear Develop Bind Group Layout"),
+            entries: &[
+                storage_layout_entry(0, true),
+                storage_layout_entry(1, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let linear_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("HumanPro Linear Develop Pipeline Layout"),
+            bind_group_layouts: &[&linear_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let linear_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("HumanPro Linear Develop Compute Pipeline"),
+            layout: Some(&linear_layout),
+            module: &linear_shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        Self { device, queue, pipeline, bind_group_layout, linear_pipeline, linear_bind_group_layout, adapter_name }
     }
 
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name
+    }
+
+    /// Apply exposure directly to scene-linear float pixels. No display clamp,
+    /// gamma encoding, or RGB8 quantization occurs in this render stage.
+    pub fn render_linear_exposure(
+        &self,
+        source: &LinearPixelBuffer,
+        exposure_ev: f32,
+    ) -> Result<LinearPixelBuffer, String> {
+        if source.channels != 3 {
+            return Err("Linear GPU develop currently expects packed RGB f32 pixels".into());
+        }
+        let pixel_count = (source.width as usize).checked_mul(source.height as usize)
+            .ok_or_else(|| "Image dimensions overflow".to_string())?;
+        let expected = pixel_count.checked_mul(3)
+            .ok_or_else(|| "Linear RGB buffer dimensions overflow".to_string())?;
+        if source.data.len() != expected {
+            return Err("Linear RGB buffer length does not match image dimensions".into());
+        }
+        if !exposure_ev.is_finite() {
+            return Err("Exposure must be a finite number".into());
+        }
+
+        let gain = 2.0_f32.powf(exposure_ev.clamp(-20.0, 20.0));
+        let mut output = Vec::with_capacity(expected);
+        for pixel_batch in source.data.chunks(PIXELS_PER_BATCH * 3) {
+            let count = pixel_batch.len() / 3;
+            let packed: Vec<[f32; 4]> = pixel_batch.chunks_exact(3)
+                .map(|pixel| [pixel[0], pixel[1], pixel[2], 1.0])
+                .collect();
+            let params = LinearDevelopParams {
+                dims: [count as u32, 0, 0, 0],
+                exposure: [gain, 0.0, 0.0, 0.0],
+            };
+            let source_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("HumanPro Linear Develop Input"),
+                contents: bytemuck::cast_slice(&packed),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let output_size = (count * std::mem::size_of::<[f32; 4]>()) as u64;
+            let output_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("HumanPro Linear Develop Output"),
+                size: output_size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let uniform_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("HumanPro Linear Develop Parameters"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("HumanPro Linear Develop Readback"),
+                size: output_size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("HumanPro Linear Develop Bind Group"),
+                layout: &self.linear_bind_group_layout,
+                entries: &[
+                    buffer_entry(0, &source_buffer),
+                    buffer_entry(1, &output_buffer),
+                    buffer_entry(2, &uniform_buffer),
+                ],
+            });
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("HumanPro Linear Develop Encoder"),
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("HumanPro Linear Develop Pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.linear_pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.dispatch_workgroups((count as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
+            encoder.copy_buffer_to_buffer(&output_buffer, 0, &readback, 0, output_size);
+            self.queue.submit(Some(encoder.finish()));
+
+            let slice = readback.slice(..);
+            let (sender, receiver) = mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| { let _ = sender.send(result); });
+            self.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            }).map_err(|error| format!("Linear GPU readback poll failed: {error}"))?;
+            receiver.recv().map_err(|error| format!("Linear GPU readback channel failed: {error}"))?
+                .map_err(|error| format!("Linear GPU readback mapping failed: {error}"))?;
+            {
+                let mapped = slice.get_mapped_range();
+                for pixel in bytemuck::cast_slice::<u8, [f32; 4]>(&mapped) {
+                    output.extend_from_slice(&pixel[..3]);
+                }
+            }
+            readback.unmap();
+        }
+        LinearPixelBuffer::new(source.width, source.height, 3, output)
+            .map_err(|error| error.to_string())
     }
 
     pub fn render_color_transform(&self, source: &PixelBuffer, edits: &EditState) -> Result<PixelBuffer, String> {
