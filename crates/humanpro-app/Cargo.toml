@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 humanpro-desktop = { path = "../humanpro-desktop" }
+
+[build-dependencies]
+winres = "0.1"
