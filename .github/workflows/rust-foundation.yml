@@ -428,9 +428,12 @@ jobs:
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $app = Join-Path $bundle 'HumanPro.exe'
-          # Keep the matching app-local MSVC CRT in place and expose the
-          # WebView2 DevTools endpoint so CI can assert that React rendered.
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          # Use an isolated WebView2 profile so an already-running shared
+          # browser process cannot swallow the DevTools launch arguments.
+          $webViewData = Join-Path $env:RUNNER_TEMP 'HumanPro-WebView2-DevTools'
+          New-Item -ItemType Directory -Path $webViewData -Force | Out-Null
+          $env:WEBVIEW2_USER_DATA_FOLDER = $webViewData
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222 --remote-allow-origins=*'
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $deadline = (Get-Date).AddSeconds(35)
@@ -442,7 +445,13 @@ jobs:
               }
               try { $devtools = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 2 } catch { Start-Sleep -Milliseconds 500 }
             } while (!$devtools -and (Get-Date) -lt $deadline)
-            if (!$devtools) { throw 'WebView2 DevTools endpoint did not become available; UI startup cannot be verified.' }
+            if (!$devtools) {
+              Write-Host "HumanPro process: PID=$($process.Id), HWND=$($process.MainWindowHandle), title='$($process.MainWindowTitle)'"
+              Get-CimInstance Win32_Process |
+                Where-Object { $_.ParentProcessId -eq $process.Id -or $_.ProcessId -eq $process.Id } |
+                Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-String -Width 300 | Write-Host
+              throw 'WebView2 DevTools endpoint did not become available; UI startup cannot be verified.'
+            }
 
             # Node 22 provides the WebSocket client used to query the actual
             # WebView DOM. A live process or a created native window alone is
@@ -501,6 +510,8 @@ jobs:
           finally {
             if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
             Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+            Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
+            Remove-Item $webViewData -Recurse -Force -ErrorAction SilentlyContinue
           }
           Write-Host 'Packaged app starts and renders the React photo workspace in WebView2.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
