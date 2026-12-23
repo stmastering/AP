@@ -298,7 +298,106 @@ jobs:
           # default v5 comctl32.dll loaded into an unrelated PowerShell process.
           # Validate the EXE's own SxS manifest before deferring that one import
           # to the real application startup smoke test below.
-          $mt = (Get-Command mt.exe -ErrorAction Stop).Source
+          $mt = (Get-Command mt.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+          if (!$mt) {
+            # Hosted Windows images install the SDK tool without always adding
+            # its versioned directory to PATH. Resolve the Windows 10 SDK root
+            # from the documented registry location, then select x64 mt.exe.
+            $sdkRoots = @()
+            $sdkRegistryKeys = @(
+              'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots',
+              'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots'
+            )
+            foreach ($sdkRegistryKey in $sdkRegistryKeys) {
+              if (Test-Path $sdkRegistryKey) {
+                $sdkRoot = (Get-ItemProperty -Path $sdkRegistryKey -Name KitsRoot10 -ErrorAction SilentlyContinue).KitsRoot10
+                if ($sdkRoot -and (Test-Path $sdkRoot)) { $sdkRoots += $sdkRoot }
+              }
+            }
+            $sdkFallback = Join-Path $programFilesX86 'Windows Kits\10'
+            if (Test-Path $sdkFallback) { $sdkRoots += $sdkFallback }
+            foreach ($sdkRoot in ($sdkRoots | Select-Object -Unique)) {
+              $sdkBin = Join-Path $sdkRoot 'bin'
+              if (!(Test-Path $sdkBin)) { continue }
+              $sdkVersions = @(Get-ChildItem $sdkBin -Directory |
+                Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+
+          $embeddedManifest = Join-Path $env:RUNNER_TEMP 'HumanPro.embedded.manifest.xml'
+          & $mt "-inputresource:$($bundleExe);#1" "-out:$embeddedManifest"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $embeddedManifest)) {
+            throw 'HumanPro.exe does not contain an extractable embedded application manifest.'
+          }
+          $manifestText = Get-Content -LiteralPath $embeddedManifest -Raw
+          if ($manifestText -notmatch 'Microsoft\.Windows\.Common-Controls' -or
+              $manifestText -notmatch 'version="6\.0\.0\.0"' -or
+              $manifestText -notmatch '6595b64144ccf1df') {
+            throw 'HumanPro.exe manifest does not declare the Common Controls v6 activation context.'
+          }
+          Write-Host 'Embedded manifest declares Microsoft.Windows.Common-Controls v6.'
+          Write-Host '--- executable import compatibility ---'
+          $diagnostic = Join-Path $env:GITHUB_WORKSPACE '.github\scripts\diagnose-windows-imports.ps1'
+          & $diagnostic -Executable (Join-Path $bundle 'HumanPro.exe') -Dumpbin $dumpbin -DllDirectory $bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Windows executable import compatibility check failed' }
+          Write-Host '--- WebView2 Runtime installation ---'
+          # Official 64-bit WebView2 Evergreen Runtime registration locations.
+          $webViewKeys = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          )
+          $webViewVersions = @()
+          foreach ($key in $webViewKeys) {
+            if (Test-Path $key) {
+              $pv = (Get-ItemProperty -Path $key -Name pv -ErrorAction SilentlyContinue).pv
+              $parsedVersion = [version]'0.0.0.0'
+              if ($pv -and [version]::TryParse([string]$pv, [ref]$parsedVersion) -and $parsedVersion -gt [version]'0.0.0.0') {
+                Write-Host "WebView2 Runtime found: $parsedVersion ($key)"
+                $webViewVersions += $parsedVersion
+              }
+            }
+          }
+          if ($webViewVersions.Count -eq 0) {
+            throw 'WebView2 Evergreen Runtime is not registered. Tauri startup cannot be validated on this runner.'
+          }
+          $stdout = Join-Path $bundle 'startup.stdout.log'
+          $stderr = Join-Path $bundle 'startup.stderr.log'
+          $app = Join-Path $bundle 'HumanPro.exe'
+          # Keep the matching app-local MSVC CRT in place: the package must be
+          # tested in the same dependency layout that will be shipped.
+          $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Start-Sleep -Seconds 8
+          $process.Refresh()
+          if ($process.HasExited) {
+            Write-Host "Packaged startup exited: $($process.ExitCode)"
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            $since = (Get-Date).AddMinutes(-3)
+            Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
+              Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
+            throw "Packaged HumanPro.exe failed to stay running with its bundled MSVC CRT (exit code $($process.ExitCode))."
+          }
+          Stop-Process -Id $process.Id -Force
+          Write-Host 'Packaged app starts successfully with its bundled MSVC CRT.'
+          Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
+      - name: Upload Windows preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: HumanPro-Windows-preview
+          path: HumanPro-Windows-preview.zip
+          if-no-files-found: error
+          retention-days: 14
+ } |
+                Sort-Object { [version]$_.Name } -Descending)
+              foreach ($sdkVersion in $sdkVersions) {
+                $candidate = Join-Path $sdkVersion.FullName 'x64\mt.exe'
+                if (Test-Path $candidate) { $mt = $candidate; break }
+              }
+              if ($mt) { break }
+              $candidate = Join-Path $sdkBin 'x64\mt.exe'
+              if (Test-Path $candidate) { $mt = $candidate; break }
+            }
+          }
+          if (!$mt) { throw 'Windows SDK mt.exe was not found on PATH or under the installed Windows SDK roots.' }
+          Write-Host "Using Windows Manifest Tool: $mt"
           $bundleExe = Join-Path $bundle 'HumanPro.exe'
           $embeddedManifest = Join-Path $env:RUNNER_TEMP 'HumanPro.embedded.manifest.xml'
           & $mt "-inputresource:$($bundleExe);#1" "-out:$embeddedManifest"
