@@ -30,52 +30,55 @@ struct GpuRuntimeStatus {
 }
 
 #[tauri::command]
-async fn gpu_runtime_status(runtime: State<'_, GpuRuntimeStore>) -> GpuRuntimeStatus {
-    if let Some(active) = runtime.runtime.lock().ok().and_then(|guard| guard.clone()) {
-        return GpuRuntimeStatus {
+async fn gpu_runtime_status(
+    runtime: State<'_, GpuRuntimeStore>,
+) -> Result<GpuRuntimeStatus, String> {
+    if let Some(active) = runtime.runtime.lock().map_err(|_| "GPU runtime state is unavailable".to_string())?.clone() {
+        return Ok(GpuRuntimeStatus {
             available: true,
             adapter_name: Some(active.adapter_name().to_string()),
             backend: Some(active.backend().to_string()),
             error: None,
-        };
+        });
     }
 
     let initialized = tauri::async_runtime::spawn_blocking(
         humanpro_gpu::GpuRuntime::initialize_blocking,
     )
     .await
-    .map_err(|error| format!("GPU initialization worker failed: {error}"))
-    .and_then(|result| result);
+    .map_err(|error| format!("GPU initialization worker failed: {error}"))?;
 
     match initialized {
         Ok(active) => {
             let active = Arc::new(active);
             let adapter_name = active.adapter_name().to_string();
             let backend = active.backend().to_string();
-            match runtime.runtime.lock() {
-                Ok(mut slot) => *slot = Some(active),
-                Err(_) => {
-                    return GpuRuntimeStatus {
-                        available: false,
-                        adapter_name: None,
-                        backend: None,
-                        error: Some("GPU runtime state is unavailable".into()),
-                    };
-                }
+            let mut slot = runtime
+                .runtime
+                .lock()
+                .map_err(|_| "GPU runtime state is unavailable".to_string())?;
+            if let Some(existing) = slot.as_ref() {
+                return Ok(GpuRuntimeStatus {
+                    available: true,
+                    adapter_name: Some(existing.adapter_name().to_string()),
+                    backend: Some(existing.backend().to_string()),
+                    error: None,
+                });
             }
-            GpuRuntimeStatus {
+            *slot = Some(active);
+            Ok(GpuRuntimeStatus {
                 available: true,
                 adapter_name: Some(adapter_name),
                 backend: Some(backend),
                 error: None,
-            }
+            })
         }
-        Err(error) => GpuRuntimeStatus {
+        Err(error) => Ok(GpuRuntimeStatus {
             available: false,
             adapter_name: None,
             backend: None,
             error: Some(error),
-        },
+        }),
     }
 }
 
