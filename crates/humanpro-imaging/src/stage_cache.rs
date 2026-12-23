@@ -1,5 +1,5 @@
 //! Content-addressed cache for reusable intermediate render stages.
-use crate::PixelBuffer;
+use crate::{LinearPixelBuffer, PixelBuffer};
 use sha2::{Digest, Sha256};
 use std::{collections::{HashMap, VecDeque}, sync::{Arc, Mutex}};
 
@@ -46,8 +46,21 @@ pub struct StageCacheStats {
     pub evictions: u64,
 }
 
-struct CacheState {
-    entries: HashMap<StageCacheKey, Arc<PixelBuffer>>,
+pub trait StageCacheValue {
+    /// Number of resident bytes owned by this stage output.
+    fn resident_bytes(&self) -> usize;
+}
+
+impl StageCacheValue for PixelBuffer {
+    fn resident_bytes(&self) -> usize { self.data.len() }
+}
+
+impl StageCacheValue for LinearPixelBuffer {
+    fn resident_bytes(&self) -> usize { self.data.len().saturating_mul(std::mem::size_of::<f32>()) }
+}
+
+struct CacheState<T> {
+    entries: HashMap<StageCacheKey, Arc<T>>,
     lru: VecDeque<StageCacheKey>,
     resident_bytes: usize,
     hits: u64,
@@ -58,16 +71,16 @@ struct CacheState {
 /// Thread-safe cache of expensive stage outputs. The byte limit is a soft
 /// target (2 GiB by default), not an entry-count limit. Callers may raise it;
 /// a single oversized result is retained rather than silently discarded.
-pub struct StageCache {
-    state: Mutex<CacheState>,
+pub struct StageCache<T: StageCacheValue = PixelBuffer> {
+    state: Mutex<CacheState<T>>,
     soft_budget_bytes: usize,
 }
 
-impl Default for StageCache {
+impl<T: StageCacheValue> Default for StageCache<T> {
     fn default() -> Self { Self::new(2 * 1024 * 1024 * 1024) }
 }
 
-impl StageCache {
+impl<T: StageCacheValue> StageCache<T> {
     pub fn new(soft_budget_bytes: usize) -> Self {
         Self {
             state: Mutex::new(CacheState {
@@ -78,7 +91,7 @@ impl StageCache {
         }
     }
 
-    pub fn get(&self, key: &StageCacheKey) -> Option<Arc<PixelBuffer>> {
+    pub fn get(&self, key: &StageCacheKey) -> Option<Arc<T>> {
         let Ok(mut state) = self.state.lock() else { return None; };
         let Some(value) = state.entries.get(key).cloned() else {
             state.misses = state.misses.saturating_add(1);
@@ -90,17 +103,17 @@ impl StageCache {
         Some(value)
     }
 
-    pub fn insert(&self, key: StageCacheKey, value: Arc<PixelBuffer>) {
+    pub fn insert(&self, key: StageCacheKey, value: Arc<T>) {
         let Ok(mut state) = self.state.lock() else { return; };
         if let Some(previous) = state.entries.remove(&key) {
-            state.resident_bytes = state.resident_bytes.saturating_sub(previous.data.len());
+            state.resident_bytes = state.resident_bytes.saturating_sub(previous.resident_bytes());
             state.lru.retain(|candidate| candidate != &key);
         }
-        let bytes = value.data.len();
+        let bytes = value.resident_bytes();
         while state.resident_bytes.saturating_add(bytes) > self.soft_budget_bytes {
             let Some(oldest) = state.lru.pop_front() else { break; };
             if let Some(removed) = state.entries.remove(&oldest) {
-                state.resident_bytes = state.resident_bytes.saturating_sub(removed.data.len());
+                state.resident_bytes = state.resident_bytes.saturating_sub(removed.resident_bytes());
                 state.evictions = state.evictions.saturating_add(1);
             }
         }
@@ -157,6 +170,18 @@ mod tests {
         assert_eq!(stats.evictions, 1);
         assert_eq!(stats.misses, 1);
         assert_eq!(stats.hits, 1);
+    }
+
+    #[test]
+    fn linear_cache_accounts_for_float_bytes_and_preserves_hdr() {
+        let cache = StageCache::<LinearPixelBuffer>::new(12);
+        let key = StageCacheKey::derive(RenderStage::RawDecode, &[], b"linear");
+        let value = Arc::new(LinearPixelBuffer::new(1, 1, 3, vec![1.5, 0.25, -0.1]).unwrap());
+
+        cache.insert(key, value);
+        let cached = cache.get(&key).expect("linear stage should be cached");
+        assert_eq!(cached.data, vec![1.5, 0.25, -0.1]);
+        assert_eq!(cache.stats().resident_bytes, 12);
     }
 
     #[test]
