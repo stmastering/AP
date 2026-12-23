@@ -457,6 +457,8 @@ impl GpuRuntime {
         self.develop.render_linear_exposure(source, exposure_ev)
     }
 
+mod texture_develop;
+
     pub fn device_limits(&self) -> wgpu::Limits {
         self.device.limits()
     }
