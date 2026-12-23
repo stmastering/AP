@@ -97,6 +97,7 @@ fn mul3(matrix: [[f32; 3]; 3], value: [f32; 3]) -> [f32; 3] {
 
 /// Convert a linear-light Rec.2020 RGB triplet to OKLab (D65).
 /// The transform is sign-preserving for out-of-gamut and HDR intermediates.
+#[allow(clippy::excessive_precision)]
 pub fn linear_rec2020_rgb_to_oklab(rgb: [f32; 3]) -> [f32; 3] {
     let srgb = mul3([
         [1.660_491, -0.587_641_1, -0.072_849_9],
