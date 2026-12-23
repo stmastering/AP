@@ -101,7 +101,9 @@ mod tests {
 
     #[test]
     fn srgb_rec2020_round_trip_preserves_hdr_and_negative_values() {
-        let source = LinearPixelBuffer::new(2, 1, 3, vec![1.8, 0.2, -0.05, 0.1, 0.5, 1.2]).unwrap();
+        // A deliberately out-of-gamut linear sRGB sample must retain its
+        // negative component through the working-space round trip.
+        let source = LinearPixelBuffer::new(2, 1, 3, vec![1.8, 0.2, -0.5, 0.1, 0.5, 1.2]).unwrap();
         let rec2020 = linear_srgb_to_rec2020(&source).unwrap();
         assert!(rec2020.data.iter().any(|v| *v > 1.0));
         assert!(rec2020.data.iter().any(|v| *v < 0.0));
