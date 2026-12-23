@@ -33,6 +33,12 @@ struct OpenImageResponse {
     preview_data_url: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewUpdateResponse {
+    preview_data_url: String,
+}
+
 /// App-lifetime document storage. IPC returns bounded previews and IDs, never full frames.
 #[derive(Default)]
 struct DocumentStore {
@@ -53,9 +59,13 @@ impl DocumentStore {
         Ok(images.remove(&id).is_some())
     }
 
-    #[cfg(test)]
-    fn get(&self, id: u64) -> Option<Arc<LinearPixelBuffer>> {
-        self.images.lock().ok()?.get(&id).cloned()
+    fn get(&self, id: u64) -> Result<Arc<LinearPixelBuffer>, String> {
+        self.images
+            .lock()
+            .map_err(|_| "Document store is unavailable".to_string())?
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| format!("Image document {id} is no longer open"))
     }
 }
 
@@ -84,6 +94,37 @@ async fn open_image_path(
 fn close_image_document(document_id: u64, documents: State<'_, DocumentStore>) -> Result<bool, String> {
     documents.close(document_id)
 }
+
+#[tauri::command]
+async fn render_image_preview(
+    document_id: u64,
+    exposure_ev: f32,
+    documents: State<'_, DocumentStore>,
+) -> Result<PreviewUpdateResponse, String> {
+    let source = documents.get(document_id)?;
+    let preview_data_url = tauri::async_runtime::spawn_blocking(move || {
+        let exposed = apply_linear_exposure(&source, exposure_ev)?;
+        encode_preview_data_url(&exposed)
+    })
+    .await
+    .map_err(|error| format!("Preview worker failed: {error}"))??;
+
+    Ok(PreviewUpdateResponse { preview_data_url })
+}
+
+fn apply_linear_exposure(
+    source: &LinearPixelBuffer,
+    exposure_ev: f32,
+) -> Result<LinearPixelBuffer, String> {
+    if !exposure_ev.is_finite() {
+        return Err("Exposure must be a finite EV value".into());
+    }
+    let gain = 2.0_f32.powf(exposure_ev.clamp(-20.0, 20.0));
+    let data = source.data.iter().map(|sample| sample * gain).collect();
+    LinearPixelBuffer::new(source.width, source.height, source.channels, data)
+        .map_err(|error| format!("Linear exposure produced an invalid image: {error}"))
+}
+
 
 fn decode_image(path: String) -> Result<(OpenImageResponse, LinearPixelBuffer), String> {
     let source = PathBuf::from(&path);
@@ -120,22 +161,28 @@ fn is_raw_extension(extension: &str) -> bool {
     )
 }
 
-fn encode_preview(path: &std::path::Path, linear: &LinearPixelBuffer) -> Result<OpenImageResponse, String> {
-    let width = linear.width;
-    let height = linear.height;
+fn encode_preview_data_url(linear: &LinearPixelBuffer) -> Result<String, String> {
     if linear.channels != 3 {
         return Err("Only RGB images are supported by the preview bridge".into());
     }
-    // This is the explicit display boundary. The develop pipeline will consume
-    // LinearPixelBuffer directly; only this PNG preview is quantized to sRGB8.
+    // This is the explicit display boundary. The document source remains linear;
+    // only this bounded PNG preview is converted to sRGB8 and quantized.
     let pixels = linear.to_srgb8().map_err(|error| error.to_string())?;
-    let rgb = image::RgbImage::from_raw(width, height, pixels.data)
+    let rgb = image::RgbImage::from_raw(linear.width, linear.height, pixels.data)
         .ok_or_else(|| "Converted preview buffer has an invalid shape".to_string())?;
     let preview = DynamicImage::ImageRgb8(rgb).thumbnail(1600, 1600);
     let mut output = Cursor::new(Vec::new());
     preview
         .write_to(&mut output, ImageFormat::Png)
         .map_err(|error| format!("Could not encode preview: {error}"))?;
+
+    Ok(format!("data:image/png;base64,{}", BASE64.encode(output.into_inner())))
+}
+
+fn encode_preview(path: &std::path::Path, linear: &LinearPixelBuffer) -> Result<OpenImageResponse, String> {
+    let width = linear.width;
+    let height = linear.height;
+    let preview_data_url = encode_preview_data_url(linear)?;
 
     let file_name = path
         .file_name()
@@ -154,7 +201,7 @@ fn encode_preview(path: &std::path::Path, linear: &LinearPixelBuffer) -> Result<
         width,
         height,
         format,
-        preview_data_url: format!("data:image/png;base64,{}", BASE64.encode(output.into_inner())),
+        preview_data_url,
     })
 }
 
@@ -162,7 +209,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DocumentStore::default())
-        .invoke_handler(tauri::generate_handler![app_info, open_image_path, close_image_document])
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            open_image_path,
+            close_image_document,
+            render_image_preview
+        ])
         .run(tauri::generate_context!())
         .expect("error while running HumanPro");
 }
@@ -179,8 +231,27 @@ mod tests {
 
         assert_eq!(documents.get(id).unwrap().data, vec![1.5, 0.25, -0.1]);
         assert!(documents.close(id).unwrap());
-        assert!(documents.get(id).is_none());
+        assert!(documents.get(id).is_err());
         assert!(!documents.close(id).unwrap());
+    }
+
+    #[test]
+    fn linear_exposure_updates_preview_without_mutating_the_document_source() {
+        let source = LinearPixelBuffer::new(1, 1, 3, vec![1.5, 0.25, -0.1]).unwrap();
+        let exposed = apply_linear_exposure(&source, -1.0)
+            .expect("finite exposure should produce a linear preview buffer");
+
+        assert_eq!(exposed.data, vec![0.75, 0.125, -0.05]);
+        assert_eq!(source.data, vec![1.5, 0.25, -0.1]);
+        assert!(encode_preview_data_url(&exposed)
+            .expect("exposed pixels should encode as a display preview")
+            .starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn linear_exposure_rejects_non_finite_values() {
+        let source = LinearPixelBuffer::new(1, 1, 3, vec![0.5, 0.5, 0.5]).unwrap();
+        assert!(apply_linear_exposure(&source, f32::NAN).is_err());
     }
 
     #[test]
