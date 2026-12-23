@@ -298,11 +298,13 @@ jobs:
           # default v5 comctl32.dll loaded into an unrelated PowerShell process.
           # Validate the EXE's own SxS manifest before deferring that one import
           # to the real application startup smoke test below.
-          $mt = (Get-Command mt.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+          $bundleExe = Join-Path $bundle 'HumanPro.exe'
+          $mtCommand = Get-Command mt.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $mt = if ($mtCommand) { $mtCommand.Source } else { $null }
           if (!$mt) {
             # Hosted Windows images install the SDK tool without always adding
             # its versioned directory to PATH. Resolve the Windows 10 SDK root
-            # from the documented registry location, then select x64 mt.exe.
+            # from the installed-roots registry keys, then locate x64 mt.exe.
             $sdkRoots = @()
             $sdkRegistryKeys = @(
               'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots',
@@ -319,8 +321,20 @@ jobs:
             foreach ($sdkRoot in ($sdkRoots | Select-Object -Unique)) {
               $sdkBin = Join-Path $sdkRoot 'bin'
               if (!(Test-Path $sdkBin)) { continue }
-              $sdkVersions = @(Get-ChildItem $sdkBin -Directory |
-                Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+
+              # The SDK bin directory contains both versioned folders and
+              # architecture folders. Try each folder and keep the first
+              # actual x64 tool found rather than relying on PATH ordering.
+              foreach ($sdkVersion in (Get-ChildItem $sdkBin -Directory | Sort-Object Name -Descending)) {
+                $candidate = Join-Path $sdkVersion.FullName 'x64\mt.exe'
+                if (Test-Path $candidate) { $mt = $candidate; break }
+              }
+              if ($mt) { break }
+              $candidate = Join-Path $sdkBin 'x64\mt.exe'
+              if (Test-Path $candidate) { $mt = $candidate; break }
+            }
+          }
+          if (!$mt) { throw 'Windows SDK mt.exe was not found on PATH or under the installed Windows SDK roots.' }
+          Write-Host "Using Windows Manifest Tool: $mt"
           $embeddedManifest = Join-Path $env:RUNNER_TEMP 'HumanPro.embedded.manifest.xml'
           & $mt "-inputresource:$($bundleExe);#1" "-out:$embeddedManifest"
           if ($LASTEXITCODE -ne 0 -or !(Test-Path $embeddedManifest)) {
