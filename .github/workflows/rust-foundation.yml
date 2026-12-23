@@ -290,24 +290,44 @@ jobs:
           Windows x64 is required. If startup fails, send the exact Windows
           error text and your Windows version.
           '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
+          Write-Host '--- executable imports ---'
+          & $dumpbin /nologo /imports (Join-Path $bundle 'HumanPro.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect executable imports' }
+          Write-Host '--- WebView2 installation ---'
+          $webViewKeys = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}',
+            'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}'
+          )
+          foreach ($key in $webViewKeys) {
+            if (Test-Path $key) { Get-ItemProperty $key | Format-List | Out-String | Write-Host }
+          }
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
-          $process = Start-Process -FilePath (Join-Path $bundle 'HumanPro.exe') -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $app = Join-Path $bundle 'HumanPro.exe'
+          # Run once with the bundled MSVC CRT, then without it. This A/B test
+          # distinguishes an incompatible app-local CRT from a system/runtime issue.
+          $crtBackup = Join-Path $bundle 'crt-backup'
+          New-Item -ItemType Directory -Force -Path $crtBackup | Out-Null
+          $crtNames = @('concrt140.dll','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','msvcp140_codecvt_ids.dll','vccorlib140.dll','vcruntime140.dll','vcruntime140_1.dll','vcruntime140_threads.dll')
+          foreach ($name in $crtNames) {
+            $path = Join-Path $bundle $name
+            if (Test-Path $path) { Move-Item $path $crtBackup }
+          }
+          $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           Start-Sleep -Seconds 8
           $process.Refresh()
           if ($process.HasExited) {
-            Write-Host '--- startup stdout ---'
+            Write-Host "Startup without app-local CRT exited: $($process.ExitCode)"
             if (Test-Path $stdout) { Get-Content $stdout }
-            Write-Host '--- startup stderr ---'
             if (Test-Path $stderr) { Get-Content $stderr }
-            Write-Host '--- recent Windows application error events ---'
             $since = (Get-Date).AddMinutes(-3)
             Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
-              Select-Object -First 12 TimeCreated, ProviderName, Id, Message |
-              Format-List | Out-String -Width 300 | Write-Host
-            throw "Packaged HumanPro.exe exited during startup (exit code $($process.ExitCode))."
+              Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
+            throw "Packaged HumanPro.exe failed without app-local CRT (exit code $($process.ExitCode))."
           }
           Stop-Process -Id $process.Id -Force
+          Write-Host 'Packaged app starts successfully with system MSVC CRT.'
+          Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview
