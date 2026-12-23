@@ -1,5 +1,39 @@
 # AP architecture
 
+## Active Rust application and migration boundary
+
+The active desktop application is Tauri 2 + React + TypeScript. The Python/PySide6 implementation described in the historical sections below is a legacy behavioral reference and must not be presented as the active UI or backend. Keep it until feature parity, model/runtime provenance, and release migration are explicitly validated; do not install its dependencies into the Rust release by default.
+
+Current runtime paths:
+- Tauri frontend invokes `humanpro-desktop` commands over Tauri IPC.
+- `open_image_path` decodes raster images with `humanpro-imaging` and RAW images with `humanpro-raw`.
+- Both inputs are now converted to `LinearPixelBuffer` inside the Tauri image-opening command. The PNG preview is the explicit sRGB8 display boundary.
+- The separate egui editor in `humanpro-ui` owns the richer `EditState`, preview cache, AI-mask/retouch orchestration, and current GPU develop integration.
+- `humanpro-gpu` currently accepts only packed RGB8 `PixelBuffer`; it is not yet the Tauri rendering backend. The linear Tauri decode change does not imply HDR GPU processing is complete.
+- `humanpro-ai`, `humanpro-models`, `humanpro-storage`, and `humanpro-batch` are workspace components; inclusion in the workspace alone does not mean they are wired into the Tauri application lifecycle.
+
+Target convergence:
+1. Keep React/Tauri as the sole desktop shell. Move editor behavior into reusable application services, not a second UI.
+2. Extract document lifecycle, edit state, history, render scheduling, and cancellation from the egui UI into a UI-independent application layer.
+3. Make the render graph consume immutable source pixels and typed stage outputs. The canonical develop representation is linear-light float data; sRGB8 is only an explicit import/display/export boundary.
+4. Add a linear WGPU path and make stage-cache storage type-aware before connecting the render graph to Tauri.
+5. Keep AI inference as a separate stage provider whose masks/results enter the same graph with explicit model/runtime fingerprints.
+6. Use proxy/ROI/tile execution for interactive work and re-render from the immutable original for full-resolution export.
+
+Do not remove the egui implementation, Python reference, or duplicate runtime dependencies until the Tauri path has feature parity and CI exercises the same end-to-end workflows.
+
+## Migration invariants
+
+- RAW decode must use `RawDecoder::decode_linear`; never route RAW through the legacy RGB8 method before develop.
+- Camera/working/display color spaces must be explicit. `RawOutputProfile::Camera` is not considered implemented until camera primaries and profile behavior are validated.
+- Intermediate render stages must not clamp HDR values to 0..1. Clipping/tone mapping belongs at a named output transform.
+- Cache keys include source identity, upstream stage keys, parameters, profile, and implementation/version fingerprints.
+- UI IPC carries document identifiers, parameters, progress, and bounded preview payloads; do not serialize full-resolution float frames as JSON.
+- Preserve the existing AI retouch implementation and model/license metadata while extracting its orchestration from the egui view layer.
+
+---
+
+
 ## Product direction
 Independent local-first Windows portrait editor. FaceApp is used only as a public feature-category benchmark; no proprietary code, visual assets, branding or weights are reused. Visual direction: restrained dark graphite photo-editor workspace, with only essential controls.
 
