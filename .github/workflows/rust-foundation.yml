@@ -195,18 +195,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
           Copy-Item $env:HUMANPRO_MODEL_STAGING (Join-Path $bundle 'models') -Recurse
-          $redistRoot = Join-Path $vsPath 'VC\Redist\MSVC'
-          if (!(Test-Path $redistRoot)) { throw "MSVC redistributable directory was not found: $redistRoot" }
-          # Runner images may ship a newer MSVC toolset (for example VC145),
-          # so discover the x64 CRT directory instead of hard-coding VC143.
-          $crtCandidates = @(Get-ChildItem $redistRoot -Directory -Recurse |
-            Where-Object { $_.Name -match '^Microsoft\.VC\d+\.CRT$' -and $_.FullName -match '[\\/]x64[\\/]' } |
-            Sort-Object FullName -Descending)
-          if ($crtCandidates.Count -eq 0) { throw "No x64 MSVC CRT redistributable directory found under $redistRoot" }
-          $crtDir = $crtCandidates[0].FullName
-          $crtDlls = @(Get-ChildItem $crtDir -Filter '*.dll' -File)
-          if ($crtDlls.Count -eq 0) { throw "No MSVC CRT DLLs found in $crtDir" }
-          $crtDlls | ForEach-Object { Copy-Item $_.FullName $bundle }
+          # Use the runner-installed Microsoft VC runtime during the startup
+          # smoke test. Do not copy an arbitrary app-local CRT: mixing CRT DLL
+          # versions can make Windows fail before Rust reaches main().
+          foreach ($crtName in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
+            if (!(Test-Path (Join-Path $env:WINDIR "System32\$crtName"))) {
+              throw "Microsoft Visual C++ runtime prerequisite is missing: $crtName"
+            }
+          }
           $releaseDir = Split-Path $exe -Parent
           Get-ChildItem $releaseDir -Filter '*.dll' -File | ForEach-Object { Copy-Item $_.FullName $bundle }
           & $dumpbin /nologo /dependents (Join-Path $bundle 'HumanPro.exe')
@@ -222,7 +218,7 @@ jobs:
           HumanPro Windows preview (x64)
 
           Start HumanPro.exe. Keep the executable, models folder and runtime DLLs together.
-          No Rust toolchain is required. The matching MSVC C runtime DLLs are bundled beside the executable.
+          No Rust toolchain is required. Microsoft Visual C++ 2015-2022 Redistributable (x64) must be installed.
 
           Included in this preview:
           - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by rawler (including Nikon NEF/NRW).
