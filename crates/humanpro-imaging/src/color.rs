@@ -15,7 +15,7 @@ pub enum ColorTransformError {
 /// Values outside [0, 1] are retained; alpha is copied without modification.
 pub fn linear_srgb_to_rec2020(source: &LinearPixelBuffer) -> Result<LinearPixelBuffer, ImagingError> {
     transform_rgb(source, [
-        [0.6274039, 0.3292830, 0.0433131],
+        [0.6274039, 0.329_283, 0.0433131],
         [0.0690973, 0.9195404, 0.0113623],
         [0.0163914, 0.0880133, 0.8955953],
     ])
@@ -25,7 +25,7 @@ pub fn linear_srgb_to_rec2020(source: &LinearPixelBuffer) -> Result<LinearPixelB
 /// This is a working-space conversion, not a gamut-mapping or display transform.
 pub fn linear_rec2020_to_srgb(source: &LinearPixelBuffer) -> Result<LinearPixelBuffer, ImagingError> {
     transform_rgb(source, [
-        [1.6604910, -0.5876411, -0.0728499],
+        [1.660_491, -0.5876411, -0.0728499],
         [-0.1245505, 1.1328999, -0.0083494],
         [-0.0181508, -0.1005789, 1.1187297],
     ])
