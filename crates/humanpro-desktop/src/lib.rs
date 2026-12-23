@@ -80,14 +80,6 @@ struct FrontendReadyReport {
     height: f64,
 }
 
-fn write_ui_smoke_report(contents: &str) -> Result<(), String> {
-    if let Some(path) = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT") {
-        std::fs::write(PathBuf::from(path), contents)
-            .map_err(|error| format!("Could not write UI smoke report: {error}"))?;
-    }
-    Ok(())
-}
-
 fn append_ui_smoke_report(contents: &str) -> Result<(), String> {
     if let Some(path) = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT") {
         use std::io::Write as _;
@@ -299,12 +291,12 @@ pub fn run() {
             let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
                 .visible(false)
                 .on_navigation(|url| {
-                    let _ = append_ui_smoke_report(&format!("webview-navigation={}\\n", url));
+                    let _ = append_ui_smoke_report(&format!("webview-navigation={}\n", url));
                     true
                 })
                 .on_page_load(|_webview, payload| {
                     let _ = append_ui_smoke_report(&format!(
-                        "webview-page-load={:?}\\nwebview-page-url={}\\n",
+                        "webview-page-load={:?}\nwebview-page-url={}\n",
                         payload.event(),
                         payload.url()
                     ));
@@ -312,7 +304,7 @@ pub fn run() {
                 .build()?;
             let startup_url = window.url().map(|url| url.to_string()).unwrap_or_else(|error| format!("url-error:{error}"));
             let _ = append_ui_smoke_report(&format!(
-                "native-window-created=true\\nnative-window-url={}\\n",
+                "native-window-created=true\nnative-window-url={}\n",
                 startup_url
             ));
 
