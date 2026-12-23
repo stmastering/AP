@@ -120,7 +120,14 @@ fn apply_linear_exposure(
         return Err("Exposure must be a finite EV value".into());
     }
     let gain = 2.0_f32.powf(exposure_ev.clamp(-20.0, 20.0));
-    let data = source.data.iter().map(|sample| sample * gain).collect();
+    // Exposure is a color operation: preserve alpha unchanged for RGBA buffers.
+    let mut data = Vec::with_capacity(source.data.len());
+    for pixel in source.data.chunks_exact(source.channels as usize) {
+        data.extend(pixel[..3].iter().map(|sample| sample * gain));
+        if source.channels == 4 {
+            data.push(pixel[3]);
+        }
+    }
     LinearPixelBuffer::new(source.width, source.height, source.channels, data)
         .map_err(|error| format!("Linear exposure produced an invalid image: {error}"))
 }
@@ -246,6 +253,15 @@ mod tests {
         assert!(encode_preview_data_url(&exposed)
             .expect("exposed pixels should encode as a display preview")
             .starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn linear_exposure_preserves_rgba_alpha() {
+        let source = LinearPixelBuffer::new(1, 1, 4, vec![0.5, 0.25, 0.125, 0.4]).unwrap();
+        let exposed = apply_linear_exposure(&source, 1.0)
+            .expect("finite exposure should preserve a valid RGBA buffer");
+
+        assert_eq!(exposed.data, vec![1.0, 0.5, 0.25, 0.4]);
     }
 
     #[test]
