@@ -19,6 +19,11 @@ pub trait RawDecoder: Send + Sync {
     /// Decode to scene-linear working pixels. Implementations should override this
     /// to avoid quantizing RAW data to 8-bit before the develop pipeline.
     fn decode_linear(&self, path: &Path, profile: RawOutputProfile) -> Result<LinearPixelBuffer, RawError> {
+        if profile == RawOutputProfile::Camera {
+            return Err(RawError::Decode(
+                "Legacy decoder cannot provide camera-linear data".into()
+            ));
+        }
         let display = self.decode(path, profile)?;
         LinearPixelBuffer::from_srgb8(&display)
             .map_err(|error| RawError::Decode(format!("Could not convert decoded image to linear working space: {error}")))
@@ -50,5 +55,11 @@ mod tests {
         assert_eq!(decoded.data[0], 0.0);
         assert!((decoded.data[1] - 0.21586).abs() < 0.0001);
         assert_eq!(decoded.data[2], 1.0);
+    }
+
+    #[test]
+    fn legacy_decoder_does_not_mislabel_srgb_as_camera_linear() {
+        let result = DisplayOnlyDecoder.decode_linear(Path::new("unused"), RawOutputProfile::Camera);
+        assert!(matches!(result, Err(RawError::Decode(message)) if message.contains("camera-linear")));
     }
 }
