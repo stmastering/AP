@@ -6,7 +6,7 @@ members = ["crates/humanpro-app", "crates/humanpro-ai", "crates/humanpro-batch",
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-license = "UNLICENSED"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 cv_core = { package = "opencv-no-c-core", git = "https://github.com/eugenehp/opencv-no-c", rev = "ccad4d94c4018ac16c85c07031db201110596bb3" }
