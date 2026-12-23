@@ -5,7 +5,7 @@ concurrency:
   cancel-in-progress: true
 on:
   push:
-    branches: [main, feature/rust-rewrite-foundation]
+    branches: [main, feature/rust-rewrite-foundation, work/rapidraw-architecture-adaptation]
   pull_request:
     branches: [main]
 jobs:
