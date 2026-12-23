@@ -137,8 +137,7 @@ impl ModelBundle {
                 output.flush().map_err(|e| e.to_string())?;
                 drop(output);
                 verify_asset(&temp, &spec)?;
-                if target.exists() { std::fs::remove_file(&target).map_err(|e| e.to_string())?; }
-                std::fs::rename(&temp, &target).map_err(|e| e.to_string())?;
+                install_verified_file(&temp, &target)?;
                 Ok(())
             })();
             if let Err(reason) = result {
@@ -205,6 +204,51 @@ impl ModelBundle {
     }
 }
 
+/// Replace an installed model without discarding the previous valid copy on failure.
+fn install_verified_file(temp: &Path, target: &Path) -> Result<(), String> {
+    static BACKUP_SEQUENCE: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    let backup = if target.exists() {
+        let file_name = target.file_name().and_then(|name| name.to_str())
+            .ok_or_else(|| format!("invalid model target path: {}", target.display()))?;
+        let mut candidate = None;
+        for _ in 0..100 {
+            let sequence = BACKUP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = target.with_file_name(format!(
+                ".{file_name}.{}.{}.backup", std::process::id(), sequence
+            ));
+            if !path.exists() {
+                candidate = Some(path);
+                break;
+            }
+        }
+        let backup = candidate.ok_or_else(|| "could not allocate a unique model backup path".to_string())?;
+        std::fs::rename(target, &backup)
+            .map_err(|error| format!("could not preserve existing model {}: {error}", target.display()))?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    if let Err(install_error) = std::fs::rename(temp, target) {
+        if let Some(backup_path) = backup.as_ref() {
+            if let Err(restore_error) = std::fs::rename(backup_path, target) {
+                return Err(format!(
+                    "model installation failed: {install_error}; restoring previous model also failed: {restore_error}; backup remains at {}",
+                    backup_path.display()
+                ));
+            }
+        }
+        return Err(format!("could not install verified model {}: {install_error}", target.display()));
+    }
+
+    if let Some(backup_path) = backup {
+        let _ = std::fs::remove_file(backup_path);
+    }
+    Ok(())
+}
+
 pub fn verify_asset(path: &Path, spec: &ModelAssetSpec) -> Result<(), String> {
     let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if !metadata.is_file() { return Err("not a regular file".into()); }
@@ -246,6 +290,26 @@ fn hex_digest(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    #[test]
+    fn installs_new_model_and_replaces_previous_file() {
+        let root = env::temp_dir().join(format!(
+            "humanpro-model-install-{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("model.tflite");
+        let temp = root.join(".model.tflite.download");
+        fs::write(&target, b"old verified model").unwrap();
+        fs::write(&temp, b"new verified model").unwrap();
+
+        install_verified_file(&temp, &target).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new verified model");
+        assert!(!temp.exists());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn rejects_empty_or_wrong_signature() {
