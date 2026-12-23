@@ -267,7 +267,7 @@ fn apply_tone_adjustments(
     let blacks = edits.blacks.clamp(-100.0, 100.0) / 100.0;
 
     let mut output = Vec::with_capacity(source.data.len());
-    for pixel in source.data.chunks_exact(3) {
+    for pixel in source.data.as_chunks::<3>().0 {
         let exposed = [pixel[0] * exposure, pixel[1] * exposure, pixel[2] * exposure];
         let luminance = (0.2126 * exposed[0] + 0.7152 * exposed[1] + 0.0722 * exposed[2]).max(0.0);
         let shadow_mask = 1.0 - smoothstep(0.0, 0.5, luminance);
