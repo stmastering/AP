@@ -379,21 +379,6 @@ fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_>
     wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn white_balance_temperature_mapping_is_finite_at_range_limits() {
-        for temperature in [2000.0_f32, 6500.0_f32, 50000.0_f32] {
-            let kelvin = temperature.clamp(2000.0, 50000.0);
-            let warmth = (if kelvin >= 6500.0 {
-                (kelvin / 6500.0).ln() / (50000.0_f32 / 6500.0).ln()
-            } else {
-                -(6500.0_f32 / kelvin).ln() / (6500.0_f32 / 2000.0).ln()
-            }).clamp(-1.0, 1.0);
-            assert!(warmth.is_finite());
-        }
-    }
-}
 
 
 /// Application-owned WGPU runtime for Tauri and other non-eframe hosts.
@@ -482,5 +467,21 @@ impl GpuRuntime {
 
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn white_balance_temperature_mapping_is_finite_at_range_limits() {
+        for temperature in [2000.0_f32, 6500.0_f32, 50000.0_f32] {
+            let kelvin = temperature.clamp(2000.0, 50000.0);
+            let warmth = (if kelvin >= 6500.0 {
+                (kelvin / 6500.0).ln() / (50000.0_f32 / 6500.0).ln()
+            } else {
+                -(6500.0_f32 / kelvin).ln() / (6500.0_f32 / 2000.0).ln()
+            }).clamp(-1.0, 1.0);
+            assert!(warmth.is_finite());
+        }
     }
 }
