@@ -7,7 +7,7 @@ on:
   push:
     branches: [main, feature/rust-rewrite-foundation, feature/rust-ai-ui-integration, fix/ignore-stale-ai-retouch-results]
   pull_request:
-    branches: [main]
+    branches: [main, feature/rust-ai-ui-integration]
 jobs:
   check:
     # The legacy Python main branch does not contain a Cargo workspace.
