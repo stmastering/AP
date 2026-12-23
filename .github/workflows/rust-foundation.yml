@@ -238,9 +238,220 @@ jobs:
               public static extern bool FreeLibrary(IntPtr module);
               [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
               public static extern bool SetDllDirectoryW(string path);
+              [DllImport("kernel32", CharSet = CharSet.Ansi, SetLastError = true)]
+              public static extern IntPtr GetProcAddress(IntPtr module, string name);
           }
           '@
           [void][NativeLoaderProbe]::SetDllDirectoryW($bundle)
+          # LoadLibrary alone is not sufficient: the EXE can still fail before
+          # its entry point if a dependency does not export an imported symbol.
+          $importDump = & $dumpbin /nologo /imports (Join-Path $bundle 'HumanPro.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect executable imports' }
+          $currentImportDll = $null
+          $missingImports = @()
+          foreach ($line in $importDump) {
+            if ($line -match '^\s{4}([A-Za-z0-9_.-]+\.dll)\s*
+          # Probe every bundled DLL, not just the AI runtimes. This catches
+          # transitive imports in WebView2, graphics, and Rust native dependencies.
+          $bundledDlls = @(Get-ChildItem $bundle -Filter '*.dll' -File | Sort-Object Name)
+          foreach ($dll in $bundledDlls) {
+            $module = [NativeLoaderProbe]::LoadLibraryW($dll.FullName)
+            if ($module -eq [IntPtr]::Zero) {
+              $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+              Write-Host "Native loader probe failed: $($dll.Name), Win32 error $errorCode"
+              if ($errorCode -eq 127) {
+                & $dumpbin /nologo /imports $dll.FullName
+              }
+              throw "Native loader failed for $($dll.Name) (Win32 error $errorCode)"
+            }
+            [void][NativeLoaderProbe]::FreeLibrary($module)
+            Write-Host "Native loader probe passed: $($dll.Name)"
+          }
+          @'
+          HumanPro Windows preview (x64)
+
+          Start HumanPro.exe. Keep the executable, models folder and runtime DLLs together.
+          No Rust toolchain or separately installed Visual C++ Redistributable is required; the matching x64 MSVC runtime DLLs are bundled beside the executable.
+
+          Included in this preview:
+          - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by rawler (including Nikon NEF/NRW).
+          - Live non-destructive exposure, contrast, tone and color adjustments.
+          - Import Lightroom / Camera Raw XMP develop presets.
+          - Export edited RGB images as JPEG, PNG or TIFF.
+
+          Known limitations of this Rust preview:
+          - Texture, Clarity and Dehaze controls are not yet implemented.
+          - All four pinned AI model files are included in the models folder
+            and SHA-256 verified during the build; first-run model downloads
+            are not required.
+          - MediaPipe 0.10.35, ONNX Runtime 1.28.0 and LiteRT native runtime
+            DLLs are bundled beside the executable and version/checksum pinned
+            by the build workflow.
+          - AI skin retouch is available from the toolbar after background
+            model and runtime initialization completes. Processing runs in a
+            worker thread; the original photo remains unchanged.
+          - The CI startup smoke test verifies the packaged app stays running;
+            it does not yet verify AI inference or retouch quality on a portrait.
+          - LUT application and batch processing are not yet integrated into the UI.
+          - Preview rendering runs on a background worker and reuses cached intermediate color stages.
+          - CI verifies the packaged model files and launches the executable,
+            but does not yet automate interactive AI inference on a portrait.
+
+          Windows x64 is required. If startup fails, send the exact Windows
+          error text and your Windows version.
+          '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
+          Write-Host '--- executable imports ---'
+          & $dumpbin /nologo /imports (Join-Path $bundle 'HumanPro.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect executable imports' }
+          Write-Host '--- WebView2 installation ---'
+          $webViewKeys = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}',
+            'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}'
+          )
+          foreach ($key in $webViewKeys) {
+            if (Test-Path $key) { Get-ItemProperty $key | Format-List | Out-String | Write-Host }
+          }
+          $stdout = Join-Path $bundle 'startup.stdout.log'
+          $stderr = Join-Path $bundle 'startup.stderr.log'
+          $app = Join-Path $bundle 'HumanPro.exe'
+          # Keep the matching app-local MSVC CRT in place: the package must be
+          # tested in the same dependency layout that will be shipped.
+          $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Start-Sleep -Seconds 8
+          $process.Refresh()
+          if ($process.HasExited) {
+            Write-Host "Packaged startup exited: $($process.ExitCode)"
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            $since = (Get-Date).AddMinutes(-3)
+            Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
+              Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
+            throw "Packaged HumanPro.exe failed to stay running with its bundled MSVC CRT (exit code $($process.ExitCode))."
+          }
+          Stop-Process -Id $process.Id -Force
+          Write-Host 'Packaged app starts successfully with its bundled MSVC CRT.'
+          Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
+      - name: Upload Windows preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: HumanPro-Windows-preview
+          path: HumanPro-Windows-preview.zip
+          if-no-files-found: error
+          retention-days: 14
+) {
+              $currentImportDll = $Matches[1]
+              continue
+            }
+            if ($currentImportDll -and $line -match '^\s+[0-9A-Fa-f]+\s+([A-Za-z_?$@][^\s]*)\s*
+          # Probe every bundled DLL, not just the AI runtimes. This catches
+          # transitive imports in WebView2, graphics, and Rust native dependencies.
+          $bundledDlls = @(Get-ChildItem $bundle -Filter '*.dll' -File | Sort-Object Name)
+          foreach ($dll in $bundledDlls) {
+            $module = [NativeLoaderProbe]::LoadLibraryW($dll.FullName)
+            if ($module -eq [IntPtr]::Zero) {
+              $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+              Write-Host "Native loader probe failed: $($dll.Name), Win32 error $errorCode"
+              if ($errorCode -eq 127) {
+                & $dumpbin /nologo /imports $dll.FullName
+              }
+              throw "Native loader failed for $($dll.Name) (Win32 error $errorCode)"
+            }
+            [void][NativeLoaderProbe]::FreeLibrary($module)
+            Write-Host "Native loader probe passed: $($dll.Name)"
+          }
+          @'
+          HumanPro Windows preview (x64)
+
+          Start HumanPro.exe. Keep the executable, models folder and runtime DLLs together.
+          No Rust toolchain or separately installed Visual C++ Redistributable is required; the matching x64 MSVC runtime DLLs are bundled beside the executable.
+
+          Included in this preview:
+          - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by rawler (including Nikon NEF/NRW).
+          - Live non-destructive exposure, contrast, tone and color adjustments.
+          - Import Lightroom / Camera Raw XMP develop presets.
+          - Export edited RGB images as JPEG, PNG or TIFF.
+
+          Known limitations of this Rust preview:
+          - Texture, Clarity and Dehaze controls are not yet implemented.
+          - All four pinned AI model files are included in the models folder
+            and SHA-256 verified during the build; first-run model downloads
+            are not required.
+          - MediaPipe 0.10.35, ONNX Runtime 1.28.0 and LiteRT native runtime
+            DLLs are bundled beside the executable and version/checksum pinned
+            by the build workflow.
+          - AI skin retouch is available from the toolbar after background
+            model and runtime initialization completes. Processing runs in a
+            worker thread; the original photo remains unchanged.
+          - The CI startup smoke test verifies the packaged app stays running;
+            it does not yet verify AI inference or retouch quality on a portrait.
+          - LUT application and batch processing are not yet integrated into the UI.
+          - Preview rendering runs on a background worker and reuses cached intermediate color stages.
+          - CI verifies the packaged model files and launches the executable,
+            but does not yet automate interactive AI inference on a portrait.
+
+          Windows x64 is required. If startup fails, send the exact Windows
+          error text and your Windows version.
+          '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
+          Write-Host '--- executable imports ---'
+          & $dumpbin /nologo /imports (Join-Path $bundle 'HumanPro.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect executable imports' }
+          Write-Host '--- WebView2 installation ---'
+          $webViewKeys = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}',
+            'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}'
+          )
+          foreach ($key in $webViewKeys) {
+            if (Test-Path $key) { Get-ItemProperty $key | Format-List | Out-String | Write-Host }
+          }
+          $stdout = Join-Path $bundle 'startup.stdout.log'
+          $stderr = Join-Path $bundle 'startup.stderr.log'
+          $app = Join-Path $bundle 'HumanPro.exe'
+          # Keep the matching app-local MSVC CRT in place: the package must be
+          # tested in the same dependency layout that will be shipped.
+          $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Start-Sleep -Seconds 8
+          $process.Refresh()
+          if ($process.HasExited) {
+            Write-Host "Packaged startup exited: $($process.ExitCode)"
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            $since = (Get-Date).AddMinutes(-3)
+            Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
+              Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
+            throw "Packaged HumanPro.exe failed to stay running with its bundled MSVC CRT (exit code $($process.ExitCode))."
+          }
+          Stop-Process -Id $process.Id -Force
+          Write-Host 'Packaged app starts successfully with its bundled MSVC CRT.'
+          Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
+      - name: Upload Windows preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: HumanPro-Windows-preview
+          path: HumanPro-Windows-preview.zip
+          if-no-files-found: error
+          retention-days: 14
+) {
+              $symbol = $Matches[1]
+              $module = [NativeLoaderProbe]::LoadLibraryW($currentImportDll)
+              if ($module -eq [IntPtr]::Zero) {
+                $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                $missingImports += "$currentImportDll!$symbol (module load error $errorCode)"
+                continue
+              }
+              $address = [NativeLoaderProbe]::GetProcAddress($module, $symbol)
+              if ($address -eq [IntPtr]::Zero) {
+                $missingImports += "$currentImportDll!$symbol"
+              }
+              [void][NativeLoaderProbe]::FreeLibrary($module)
+            }
+          }
+          if ($missingImports.Count -gt 0) {
+            $missingImports | ForEach-Object { Write-Host "Missing executable import: $_" }
+            throw 'The packaged executable imports symbols not exported by the resolved Windows DLLs.'
+          }
+          Write-Host 'All named executable imports resolve against the packaged/system DLL search path.'
           # Probe every bundled DLL, not just the AI runtimes. This catches
           # transitive imports in WebView2, graphics, and Rust native dependencies.
           $bundledDlls = @(Get-ChildItem $bundle -Filter '*.dll' -File | Sort-Object Name)
