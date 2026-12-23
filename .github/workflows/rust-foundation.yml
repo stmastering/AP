@@ -428,22 +428,81 @@ jobs:
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $app = Join-Path $bundle 'HumanPro.exe'
-          # Keep the matching app-local MSVC CRT in place: the package must be
-          # tested in the same dependency layout that will be shipped.
+          # Keep the matching app-local MSVC CRT in place and expose the
+          # WebView2 DevTools endpoint so CI can assert that React rendered.
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          Start-Sleep -Seconds 8
-          $process.Refresh()
-          if ($process.HasExited) {
-            Write-Host "Packaged startup exited: $($process.ExitCode)"
+          try {
+            $deadline = (Get-Date).AddSeconds(35)
+            $devtools = $null
+            do {
+              $process.Refresh()
+              if ($process.HasExited) {
+                throw "Packaged HumanPro.exe exited before the UI became available (exit code $($process.ExitCode))."
+              }
+              try { $devtools = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 2 } catch { Start-Sleep -Milliseconds 500 }
+            } while (!$devtools -and (Get-Date) -lt $deadline)
+            if (!$devtools) { throw 'WebView2 DevTools endpoint did not become available; UI startup cannot be verified.' }
+
+            # Node 22 provides the WebSocket client used to query the actual
+            # WebView DOM. A live process or a created native window alone is
+            # not enough: require the React app shell and visible workspace.
+            @'
+            const targets = await fetch("http://127.0.0.1:9222/json").then(r => r.json());
+            const page = targets.find(t => t.type === "page" && t.webSocketDebuggerUrl);
+            if (!page) throw new Error("No WebView2 page target was exposed");
+            const ws = new WebSocket(page.webSocketDebuggerUrl);
+            await new Promise((resolve, reject) => {
+              ws.addEventListener("open", resolve, { once: true });
+              ws.addEventListener("error", reject, { once: true });
+            });
+            const result = await new Promise((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error("Timed out waiting for React DOM inspection")), 10000);
+              ws.addEventListener("message", event => {
+                const message = JSON.parse(event.data);
+                if (message.id !== 1) return;
+                clearTimeout(timeout);
+                resolve(message);
+              });
+              ws.send(JSON.stringify({
+                id: 1,
+                method: "Runtime.evaluate",
+                params: {
+                  expression: "JSON.stringify({title:document.title, shell:!!document.querySelector('#root .app-shell'), heading:document.querySelector('.empty-state h1')?.textContent || '', inspector:!!document.querySelector('.inspector-panel'), rootText:document.querySelector('#root')?.innerText || '', width:document.querySelector('.app-shell')?.getBoundingClientRect().width || 0, height:document.querySelector('.app-shell')?.getBoundingClientRect().height || 0})",
+                  returnByValue: true
+                }
+              }));
+            });
+            ws.close();
+            if (result.error) throw new Error(JSON.stringify(result.error));
+            const ui = JSON.parse(result.result.result.value);
+            console.log("WebView2 React UI:", JSON.stringify(ui));
+            if (!ui.shell || !ui.inspector || ui.width < 900 || ui.height < 600 ||
+                !ui.rootText.includes("Библиотека") || !ui.rootText.includes("Инспектор") ||
+                !ui.heading.includes("фотостудия")) {
+              throw new Error("HumanPro window is alive but the expected React photo workspace did not render.");
+            }
+            console.log("React photo workspace rendered and is visible in WebView2.");
+            '@ | node --input-type=module
+            if ($LASTEXITCODE -ne 0) { throw 'WebView2 React UI smoke test failed.' }
+
+            $process.Refresh()
+            if ($process.HasExited) { throw "Packaged HumanPro.exe exited after rendering its UI (exit code $($process.ExitCode))." }
+          }
+          catch {
+            Write-Host "Packaged UI smoke test failed: $_"
             if (Test-Path $stdout) { Get-Content $stdout }
             if (Test-Path $stderr) { Get-Content $stderr }
             $since = (Get-Date).AddMinutes(-3)
             Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
               Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
-            throw "Packaged HumanPro.exe failed to stay running with its bundled MSVC CRT (exit code $($process.ExitCode))."
+            throw
           }
-          Stop-Process -Id $process.Id -Force
-          Write-Host 'Packaged app starts successfully with its bundled MSVC CRT.'
+          finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+          }
+          Write-Host 'Packaged app starts and renders the React photo workspace in WebView2.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview
