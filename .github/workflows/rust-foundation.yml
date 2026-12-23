@@ -483,7 +483,7 @@ jobs:
               throw new Error("HumanPro window is alive but the expected React photo workspace did not render.");
             }
             console.log("React photo workspace rendered and is visible in WebView2.");
-            '@ | node --input-type=module
+          '@ | node --input-type=module
             if ($LASTEXITCODE -ne 0) { throw 'WebView2 React UI smoke test failed.' }
 
             $process.Refresh()
