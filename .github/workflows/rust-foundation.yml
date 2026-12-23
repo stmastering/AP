@@ -297,13 +297,25 @@ jobs:
           $diagnostic = Join-Path $env:GITHUB_WORKSPACE '.github\scripts\diagnose-windows-imports.ps1'
           & $diagnostic -Executable (Join-Path $bundle 'HumanPro.exe') -Dumpbin $dumpbin -DllDirectory $bundle
           if ($LASTEXITCODE -ne 0) { throw 'Windows executable import compatibility check failed' }
-          Write-Host '--- WebView2 installation ---'
+          Write-Host '--- WebView2 Runtime installation ---'
+          # Official 64-bit WebView2 Evergreen Runtime registration locations.
           $webViewKeys = @(
-            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}',
-            'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F1E9B2A3-B9A0-4D7B-9D8F-2B2A5D3C4E5F}'
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           )
+          $webViewVersions = @()
           foreach ($key in $webViewKeys) {
-            if (Test-Path $key) { Get-ItemProperty $key | Format-List | Out-String | Write-Host }
+            if (Test-Path $key) {
+              $pv = (Get-ItemProperty -Path $key -Name pv -ErrorAction SilentlyContinue).pv
+              $parsedVersion = [version]'0.0.0.0'
+              if ($pv -and [version]::TryParse([string]$pv, [ref]$parsedVersion) -and $parsedVersion -gt [version]'0.0.0.0') {
+                Write-Host "WebView2 Runtime found: $parsedVersion ($key)"
+                $webViewVersions += $parsedVersion
+              }
+            }
+          }
+          if ($webViewVersions.Count -eq 0) {
+            throw 'WebView2 Evergreen Runtime is not registered. Tauri startup cannot be validated on this runner.'
           }
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
