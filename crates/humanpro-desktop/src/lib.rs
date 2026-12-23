@@ -117,3 +117,21 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running HumanPro");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_encoding_is_an_explicit_linear_to_srgb_boundary() {
+        let linear = LinearPixelBuffer::new(1, 1, 3, vec![1.5, 0.25, -0.1]).unwrap();
+        let response = encode_preview(std::path::Path::new("fixture.raw"), linear.clone())
+            .expect("linear pixels should encode as an sRGB PNG preview");
+
+        assert_eq!((response.width, response.height), (1, 1));
+        assert!(response.preview_data_url.starts_with("data:image/png;base64,"));
+        // The source working buffer remains HDR-capable; only the generated
+        // preview is quantized to the display range.
+        assert_eq!(linear.data, vec![1.5, 0.25, -0.1]);
+    }
+}
