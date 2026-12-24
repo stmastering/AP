@@ -237,7 +237,7 @@ The upstream Hugging Face model card for `ellyxeo/skin-retouch-gpu` now confirms
 
 Source: [upstream model card and artifact metadata](https://huggingface.co/ellyxeo/skin-retouch-gpu?library=litert).
 
-Important remaining ABI gap: the model card establishes tensor ranks, dimensions, data format and element type, but does not publish concrete TFLite tensor names or confirm that both flatbuffers contain a default SignatureDef. AP's Python reference accesses tensors by interpreter tensor index and validates the dimensions/dtype at runtime. Before selecting the Rust `SignatureRunner` route, inspect the actual downloaded flatbuffers for SignatureDefs and exact input/output tensor names; if absent, use a supported low-level LiteRT model/tensor API rather than assuming a signature exists. Then test the exact pinned files with the exact Rust crate/runtime build. No tensor-name or native Rust inference claim is accepted based on the model card alone.
+The model card alone does not publish tensor names or SignatureDefs. This gap has since been closed for the AP-pinned model files by the real LiteRT Python runtime self-test; see **ABPN runtime ABI validation (2026-12-25)** below. This does not yet validate the Rust crate/runtime or establish native application inference.
 
 
 
@@ -286,3 +286,21 @@ The source inspection below records a viable alternative mask-follow mechanism. 
 - `ComputeEncoder::map` already uploads an `&[f32]` into a caller-selected texture format, `texture` allocates pooled GPU targets, and `run` dispatches existing compute pipelines. These APIs are background for the alternative route, not dependencies of patch 0003's RGBA layer upload.
 
 This confirms a possible mask-follow mechanism, but it is not used by the selected ABPN-before-live-retouch design. The renderer layer representation and GPU composite kernel are present in patch 0003. Still outstanding are the native LiteRT producer, canonical result cache, preview/export attachment, and validation for no-face, multiple faces, geometry changes, manual retouch, and preview/export parity. Do not describe the end-to-end feature as integrated until those parts and native builds pass.
+
+
+### ABPN runtime ABI validation (2026-12-25)
+
+The HumanPro CI job ran the pinned model files through the LiteRT interpreter and completed a synthetic inference successfully. The uploaded `abpn-runtime-abi.zip` report records `status: OK`, output shape `[160,160,3]`, and output dtype `uint8`.
+
+Runtime-observed SignatureDef and tensor metadata:
+
+| Model | Input | Output | Signature |
+| --- | --- | --- | --- |
+| Smoothing | `image`, index 0, `[1,512,512,3]`, float32 | `output`, index 78, `[1,512,512,3]`, float32 | `serving_default` |
+| Blemish | `image`, index 0, `[1,768,768,3]`, float32 | `output`, index 76, `[1,768,768,1]`, float32 | `serving_default` |
+
+Both models therefore expose a `serving_default` signature with the expected input name and graph dimensions. The output tensor indices differ (78 and 76); an adapter must use the actual signature mapping or runtime-discovered output index, not assume output index 0. The Python smoke test establishes that these exact pinned files load and execute in the Python LiteRT runtime. It does **not** establish that the official Rust crate 0.2.2 can load them, that all operators are supported by its selected delegate, or that its numerical outputs match the Python reference.
+
+The RapidRAW integration CI run `51672787062` also completed successfully on this branch: the pinned-host patches applied, Rust formatting and `cargo check` passed, and the targeted `abpn_layer_tests` passed. Those tests validate the renderer consumer's layer invariants and cache-key behavior; they do not test a native ABPN producer or end-to-end preview/export.
+
+**Remaining native gates:** verify the exact crate release against the selected API, run both pinned models with the Rust LiteRT runtime (CPU first), compare intermediate and final pixels against the Python reference on fixed fixtures, then implement the producer/cache and attach the canonical result to both preview and export `RenderSource` paths. The current native GPU compositor is a tested consumer only; no inference layer is attached by the application yet.
