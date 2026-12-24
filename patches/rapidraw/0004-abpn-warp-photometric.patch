@@ -30,4 +30,4 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        } else {
 +            None
 +        })
-+        .map_or(Default::default(), |map| {
++    .map_or(Default::default(), |map| {
