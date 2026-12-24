@@ -322,3 +322,15 @@ A direct inspection of the current upstream Rust package manifest, public API so
 Sources: [LiteRT Rust Cargo manifest](https://github.com/google-ai-edge/LiteRT/blob/main/litert/rust/Cargo.toml), [public Rust API](https://github.com/google-ai-edge/LiteRT/blob/main/litert/rust/src/lib.rs), [Rust build script](https://github.com/google-ai-edge/LiteRT/blob/main/litert/rust/build/build.rs), [official LiteRT setup](https://developers.google.com/edge/litert/overview).
 
 Decision: do not add `google-ai-edge-litert` to the product dependency graph yet. First confirm the exact crates.io release/source match, then prototype a CPU-only model runner in CI, validate model output parity, and prove that the linked runtime is included and loadable from a packaged Tauri build. This avoids mistaking a successful development build for a deployable ABPN integration.
+
+
+### Native Rust LiteRT execution (2026-12-25)
+
+The isolated `integration/litert-rust-smoke` crate is pinned to the published `google-ai-edge-litert = 0.2.2` release. CI successfully built it against the upstream LiteRT 2.5.0 native SDK and ran both checksum-pinned ABPN flatbuffers using the CPU accelerator. The run log confirms XNNPACK CPU registration and successful `serving_default` execution:
+
+- Smoothing: 786,432 input and output float elements; output range on the constant-0.25 smoke input: approximately `[0.493120, 0.503658]`.
+- Blemish: 1,769,472 input elements and 589,824 output elements; output range on that same smoke input: approximately `[0.000001, 0.001187]`.
+
+This proves the published Rust crate can load and execute both exact model files on the CI Linux x86_64 CPU target. The test deliberately runs CPU only; LiteRT's optional GPU delegate libraries were not present in the hosted runner, and no GPU inference claim is made.
+
+A follow-up CI gate now saves the Rust float outputs and runs the same constant input through the Python LiteRT interpreter, comparing tensors with `rtol=1e-4` and `atol=1e-5`. This is a deterministic runtime parity fixture, not a representative photographic-quality test. It checks backend numerical consistency for a fixed input but does not validate preprocessing, BGR/RGB conversion, image resizing, face crops, masks, compositing, or final retouch pixels. The parity gate is pending its first CI result.
