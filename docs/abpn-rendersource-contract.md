@@ -136,3 +136,8 @@ This revision addresses the previously identified coordinate mismatch and alpha-
 ## Automated patch-application gate
 
 Added `.github/workflows/rapidraw-integration.yml` to check out the pinned submodule, assert the exact RapidRAW revision, apply 0001 → 0002 → 0003 in order with `git apply --check`, and run `cargo fmt --check`. The first run is `51644895819` and was still in progress at the time this note was written. This workflow deliberately does not run `cargo check`: the pinned RapidRAW `build.rs` downloads platform runtime and FFmpeg binaries during build, so compilation needs a separate controlled environment with those artifacts available. It also does not claim GPU execution. RapidRAW's own contribution guide requests manual testing rather than automated tests, so runtime validation remains a manual gate.
+
+
+### Patch gate findings
+
+The first CI attempts did not reach 0002 or 0003: 0001 failed to apply at the face-analysis insertion hunk. The hunk has since been changed to an insertion anchored at the existing `fn inside` declaration, and a final newline was added after the runner reported a truncated/corrupt hunk at EOF. The latest validation run, `51645654536`, is queued; do not treat 0001, 0002, or 0003 as apply-verified until that run reaches the patch and formatting steps successfully.
