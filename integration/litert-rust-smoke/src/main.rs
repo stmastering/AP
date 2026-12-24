@@ -1,6 +1,7 @@
 use std::env;
 use std::error::Error;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use litert::{
     LiteRTModelExecutor, LiteRtHwAccelerator, Options, SignatureIndex,
@@ -11,6 +12,7 @@ fn run_model(
     path: &Path,
     input_len: usize,
     output_len: usize,
+    output_dir: &Path,
 ) -> Result<(), Box<dyn Error>> {
     let options = Options::create_with_accelerator(LiteRtHwAccelerator::Cpu)?;
     let mut runner = LiteRTModelExecutor::from_file(path, &options)?
@@ -31,6 +33,12 @@ fn run_model(
         return Err(format!("{label}: output outside expected [0,1] range: [{min},{max}]").into());
     }
 
+    let mut bytes = Vec::with_capacity(output.len() * 4);
+    for value in &output {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    fs::write(output_dir.join(format!("{label}.f32le")), bytes)?;
+
     println!(
         "{label}: OK; input_elements={input_len}; output_elements={output_len}; output_range=[{min:.6},{max:.6}]"
     );
@@ -40,22 +48,26 @@ fn run_model(
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
     let smooth = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite>")?;
-    let blemish = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite>")?;
+    let blemish = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite> <output-directory>")?;
+    let output_dir = PathBuf::from(args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite> <output-directory>")?);
     if args.next().is_some() {
         return Err("unexpected extra arguments".into());
     }
+    fs::create_dir_all(&output_dir)?;
 
     run_model(
         "smoothing",
         Path::new(&smooth),
         512 * 512 * 3,
         512 * 512 * 3,
+        &output_dir,
     )?;
     run_model(
         "blemish",
         Path::new(&blemish),
         768 * 768 * 3,
         768 * 768,
+        &output_dir,
     )?;
     Ok(())
 }
