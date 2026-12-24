@@ -95,3 +95,10 @@ git submodule update --init --recursive
 ```
 
 Advance this submodule only through an explicit upstream audit and parity review. Do not fork RapidRAW algorithms into `src/humanpro/effects_engine.py`. The next code milestone is a native HumanPro product shell on the RapidRAW Tauri application tree, followed by the ABPN inference adapter. Until that shell and adapter are wired into the native preview/export lifecycle, the existing PySide6 application remains the current runnable application and its Python effects must not be advertised as RapidRAW GPU processing.
+
+
+### ABPN runtime investigation — native Rust path identified
+
+The runtime gate now has a concrete candidate: Google's official `google-ai-edge-litert` Rust crate (crate library name `litert`). Its current Rust API loads existing `.tflite` files through `LiteRTModelExecutor` / `SignatureRunner`, supports reusable float tensor buffers, and exposes the CompiledModel runtime. The crate's build script downloads the LiteRT C++ SDK and native runtime; it requires Clang and CMake. The inspected build target matrix includes Windows x86_64, Linux x86_64/aarch64 and macOS aarch64 (plus Android targets); macOS Intel is not listed. See [Google LiteRT Rust API](https://docs.rs/google-ai-edge-litert/latest/litert/) and [official setup guide](https://developers.google.com/edge/litert/overview).
+
+This is the preferred integration candidate over a Python sidecar or an unverified ONNX conversion. It is not yet accepted as production-compatible: both ABPN assets still need a native smoke test for their exact input/output tensor names, shapes, float32 element type, supported operators, and numerical output parity. Keep the existing Apache-2.0 weights and the AP preprocessing/blending equations unchanged. If a target platform cannot build the official runtime, keep that platform explicitly unsupported for ABPN until a separately validated runtime is available; do not silently substitute another model.
