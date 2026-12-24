@@ -74,7 +74,7 @@ The renderer patch must also define how the layer is resampled for preview versu
 
 `patches/rapidraw/0003-abpn-rendersource-composite.patch` is the proposed narrow host-side consumer. Apply it only to the pinned RapidRAW submodule after `0001-face-analysis-retouch-input.patch` and `0002-abpn-sdr-colour-boundary.patch`. It adds an immutable `Arc`-owned `AbpnLayer`, validates RGBA16Float byte count and scalar-alpha length, rejects non-finite alpha and working-size mismatch, propagates the layer through the export size-estimation struct literal, and includes the layer revision/dimensions in `RenderSource::key()` without changing `identity()`.
 
-The current patch uploads one prepacked source-space RGBA16Float layer containing premultiplied RGB and alpha, warps and downsamples all four channels together, then blends after live retouch and before effects. The WGSL stage writes a separate RGBA16Float texture and preserves source alpha. The producer must supply already aligned working-size data; preview/export resampling and the ABPN inference producer are intentionally outside this patch.
+The current patch uploads one prepacked geometry-corrected working-size RGBA16Float layer containing premultiplied RGB and alpha, then blends before live retouch and before effects. The WGSL stage writes a separate RGBA16Float texture and preserves source alpha. The producer must supply already aligned working-size data; preview/export resampling and the ABPN inference producer are intentionally outside this patch.
 
 This artifact has been authored against the pinned source inspection, but has **not** been applied with `git apply --check`, Rust-formatted, compiled, or exercised on a GPU. Its blend equation and host integration therefore remain unverified. Before calling the renderer integration complete, apply it in a disposable submodule worktree, fix any context/API issues, add CPU-side layer validation tests and GPU tests for alpha 0/1/fractional values, cache-key invalidation and identity stability, and run the native Rust test/build workflow. The Python CI run does not validate this patch.
 
@@ -111,26 +111,25 @@ Preview and export may have different pre-warp source dimensions because each pr
 Consequently, 0003 as currently authored is **not ready to apply**, even if its API calls are statically consistent. Revise the patch and this contract first, then validate with a disposable checkout using `git apply --check`, Rust formatting/build/tests, and GPU tests. No actual patch application or runtime validation has occurred.
 
 
-### Alpha-channel caveat for the proposed source-space layer
+### Working-space layer design (supersedes the source-space proposal)
 
-The packed-RGBA approach above needs one additional host change. The pinned `tf_warp` shader does preserve the input alpha channel: it samples channel 3 and writes it to the output alpha. However, the existing `tf_downscale` shader explicitly accumulates RGB only and writes alpha as `1.0`. Therefore it would erase a face mask packed in RGBA16Float alpha whenever `working_size != source.size`.
+The existing face-analysis path is already geometry-corrected: `mask_source(..., analysis=true)` obtains `get_cached_full_warped_image_for_path`, and `cached_face_analysis` / `generate_face_mask` analyse that image. The resulting face regions and FaceSkin alpha therefore live in the geometry-corrected analysis image, not in the pre-warp `RenderSource::pixels` coordinates.
 
-Do not route the packed layer through the existing `downscale` helper unchanged. Add a dedicated RGBA-preserving downscale entry (for example `tf_downscale_rgba`) that area-averages all four channels with the same footprint and weights as `tf_downscale`, register it in the existing Transform compute group, and use it only for the ABPN layer. Alternatively, keep alpha in R32Float and implement corresponding dedicated R32 warp/downscale passes. The current patch adds `tf_downscale_rgba` to preserve all four channels; verify it with fractional mask-edge coverage. Tests must verify mask values survive geometry warp and downscale, including fractional edge coverage; testing only alpha 0/1 at native resolution is insufficient.
+The AP layer producer must use that same full warped analysis image as its inference input. It runs ABPN in SDR sRGB, applies the FaceSkin alpha once, converts the result back to RapidRAW working RGB, premultiplies RGB by alpha, then resamples the four-channel layer to `transform.working_size(RenderSource::pixels.dimensions())`. Preview and export may have different working sizes; each receives a resampled view of the same canonical full-resolution inference result. The producer must key that canonical result by warped-source identity, face-analysis identity, both model SHA-256 digests, preprocessing version, and ABPN parameters.
 
+Patch 0003 now consumes this already geometry-corrected working-size layer directly. It does not warp or downscale the layer a second time. The composite is inserted **after geometry warp and working-size downscale, but before LiveRetouch**. This explicitly chooses the product semantics that later manual Clone/Heal/Liquify/Retouch operations modify the AI-retouched result. The source image and ABPN layer therefore enter the same LiveRetouch operation together; no separate face-mask-follow pass is needed for the ABPN composite.
 
-## Revised renderer consumer design (supersedes the earlier working-size layer contract)
+The packed RGBA16Float layer stores premultiplied working RGB in RGB and face coverage in A. The constructor validates exact dimensions/byte count, rejects non-finite half-floats, and rejects alpha outside [0,1]. The composite computes `source.rgb * (1 - alpha) + layer.rgb` and preserves source alpha. The layer revision belongs in `RenderSource::key()`; it must change when source identity, analysis identity, model digests, preprocessing, ABPN settings, or generated pixels change. It must not alter `RenderSource::identity()`.
 
-Patch 0003 has been revised to accept an ABPN layer in the exact pre-warp dimensions of `RenderSource::pixels`, then send that layer through RapidRAW's own spatial pipeline before compositing:
+This design avoids applying geometry twice and avoids a second live-retouch mapping of the AI layer. It remains a proposed producer/consumer integration: patch 0003 has not yet been applied or compiled against the pinned checkout, and no native ABPN inference producer currently populates the layer.
 
-1. Upload the immutable source-space layer as RGBA16Float.
-2. If geometry warp is enabled, run the same `WarpModel`/transform shader used for source pixels. The warp helper now accepts a `photometric` switch: the source path enables vignette and gain-map adjustments; the ABPN layer path disables those photometric changes while retaining lens/distortion/TCA coordinate alignment.
-3. If working-size downscale is needed, use a dedicated `tf_downscale_rgba` entry. The existing `tf_downscale` writes alpha=1 and must not be used for a face-coverage channel.
-4. Composite after live retouch and before effects/frame transform.
-
-The RGBA layer is **premultiplied** before entering the GPU geometry pipeline: RGB stores `retouched_working_rgb * face_alpha`, alpha stores face coverage. Warp and area downscale therefore filter premultiplied colour and coverage together, avoiding colour fringes at soft-mask edges. The composite computes `source.rgb * (1 - alpha) + premultiplied_layer.rgb` and preserves source alpha. The producer must use the exact same alpha that defines the ABPN result, clamp it to [0,1], and premultiply after converting the retouched SDR sRGB result back to RapidRAW working RGB.
-
-This revision addresses the previously identified coordinate mismatch and alpha-loss issue. It remains a proposed patch only: no local application, `git apply --check`, Rust compile, WGSL validation, or GPU test has been performed. Before use, verify the patch against a disposable checkout of the pinned revision and add tests for geometry on/off, photometric warp disabled for the layer, alpha 0/1/fractional, downscale edge coverage, and cache invalidation. The patch also remains only the renderer consumer; it does not yet create the ABPN layer from the AP inference pipeline or establish preview/export parity.
-
+Before calling the renderer integration complete, validate:
+- working-size equality for both preview and full-resolution export;
+- no geometry warp and non-identity geometry warp;
+- alpha 0, 1, and fractional boundaries;
+- manual Clone/Heal/Liquify/Retouch after ABPN compositing;
+- cache invalidation when source, face analysis, model, or ABPN settings change;
+- preview/export parity and source alpha preservation.
 
 ## Automated patch-application gate
 
