@@ -2,7 +2,7 @@
 //! RGB resize to 512x512, ImageNet normalization, NCHW float32, 19-class argmax.
 use crate::{AiError, FaceParser as FaceParserContract, LabelMap};
 use ndarray::Array4;
-use ort::{session::Session, value::Tensor};
+use ort::{environment::Environment, session::Session, value::Tensor};
 use std::{path::Path, sync::Mutex};
 
 const INPUT_SIZE: usize = 512;
@@ -16,25 +16,40 @@ pub struct OnnxBiSeNetParser {
 
 impl OnnxBiSeNetParser {
     pub fn load(model_path: impl AsRef<Path>) -> Result<Self, AiError> {
-        Self::load_inner(model_path)
+        let environment = ort::init()
+            .with_name("HumanPro")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime environment: {e}")))?;
+        Self::load_with_environment(model_path, &environment)
     }
 
     /// Initialize ONNX Runtime from the DLL shipped beside the application.
-    /// Must be called before any other ONNX Runtime API is used in the process.
+    /// This standalone entry point must run before any other ONNX Runtime API
+    /// is used in the process. Integrated hosts should pass their environment.
     pub fn load_with_runtime(
         model_path: impl AsRef<Path>,
         runtime_dll: impl AsRef<Path>,
     ) -> Result<Self, AiError> {
         let environment = ort::init_from(runtime_dll)
-            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime DLL: {e}")))?;
-        let _ = environment.commit();
-        Self::load_inner(model_path)
+            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime DLL: {e}")))?
+            .with_name("HumanPro")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime environment: {e}")))?;
+        Self::load_with_environment(model_path, &environment)
     }
 
-    fn load_inner(model_path: impl AsRef<Path>) -> Result<Self, AiError> {
-        let builder = Session::builder()
+    /// Build a parser using the ONNX Runtime environment owned by the host app.
+    /// This is the integration path for RapidRAW: it shares the host's single
+    /// process-wide ONNX Runtime environment instead of trying to create one.
+    pub fn load_with_environment(
+        model_path: impl AsRef<Path>,
+        environment: &Environment,
+    ) -> Result<Self, AiError> {
+        let builder = Session::builder(environment)
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX session: {e}")))?;
-        let mut builder = builder.with_intra_threads(4)
+        let builder = builder.with_intra_threads(4)
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX thread config: {e}")))?;
         let session = builder.commit_from_file(model_path)
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX model: {e}")))?;
