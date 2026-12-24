@@ -1,11 +1,7 @@
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
-@@ -547,5 +547,11 @@
-     let scale = fitted.width() as f32 / width as f32;
-     (Cow::Owned(fitted), scale)
- }
- 
+@@ -551,2 +551,8 @@
 -fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot) {
 +fn warp(
 +    enc: &mut ComputeEncoder,
@@ -14,3 +10,4 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +    dst: &Slot,
 +    photometric: bool,
 +) {
+     let model = WarpModel::new(geometry, src.size.0, src.size.1);
