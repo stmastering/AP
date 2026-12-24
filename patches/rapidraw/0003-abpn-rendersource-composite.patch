@@ -230,7 +230,13 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        Ok(self)
 +    }
  
-@@ -413,139 +456,184 @@ impl<'a> RenderSource<'a> {
+@@ -407,145 +450,190 @@ impl<'a> RenderSource<'a> {
+     pub fn key(&self) -> u64 {
+         let mut hasher = DefaultHasher::new();
+         format!("{:?}", self.transform).hash(&mut hasher);
+         if self.transform.effects {
+             crate::render::cache_utils::calculate_effects_hash(self.adjustments).hash(&mut hasher);
+         }
          if let Some(retouch) = &self.retouch {
              retouch.key().hash(&mut hasher);
          }
