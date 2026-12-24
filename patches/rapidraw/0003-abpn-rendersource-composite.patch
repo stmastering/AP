@@ -183,7 +183,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -341,8 +375,17 @@ impl<'a> RenderSource<'a> {
+@@ -341,7 +375,16 @@ impl<'a> RenderSource<'a> {
      pub fn with_retouch(self, patches: &'a [Value], space: &LiveSpace) -> Self {
          Self {
              retouch: live_retouch(patches, space),
@@ -191,7 +191,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              ..self
          }
      }
- 
++
 +    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
 +        let expected = self.pixels.dimensions();
 +        if !layer.matches(expected) {
