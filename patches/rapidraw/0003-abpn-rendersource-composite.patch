@@ -193,9 +193,3 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              });
          }
          if transform.effects {
-@@ -51,4 +51,5 @@
-                 patches: source.patches,
-                 footage: source.footage,
-                 noise_key: source.noise_key,
-+                abpn: source.abpn.clone(),
-             })
