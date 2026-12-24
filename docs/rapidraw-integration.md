@@ -80,3 +80,18 @@ The AP model manifest identifies both TFLite assets as Apache-2.0. RapidRAW curr
 ### Repository integration constraint
 
 RapidRAW is an application crate, not a clean standalone rendering library: its rendering modules are private to the Tauri binary/library and depend on its own `AppState`, GPU context, caches, and render request types. Adding it as a normal Cargo dependency will not expose `GpuProcessor` or the internal face-mask APIs. Therefore the correct long-term integration is to make the HumanPro product run on RapidRAW's application source tree (a maintained fork/vendor integration), then port AP-only ABPN behavior into RapidRAW's existing AI/retouch/render flow. A thin dependency or a second Python renderer is not a valid substitute.
+
+
+## Milestone 2 — pin the real RapidRAW application source
+
+The integration branch now carries RapidRAW as a Git submodule at repository path `rapidraw/`, pinned to upstream commit `2f000f91bd634c4483050b3753e064b8b97a4428`. This is a source dependency, not a claim that the HumanPro UI or runtime has already been migrated. It makes the audited upstream implementation reproducibly available in a checkout and provides the exact source tree against which native adapter work can be developed.
+
+Checkout with:
+
+```bash
+git clone --recurse-submodules https://github.com/stmastering/AP.git
+# or, in an existing checkout:
+git submodule update --init --recursive
+```
+
+Advance this submodule only through an explicit upstream audit and parity review. Do not fork RapidRAW algorithms into `src/humanpro/effects_engine.py`. The next code milestone is a native HumanPro product shell on the RapidRAW Tauri application tree, followed by the ABPN inference adapter. Until that shell and adapter are wired into the native preview/export lifecycle, the existing PySide6 application remains the current runnable application and its Python effects must not be advertised as RapidRAW GPU processing.
