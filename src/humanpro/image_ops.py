@@ -137,6 +137,49 @@ def blend_masked_preview(
     return np.clip(np.rint(blended), 0, 255).astype(np.uint8)
 
 
+def blend_masked_tiled(
+    original: np.ndarray,
+    generated: np.ndarray,
+    mask: np.ndarray,
+    strength: int,
+    *,
+    tile_size: int = 1024,
+) -> np.ndarray:
+    """Blend a generated layer through a soft mask with bounded working memory."""
+    if (
+        original.dtype != np.uint8
+        or generated.dtype != np.uint8
+        or original.shape != generated.shape
+        or original.ndim != 3
+        or original.shape[2] != 3
+    ):
+        raise ValueError("original and generated must be matching uint8 BGR images")
+    if mask.dtype != np.uint8 or mask.shape != original.shape[:2]:
+        raise ValueError("mask must be a uint8 array matching the image")
+    if tile_size < 64:
+        raise ValueError("tile_size must be at least 64")
+    amount = min(1.0, float(np.clip(strength, 0, 100)) / 100.0 * 1.08)
+    if amount == 0.0 or not np.any(mask):
+        return original.copy()
+
+    height, width = original.shape[:2]
+    result = np.empty_like(original)
+    for y0 in range(0, height, tile_size):
+        y1 = min(y0 + tile_size, height)
+        for x0 in range(0, width, tile_size):
+            x1 = min(x0 + tile_size, width)
+            alpha = (
+                mask[y0:y1, x0:x1].astype(np.float32) * (amount / 255.0)
+            )[..., None]
+            source_tile = original[y0:y1, x0:x1].astype(np.float32)
+            generated_tile = generated[y0:y1, x0:x1].astype(np.float32)
+            result[y0:y1, x0:x1] = np.clip(
+                np.rint(source_tile * (1.0 - alpha) + generated_tile * alpha),
+                0, 255,
+            ).astype(np.uint8)
+    return result
+
+
 def overlay_mask_film(
     image: np.ndarray,
     mask: np.ndarray,
