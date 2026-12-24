@@ -3,6 +3,10 @@ name: Rust foundation
 concurrency:
   group: rust-foundation-${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+
 on:
   push:
     branches: [feature/rust-ai-ui-integration]
@@ -484,9 +488,46 @@ jobs:
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview
+        id: upload_preview
         uses: actions/upload-artifact@v4
         with:
           name: HumanPro-Windows-preview
           path: HumanPro-Windows-preview.zip
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verify published Windows preview artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOADED_ARTIFACT_ID: ${{ steps.upload_preview.outputs.artifact-id }}
+        run: |
+          if (!$env:UPLOADED_ARTIFACT_ID) {
+            throw 'Upload action did not return an artifact ID.'
+          }
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:UPLOADED_ARTIFACT_ID"
+          $artifact = $null
+          for ($attempt = 1; $attempt -le 12; $attempt++) {
+            try {
+              $artifact = Invoke-RestMethod -Method Get -Uri $uri -Headers $headers
+              if ($artifact.id -eq [long]$env:UPLOADED_ARTIFACT_ID -and
+                  $artifact.name -eq 'HumanPro-Windows-preview' -and
+                  !$artifact.expired -and $artifact.size_in_bytes -gt 1000000) {
+                break
+              }
+              $artifact = $null
+            } catch {
+              Write-Host "Artifact is not visible through the GitHub API yet (attempt $attempt): $($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds 5
+          }
+          if (!$artifact) {
+            throw "GitHub did not expose uploaded artifact $env:UPLOADED_ARTIFACT_ID as a downloadable, non-expired HumanPro preview."
+          }
+          Write-Host "Verified artifact $($artifact.id): $($artifact.name), $($artifact.size_in_bytes) bytes."
+          Write-Host "Download: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts/$($artifact.id)"
