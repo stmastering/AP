@@ -38,8 +38,15 @@ The AP Windows workflow at commit `95754b52a98d801f14e0885e3fa877f0388f67e7` pas
 
 The separate RapidRAW workflow validates the upstream editor base before AP-specific integration is layered onto it.
 
-## RapidRAW host bridge (in progress)
+## RapidRAW host bridge (first vertical slice implemented)
 
 The AP integration workflow now applies a narrowly scoped, commit-pinned patch to the RapidRAW submodule before compiling it. The patch exposes RapidRAW's existing process-wide ONNX Runtime environment as `ai::models::shared_environment()`; it does not initialize a second runtime or change the submodule pointer. The base Windows workflow validates that this patch still applies to the reviewed RapidRAW commit.
 
-This is an integration seam, not a completed portrait-editor integration. The AP pipeline is not yet registered in RapidRAW's Tauri state/commands, and no AP portrait panel is wired into the RapidRAW preview/export lifecycle. Those remain the next implementation steps; do not mark the UI or end-to-end editing path complete until they are built and tested.
+The bridge now registers AP's native `humanpro_retouch_preview` Tauri command and adds a HumanPro card to RapidRAW's AI panel. The command:
+- obtains the current non-destructive editor render from RapidRAW's existing warped-image cache;
+- lazily initializes the verified AP model bundle and MediaPipe/LiteRT runtimes;
+- reuses RapidRAW's process-wide ONNX Runtime environment;
+- runs AP's 478-point MediaPipe detection, BiSeNet skin parsing/protected-feature mask, and ABPN retouch;
+- returns a retouched preview and the exact soft mask used for compositing.
+
+This is the first executable vertical slice, **not yet a complete editing integration**. The returned result is currently displayed as a diagnostic preview inside the AI panel; it is not yet committed to RapidRAW's adjustment graph, history, sidecar, or export path. Those are the next required steps. The standalone RapidRAW workflow is now manual-only; the AP Rust foundation workflow typechecks/builds the integrated host frontend and checks the combined Rust host. Do not describe the app as complete until preview, undo/redo, persistence, and export all use the same AP result.
