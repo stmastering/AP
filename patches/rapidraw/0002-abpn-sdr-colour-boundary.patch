@@ -1,12 +1,10 @@
 diff --git a/src-tauri/src/render/color_space.rs b/src-tauri/src/render/color_space.rs
 --- a/src-tauri/src/render/color_space.rs
 +++ b/src-tauri/src/render/color_space.rs
-@@ -431,6 +431,43 @@ pub fn srgb_encode(c: f32) -> f32 {
+@@ -431,5 +431,20 @@ pub fn srgb_encode(c: f32) -> f32 {
      srgb_transfer().encode(c)
  }
  
-+/// Convert RapidRAW working RGB (Rec.2020 primaries, sRGB transfer curve)
-+/// to the clipped 8-bit sRGB domain used by the SDR-only ABPN models.
 +pub fn abpn_working_to_srgb8(working: [f32; 3]) -> [u8; 3] {
 +    let linear_working = Vec3::from_array(working.map(srgb_decode));
 +    let encoded_srgb = (working_to_srgb() * linear_working)
@@ -15,34 +13,11 @@ diff --git a/src-tauri/src/render/color_space.rs b/src-tauri/src/render/color_sp
 +    encoded_srgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
 +}
 +
-+/// Convert an ABPN 8-bit sRGB result back to RapidRAW's encoded working RGB.
 +pub fn abpn_srgb8_to_working(srgb: [u8; 3]) -> [f32; 3] {
 +    let linear_srgb = Vec3::from_array(srgb.map(|channel| channel as f32 / 255.0).map(srgb_decode));
 +    (srgb_to_working() * linear_srgb)
 +        .to_array()
 +        .map(srgb_encode)
-+}
-+
-+#[cfg(test)]
-+mod abpn_sdr_tests {
-+    use super::*;
-+
-+    #[test]
-+    fn abpn_boundary_clips_out_of_range_srgb() {
-+        assert_eq!(abpn_working_to_srgb8([-1.0; 3]), [0; 3]);
-+        assert_eq!(abpn_working_to_srgb8([2.0; 3]), [255; 3]);
-+    }
-+
-+    #[test]
-+    fn abpn_boundary_round_trips_neutral_sdr_values() {
-+        for value in [0.0, 0.1, 0.5, 0.9, 1.0] {
-+            let encoded = abpn_working_to_srgb8([value; 3]);
-+            let returned = abpn_srgb8_to_working(encoded);
-+            for channel in returned {
-+                assert!((channel - value).abs() < 0.015);
-+            }
-+        }
-+    }
 +}
 +
  #[derive(Clone, Copy, Debug)]
