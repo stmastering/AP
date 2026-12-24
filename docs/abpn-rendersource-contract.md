@@ -50,3 +50,10 @@ The followed alpha additionally depends on live-retouch key/space. Preview and e
 ## Implementation gate
 
 Before a renderer patch, resolve the SDR/HDR policy, specify layer ownership/lifetime across preview and export, and test no-retouch, clone/heal/liquify, crop/rotation, multiple faces, and preview/export parity. No composite code or runtime claim is made by this contract.
+
+
+## Next host integration seam (pinned source inspection)
+
+The pinned `RenderSource` is constructed through `new` and `gpu` in normal rendering; the only direct struct-literal construction found in the pinned source is the gained-image branch in `export/size_estimate.rs`. Any additive layer field must be initialized in both constructors and explicitly propagated through that export-size-estimation literal. The layer should be owned independently of the borrowed source pixels (an `Arc`-owned immutable result is appropriate), so preview/export lifetimes do not depend on a transient inference call.
+
+The source encoder has a single confirmed insertion point immediately after `LiveRetouch::encode` and before the effects block. The encoder's existing `ComputeEncoder::map` accepts CPU float data into GPU textures, and its `run` API supports a dedicated compute group; this is sufficient for uploading a working-RGB layer and scalar alpha and compositing them without changing RapidRAW's base source identity. The layer must be validated against `transform.working_size(source.size)` before rendering. Its immutable revision belongs in `RenderSource::key()`. This is the intended narrow renderer patch; it does not yet provide ABPN inference or preview/export layer production.
