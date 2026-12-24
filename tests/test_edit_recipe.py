@@ -14,6 +14,7 @@ def test_recipe_round_trip_is_deterministic() -> None:
         lut_mode="soft_light",
         temperature=-12,
         tint=8,
+        face_temperature=14,
     )
     payload = recipe.to_json()
     assert EditRecipe.from_json(payload) == recipe
@@ -37,6 +38,7 @@ def test_recipe_defaults_are_safe_and_non_destructive() -> None:
         {"lut_strength": 101},
         {"temperature": -101},
         {"tint": 101},
+        {"face_temperature": -101},
         {"lut_mode": "unknown"},
         {"version": 999},
         {"retouch_strength": True},
@@ -50,6 +52,11 @@ def test_recipe_rejects_invalid_values(kwargs: dict) -> None:
 def test_recipe_rejects_unknown_fields() -> None:
     with pytest.raises(ValueError, match="Unknown edit recipe fields"):
         EditRecipe.from_json('{"version":1,"surprise":true}')
+
+
+def test_recipe_rejects_non_string_lut_mode() -> None:
+    with pytest.raises(ValueError, match="blend mode"):
+        EditRecipe(lut_mode=[])
 
 
 def test_recipe_rejects_non_object_json() -> None:
