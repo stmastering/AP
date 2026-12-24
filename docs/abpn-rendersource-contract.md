@@ -12,7 +12,7 @@ Pinned RapidRAW revision: `2f000f91bd634c4483050b3753e064b8b97a4428`.
 
 The source-stage order is geometry warp, working-size downscale, live retouch, depth effects, frame transform, final downscale.
 
-The ABPN RGB result and face alpha must be aligned to the same source coordinate space and composited after live retouch, before depth effects and frame transform. The current host patch stores premultiplied RGB in the RGBA16 layer and face alpha in its A component; the shader must multiply the layer RGB by that alpha when blending. Preserve source alpha. If alpha is instead passed through the existing followed-mask route, read the red channel of that RGBA result, not its alpha channel.
+The ABPN RGB result and face alpha must be aligned to the same source coordinate space and composited after live retouch, before depth effects and frame transform. The current host patch stores premultiplied RGB in the RGBA16 layer and face alpha in its A component; the shader adds premultiplied layer RGB directly while attenuating source RGB by one minus alpha. Preserve source alpha. If alpha is instead passed through the existing followed-mask route, read the red channel of that RGBA result, not its alpha channel.
 
 ## Verified colour-space facts
 
@@ -74,7 +74,7 @@ The renderer patch must also define how the layer is resampled for preview versu
 
 `patches/rapidraw/0003-abpn-rendersource-composite.patch` is the proposed narrow host-side consumer. Apply it only to the pinned RapidRAW submodule after `0001-face-analysis-retouch-input.patch` and `0002-abpn-sdr-colour-boundary.patch`. It adds an immutable `Arc`-owned `AbpnLayer`, validates RGBA16Float byte count and scalar-alpha length, rejects non-finite alpha and working-size mismatch, propagates the layer through the export size-estimation struct literal, and includes the layer revision/dimensions in `RenderSource::key()` without changing `identity()`.
 
-The compute stage uploads the prepacked RGBA16Float RGB result and R32Float face alpha, then blends after live retouch and before effects. The WGSL stage writes a separate RGBA16Float texture and preserves source alpha. The producer must supply already aligned working-size data; preview/export resampling and the ABPN inference producer are intentionally outside this patch.
+The current patch uploads one prepacked RGBA16Float premultiplied RGB-plus-alpha layer, then blends after live retouch and before effects. The WGSL stage writes a separate RGBA16Float texture and preserves source alpha. The producer must supply already aligned working-size data; preview/export resampling and the ABPN inference producer are intentionally outside this patch.
 
 This artifact has been authored against the pinned source inspection, but has **not** been applied with `git apply --check`, Rust-formatted, compiled, or exercised on a GPU. Its blend equation and host integration therefore remain unverified. Before calling the renderer integration complete, apply it in a disposable submodule worktree, fix any context/API issues, add CPU-side layer validation tests and GPU tests for alpha 0/1/fractional values, cache-key invalidation and identity stability, and run the native Rust test/build workflow. The Python CI run does not validate this patch.
 
@@ -84,7 +84,7 @@ This artifact has been authored against the pinned source inspection, but has **
 A second read-only source audit was performed against commit `2f000f91bd634c4483050b3753e064b8b97a4428`. It confirms the patch's referenced host APIs and insertion points at source level:
 
 - `Group` is a fieldless enum indexed by its discriminant in the `Group::ALL` pipeline array. The pinned array has 14 entries; adding `Abpn` to the enum, array, and `source()` match is structurally consistent.
-- `ComputeEncoder::map` accepts `&[f32]` and delegates to `map_bytes`; `map_bytes` forwards bytes to `create_texture_with_data`. The patch's R32Float alpha upload and prepacked 8-byte-per-pixel RGBA16Float upload match the texture formats' texel sizes.
+- `ComputeEncoder::map` accepts `&[f32]` and delegates to `map_bytes`; `map_bytes` forwards bytes to `create_texture_with_data`. The patch's prepacked 8-byte-per-pixel RGBA16Float upload matches the texture format's texel size.
 - `ComputeEncoder::texture(label, size, format)`, `Grid::new(size)`, `run(group, entry, &params, dst, inputs, Out::F16(view), Bind::default())`, and the common WGSL bindings used by the proposed shader all exist with the expected signatures/layout.
 - The pinned `IMAGE_FORMAT` is `Rgba16Float`; `Out::F16` writes binding 9. The common shader prelude declares `params.grid`, `t0`–`t5`, `out_f16`, and `outside()`, matching the new WGSL entry point.
 - The only direct `RenderSource { ... }` literal found by pinned-source code search is the gained-image branch in `export/size_estimate.rs`; 0003 propagates the new field there. Both regular constructors are also initialized by the patch.
@@ -115,7 +115,7 @@ Consequently, 0003 as currently authored is **not ready to apply**, even if its 
 
 The packed-RGBA approach above needs one additional host change. The pinned `tf_warp` shader does preserve the input alpha channel: it samples channel 3 and writes it to the output alpha. However, the existing `tf_downscale` shader explicitly accumulates RGB only and writes alpha as `1.0`. Therefore it would erase a face mask packed in RGBA16Float alpha whenever `working_size != source.size`.
 
-Do not route the packed layer through the existing `downscale` helper unchanged. Add a dedicated RGBA-preserving downscale entry (for example `tf_downscale_rgba`) that area-averages all four channels with the same footprint and weights as `tf_downscale`, register it in the existing Transform compute group, and use it only for the ABPN layer. Alternatively, keep alpha in R32Float and implement corresponding dedicated R32 warp/downscale passes. The packed RGBA16Float route remains the narrower design, but its alpha-preserving downscale must be implemented and tested explicitly. Tests must verify mask values survive geometry warp and downscale, including fractional edge coverage; testing only alpha 0/1 at native resolution is insufficient.
+Do not route the packed layer through the existing `downscale` helper unchanged. Add a dedicated RGBA-preserving downscale entry (for example `tf_downscale_rgba`) that area-averages all four channels with the same footprint and weights as `tf_downscale`, register it in the existing Transform compute group, and use it only for the ABPN layer. Alternatively, keep alpha in R32Float and implement corresponding dedicated R32 warp/downscale passes. The current patch adds `tf_downscale_rgba` to preserve all four channels; verify it with fractional mask-edge coverage. Tests must verify mask values survive geometry warp and downscale, including fractional edge coverage; testing only alpha 0/1 at native resolution is insufficient.
 
 
 ## Revised renderer consumer design (supersedes the earlier working-size layer contract)
