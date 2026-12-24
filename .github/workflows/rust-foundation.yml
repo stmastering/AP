@@ -49,14 +49,27 @@ jobs:
       - name: Verify Tauri production asset paths
         shell: pwsh
         run: |
-          $html = Get-Content frontend/dist/index.html -Raw
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'vendor\rapidraw\dist'
+          $index = Join-Path $dist 'index.html'
+          if (!(Test-Path $index)) { throw "Integrated RapidRAW production entrypoint is missing: $index" }
+          $html = Get-Content -LiteralPath $index -Raw
           if ($html -match '(src|href)="/assets/') {
-            throw "Frontend build contains root-relative asset paths that fail under Tauri's app protocol: $html"
+            throw "Integrated RapidRAW build contains root-relative asset paths that fail under Tauri's app protocol: $html"
           }
           if ($html -notmatch '(src|href)="\./assets/') {
-            throw "Frontend build did not emit relative asset paths for the Tauri app protocol: $html"
+            throw "Integrated RapidRAW build did not emit relative asset paths: $html"
           }
-          Write-Host "Tauri frontend asset paths are relative and ready for the bundled app protocol."
+          $references = [regex]::Matches($html, '(?:src|href)="([^"]+)"')
+          foreach ($reference in $references) {
+            $asset = $reference.Groups[1].Value
+            if ($asset.StartsWith('./')) {
+              $assetPath = Join-Path $dist ($asset.Substring(2).Replace('/', '\'))
+              if (!(Test-Path -LiteralPath $assetPath -PathType Leaf)) {
+                throw "Integrated RapidRAW production asset referenced by index.html is missing: $assetPath"
+              }
+            }
+          }
+          Write-Host "Integrated RapidRAW production entrypoint and referenced JS/CSS assets verified."
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -212,7 +225,7 @@ jobs:
           $env:HUMANPRO_RUNTIME_DIR = $env:HUMANPRO_RUNTIME_STAGING
           $env:HUMANPRO_MODEL_DIR = $env:HUMANPRO_MODEL_STAGING
           $env:PATH = "$env:HUMANPRO_RUNTIME_STAGING;$env:PATH"
-          cargo build --manifest-path vendor/rapidraw/src-tauri/Cargo.toml --release --target x86_64-pc-windows-msvc
+          cargo build --manifest-path vendor/rapidraw/src-tauri/Cargo.toml --release --features tauri/custom-protocol --target x86_64-pc-windows-msvc
       - name: Install WebView2 Evergreen Runtime when missing
         shell: pwsh
         run: |
