@@ -341,7 +341,7 @@ mod tests {
         let mask = build_skin_mask_with_protection(&labels, &landmarks, 9, 9, 0, 0, 0.0).unwrap();
         assert_eq!(mask[4 * 9 + 4], 0);
         assert_eq!(mask[4 * 9 + 7], 0);
-        assert_eq!(mask[1 * 9 + 1], 255);
+        assert_eq!(mask[10], 255);
     }
 
     #[test]
