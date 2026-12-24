@@ -1,15 +1,13 @@
 diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
 --- a/src-tauri/src/masks/face.rs
 +++ b/src-tauri/src/masks/face.rs
-@@ -145,5 +145,55 @@
+@@ -138,5 +138,50 @@
  pub struct FaceAnalysis {
      pub path_hash: String,
      pub faces: Vec<DetectedFace>,
      body: Vec<(FaceFrame, Vec<f32>)>,
  }
 +
-+/// A bounded face crop in the coordinate space of the analyzed image.
-+/// The right and bottom edges are exclusive.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub struct FaceCropRegion {
 +    pub face_index: usize,
@@ -19,7 +17,6 @@ diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
 +    pub height: u32,
 +}
 +
-+/// Inputs for an additive portrait-retouch stage, derived from cached analysis.
 +pub struct FaceRetouchInput {
 +    pub path_hash: String,
 +    pub source_size: (u32, u32),
@@ -27,8 +24,6 @@ diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
 +    pub face_regions: Vec<FaceCropRegion>,
 +}
 +
-+/// Compose the existing face-skin mask and crop bounds without re-running
-+/// detection, landmarks, or segmentation.
 +pub fn compose_face_retouch_input(
 +    image: &DynamicImage,
 +    analysis: &FaceAnalysis,
