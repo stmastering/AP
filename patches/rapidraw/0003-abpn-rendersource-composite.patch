@@ -96,6 +96,27 @@ new file mode 100644
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
+@@ -448,5 +448,5 @@
+             let size = source.size;
+             stage(enc, &mut current, size, &|enc, src, dst| {
+-                warp(enc, geometry, src, dst)
++                warp(enc, geometry, src, dst, true)
+             });
+         }
+@@ -545,1 +545,1 @@
+-fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot) {
++fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot, photometric: bool) {
+@@ -559,5 +559,5 @@
+         (model.has_lens_correction, WARP_LENS),
+         (model.has_tca, WARP_TCA),
+-        (model.has_vignetting, WARP_VIGNETTE),
++        (photometric && model.has_vignetting, WARP_VIGNETTE),
+         (model.k_distortion.abs() > 1e-5, WARP_DISTORTION),
+-        (model.gain_map.is_some(), WARP_GAIN_MAP),
++        (photometric && model.gain_map.is_some(), WARP_GAIN_MAP),
+diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
+--- a/src-tauri/src/render/source.rs
++++ b/src-tauri/src/render/source.rs
 @@ -257,4 +257,38 @@ impl SourcePixels<'_> {
      }
  }
@@ -195,13 +216,13 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            let mut aligned = uploaded;
 +            if let Some(geometry) = &transform.warp {
 +                let warped = enc.texture("ABPN Warped Layer", source.size, IMAGE_FORMAT);
-+                warp(enc, geometry, &aligned, &warped);
-+                aligned = warped;
++                warp(enc, geometry, &aligned, &warped, false);
++                aligned = warped.detach();
 +            }
 +            if working_size != source.size {
 +                let scaled = enc.texture("ABPN Working Layer", working_size, IMAGE_FORMAT);
 +                downscale_rgba(enc, &aligned, &scaled);
-+                aligned = scaled;
++                aligned = scaled.detach();
 +            }
 +            let output = enc.texture("ABPN Composite", working_size, IMAGE_FORMAT);
 +            let input = current.as_deref().unwrap_or(source);
