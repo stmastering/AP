@@ -47,12 +47,14 @@ impl PortraitAiPipeline {
         let landmarker = crate::mediapipe_adapter::MediaPipeFaceLandmarker::load_with_runtime(
             bundle.path(ModelAssetId::FaceLandmarker), mediapipe_library,
         )?;
-        let scrfd = crate::scrfd_adapter::ScrfdFaceDetector::load(bundle.path(ModelAssetId::ScrfdFaceDetection))?;
         let retouch = crate::litert_adapter::LiteRtAbpnRetouchEngine::load(
             bundle.path(ModelAssetId::AbpnSmooth),
             bundle.path(ModelAssetId::AbpnBlemish),
         )?;
-        Ok(Self::new_with_secondary(Box::new(landmarker), Some(Box::new(scrfd)), Box::new(parser), Box::new(retouch)))
+        // AP's reference pipeline uses MediaPipe's dense mesh for both mask
+        // geometry and ABPN face crops. SCRFD returns boxes only and must not
+        // be promoted to synthetic landmarks.
+        Ok(Self::new(Box::new(landmarker), Box::new(parser), Box::new(retouch)))
     }
 
     pub fn new(
@@ -85,9 +87,17 @@ impl PortraitAiPipeline {
             (frame, width, height)
         };
 
-        let mut candidates = self.landmarker.detect(frame.as_raw(), frame_width, frame_height)?;
+        let mut candidates: Vec<FaceLandmarks> = self.landmarker
+            .detect(frame.as_raw(), frame_width, frame_height)?
+            .into_iter()
+            .filter(FaceLandmarks::is_mediapipe_face)
+            .collect();
         if let Some(detector) = self.secondary_landmarker.as_ref() {
-            candidates.extend(detector.detect(frame.as_raw(), frame_width, frame_height)?);
+            candidates.extend(
+                detector.detect(frame.as_raw(), frame_width, frame_height)?
+                    .into_iter()
+                    .filter(FaceLandmarks::is_mediapipe_face),
+            );
         }
         // Expensive enlarged passes are only needed when the full-frame pass found no
         // faces or at least one face is small enough to be at risk of being missed.
@@ -104,7 +114,11 @@ impl PortraitAiPipeline {
                         let w = frame_width.saturating_mul(SMALL_FACE_UPSCALE as u32);
                         let h = frame_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
                         let enlarged = resize_image_cubic(&frame, w, h);
-                        candidates.extend(self.landmarker.detect(enlarged.as_raw(), w, h)?);
+                        candidates.extend(
+                            self.landmarker.detect(enlarged.as_raw(), w, h)?
+                                .into_iter()
+                                .filter(FaceLandmarks::is_mediapipe_face),
+                        );
                     }
                     DetectionPass::Tile { x, y, width: tile_width, height: tile_height } => {
                         let tile = imageops::crop_imm(&frame, x, y, tile_width, tile_height).to_image();
@@ -112,7 +126,7 @@ impl PortraitAiPipeline {
                         let enlarged_height = tile_height.saturating_mul(SMALL_FACE_UPSCALE as u32);
                         let enlarged = resize_image_cubic(&tile, enlarged_width, enlarged_height);
                         let found = self.landmarker.detect(enlarged.as_raw(), enlarged_width, enlarged_height)?;
-                        for face in found {
+                        for face in found.into_iter().filter(FaceLandmarks::is_mediapipe_face) {
                             candidates.push(map_tile_landmarks(&face.points, TileTransform {
                                 tile_x: x, tile_y: y, tile_width, tile_height,
                                 source_scale: SMALL_FACE_UPSCALE, frame_width, frame_height,
@@ -307,6 +321,16 @@ mod tests {
             Ok(vec![FaceLandmarks { points, bounds_override: None }])
         }
     }
+    struct BoxOnlyDetector;
+    impl FaceLandmarker for BoxOnlyDetector {
+        fn detect(&self, _rgb: &[u8], _width: u32, _height: u32) -> Result<Vec<FaceLandmarks>, AiError> {
+            Ok(vec![FaceLandmarks {
+                points: Vec::new(),
+                bounds_override: Some(FaceBox { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 }),
+            }])
+        }
+    }
+
     struct FakeParser;
     impl FaceParser for FakeParser {
         fn parse(&self, _rgb: &[u8], _width: u32, _height: u32) -> Result<LabelMap, AiError> {
@@ -352,6 +376,21 @@ mod tests {
         let actual = resize_image_cubic(&image, 7, 5);
         let max_difference = actual.as_raw().iter().zip(expected).map(|(&a, b)| a.abs_diff(b)).max().unwrap_or(0);
         assert!(max_difference <= 1, "INTER_CUBIC differs from OpenCV by {max_difference} levels");
+    }
+
+    #[test]
+    fn box_only_detector_results_are_not_used_as_face_meshes() {
+        let pipeline = PortraitAiPipeline::new_with_secondary(
+            Box::new(FakeLandmarker),
+            Some(Box::new(BoxOnlyDetector)),
+            Box::new(FakeParser),
+            Box::new(FakeRetouch),
+        );
+        let rgb = vec![128u8; 256 * 256 * 3];
+        let faces = pipeline.detect_faces(&rgb, 256, 256).unwrap();
+        assert_eq!(faces.len(), 1);
+        assert!(faces.iter().all(FaceLandmarks::is_mediapipe_face));
+        assert!(faces.iter().all(|face| face.points.len() == 478));
     }
 
     #[test]
