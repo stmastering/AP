@@ -114,7 +114,7 @@ new file mode 100644
 +    let retouched = textureLoad(t1, p, 0);
 +    let alpha = clamp(retouched.a, 0.0, 1.0);
 +    textureStore(out_f16, id.xy, vec4<f32>(
-+        source.rgb * (1.0 - alpha) + retouched.rgb * alpha,
++        source.rgb * (1.0 - alpha) + retouched.rgb,
 +        source.a
 +    ));
 +}
