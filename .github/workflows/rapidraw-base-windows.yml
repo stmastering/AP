@@ -1,0 +1,94 @@
+name: RapidRAW base Windows
+
+on:
+  push:
+    branches: [feature/rust-ai-ui-integration]
+    paths:
+      - 'vendor/rapidraw'
+      - '.github/workflows/rapidraw-base-windows.yml'
+      - 'ARCHITECTURE.md'
+      - 'docs/rapidraw-ap-integration.md'
+      - 'integration/rapidraw/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'vendor/rapidraw'
+      - '.github/workflows/rapidraw-base-windows.yml'
+      - 'ARCHITECTURE.md'
+      - 'docs/rapidraw-ap-integration.md'
+      - 'integration/rapidraw/**'
+  workflow_dispatch:
+
+concurrency:
+  group: rapidraw-base-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vendor/rapidraw/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache RapidRAW Cargo dependencies and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            vendor/rapidraw/src-tauri/target
+          key: rapidraw-windows-${{ runner.os }}-${{ hashFiles('vendor/rapidraw/src-tauri/Cargo.lock', 'vendor/rapidraw/package-lock.json') }}
+          restore-keys: |
+            rapidraw-windows-${{ runner.os }}-
+
+      - name: Install RapidRAW frontend dependencies
+        working-directory: vendor/rapidraw
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck RapidRAW frontend
+        working-directory: vendor/rapidraw
+        run: npm run typecheck
+
+      - name: Build RapidRAW Windows application
+        working-directory: vendor/rapidraw
+        run: npm run tauri -- build --verbose
+
+      - name: Verify Windows application artifacts
+        shell: pwsh
+        run: |
+          $release = Join-Path $env:GITHUB_WORKSPACE 'vendor/rapidraw/src-tauri/target/release'
+          $exe = Join-Path $release 'RapidRAW.exe'
+          if (!(Test-Path $exe)) {
+            throw "RapidRAW Windows executable was not produced: $exe"
+          }
+          $bundle = Join-Path $release 'bundle'
+          $installers = @(Get-ChildItem $bundle -Filter '*.exe' -File -Recurse)
+          if ($installers.Count -eq 0) {
+            throw "RapidRAW Windows installer was not produced under $bundle"
+          }
+          Write-Host "RapidRAW.exe: $((Get-Item $exe).Length) bytes"
+          $installers | ForEach-Object { Write-Host "$($_.FullName): $($_.Length) bytes" }
+
+      - name: Upload RapidRAW Windows base artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RapidRAW-Windows-base
+          path: |
+            vendor/rapidraw/src-tauri/target/release/RapidRAW.exe
+            vendor/rapidraw/src-tauri/target/release/bundle/**/*.exe
+            vendor/rapidraw/src-tauri/target/release/bundle/**/*.msi
+          if-no-files-found: error
+          retention-days: 14
