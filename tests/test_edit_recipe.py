@@ -15,6 +15,9 @@ def test_recipe_round_trip_is_deterministic() -> None:
         temperature=-12,
         tint=8,
         face_temperature=14,
+        noise_luminance=35,
+        noise_color=22,
+        sharpen_amount=48,
     )
     payload = recipe.to_json()
     assert EditRecipe.from_json(payload) == recipe
@@ -39,6 +42,9 @@ def test_recipe_defaults_are_safe_and_non_destructive() -> None:
         {"temperature": -101},
         {"tint": 101},
         {"face_temperature": -101},
+        {"noise_luminance": -1},
+        {"noise_color": 101},
+        {"sharpen_amount": True},
         {"lut_mode": "unknown"},
         {"version": 999},
         {"retouch_strength": True},
