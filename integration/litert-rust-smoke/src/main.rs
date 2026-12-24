@@ -47,7 +47,7 @@ fn run_model(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
-    let smooth = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite>")?;
+    let smooth = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite> <output-directory>")?;
     let blemish = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite> <output-directory>")?;
     let output_dir = PathBuf::from(args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite> <output-directory>")?);
     if args.next().is_some() {
