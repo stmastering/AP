@@ -18,6 +18,12 @@ Added `humanpro.edit_recipe.EditRecipe` as a versioned, deterministic serializat
 
 This is the first seam for connecting the existing PySide6 editor to a future Rust renderer without duplicating UI state or baking edits into source pixels.
 
+## ABPN preview/export consistency fix
+
+The PySide6 ABPN path now returns the generated face-region layer separately from its mask blend. Preview, single-photo export, and batch export all apply the same soft face mask and strength curve exactly once; full-resolution export uses a tiled blend to bound temporary memory. Previously, preview blended an already mask-composited ABPN result through the face mask a second time, while export blended only once. This caused preview/export intensity and edge coverage to diverge.
+
+Requested ABPN retouch now fails the affected export item if face analysis or model inference fails, rather than silently exporting an image without the requested retouch. A photo with no detected face remains a valid no-op.
+
 ## Next integration gates
 
 1. Wire recipe state into the single-photo editor, per-photo batch settings, undo/redo and sidecar persistence without changing current rendering output.
