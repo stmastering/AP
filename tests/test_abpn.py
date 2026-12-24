@@ -42,6 +42,21 @@ def _engine(smooth=0.8, blemish=0.0):
     )
 
 
+def test_injected_interpreters_do_not_import_litert(monkeypatch):
+    import builtins
+
+    original_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "ai_edge_litert.interpreter":
+            raise AssertionError("Injected interpreters must not load LiteRT")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    engine = _engine()
+    assert engine.model_abi()["smoothing"]["inputs"][0]["shape"] == [1, 512, 512, 3]
+
+
 def test_abpn_reports_runtime_tensor_abi_without_assuming_signatures():
     abi = _engine().model_abi()
     assert abi["smoothing"]["inputs"] == [{
