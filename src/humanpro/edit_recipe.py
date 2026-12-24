@@ -6,7 +6,7 @@ from typing import Any
 
 
 RECIPE_VERSION = 1
-LUT_MODES = frozenset({"normal", "multiply", "screen", "overlay", "soft_light"})
+LUT_MODES = frozenset({"normal", "soft_light", "color", "luminosity"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +33,7 @@ class EditRecipe:
         _bounded_int("lut_strength", self.lut_strength, 0, 100)
         _bounded_int("temperature", self.temperature, -100, 100)
         _bounded_int("tint", self.tint, -100, 100)
-        if self.lut_mode not in LUT_MODES:
+        if not isinstance(self.lut_mode, str) or self.lut_mode not in LUT_MODES:
             raise ValueError(f"Unsupported LUT blend mode: {self.lut_mode}")
         if self.lut_id is not None and (
             not isinstance(self.lut_id, str) or not self.lut_id.strip()
