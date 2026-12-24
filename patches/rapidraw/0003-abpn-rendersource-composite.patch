@@ -8,6 +8,8 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
      Viewpoint,
 +    Abpn,
  }
+@@ -86,1 +87,1 @@ impl Group {
+-    const ALL: [Group; 14] = [
 +    const ALL: [Group; 15] = [
 @@ -99,3 +100,4 @@ impl Group {
          Group::Denoise,
