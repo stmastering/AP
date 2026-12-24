@@ -1652,8 +1652,13 @@ class HumanProWindow(QMainWindow):
         photo_lut_settings = {}
         photo_tone_settings = {}
         batch_photo_strengths = dict(self.photo_strengths)
+        batch_ai_enabled_paths = set(self.ai_enabled_paths) | (ai_for_files or set())
         for path in selected_files:
             saved = self._get_photo_settings(path)
+            if bool(saved.get("retouch_enabled", False)):
+                batch_ai_enabled_paths.add(str(path.resolve()))
+            else:
+                batch_ai_enabled_paths.discard(str(path.resolve()))
             photo_lut_settings[str(path.resolve())] = (
                 saved.get("lut_id"), int(saved.get("lut_strength", 0)),
                 str(saved.get("lut_mode", "normal")),
@@ -1666,7 +1671,7 @@ class HumanProWindow(QMainWindow):
             )
         self.worker = BatchWorker(
             selected_files, self.output_dir, batch_photo_strengths,
-            set(self.ai_enabled_paths) | (ai_for_files or set()), self.preset_combo.currentData(),
+            batch_ai_enabled_paths, self.preset_combo.currentData(),
             self.lut_strength.value(), self.lut_mode_combo.currentData() or "normal",
             photo_lut_settings, photo_tone_settings,
         )
@@ -1927,6 +1932,12 @@ class HumanProWindow(QMainWindow):
         self.paste_settings_button.setEnabled(True)
 
     def _apply_settings_to_controls(self, saved: dict[str, object]) -> None:
+        if self.image_path is not None:
+            current_path = str(self.image_path.resolve())
+            if bool(saved.get("retouch_enabled", False)):
+                self.ai_enabled_paths.add(current_path)
+            else:
+                self.ai_enabled_paths.discard(current_path)
         for widget, key, default in (
             (self.strength, "retouch_strength", 65),
             (self.lut_strength, "lut_strength", 0),
