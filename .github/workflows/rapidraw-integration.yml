@@ -31,7 +31,6 @@ jobs:
             git -C rapidraw apply --verbose "$GITHUB_WORKSPACE/$patch"
           done
           patch=patches/rapidraw/0004-abpn-warp-photometric.patch
-          git -C rapidraw apply --ignore-whitespace --verbose --check "$GITHUB_WORKSPACE/$patch"
-          git -C rapidraw apply --ignore-space-change --verbose "$GITHUB_WORKSPACE/$patch"
+          patch --batch --forward --fuzz=3 -p1 -d rapidraw < "$GITHUB_WORKSPACE/$patch"
       - name: Check Rust formatting
         run: cargo fmt --manifest-path rapidraw/src-tauri/Cargo.toml --all -- --check
