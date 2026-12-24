@@ -451,23 +451,26 @@ class BatchWorker(QThread):
                                     download_asset("face_parsing"),
                                 )
                             face_mask, boxes = masker.mask_and_boxes(image)
-                            if retouch_enabled and boxes:
-                                if engine is None:
-                                    engine = get_abpn_engine()
-                                self.photo_progress.emit(str(source_path), 28, "AI-ретушь")
-                                result = engine.retouch(
-                                    image, face_mask, boxes,
-                                    strength=self.strengths.get(photo_key, 50) / 100.0,
-                                    progress=lambda done, count, source_path=source_path: self.photo_progress.emit(
-                                        str(source_path), 30 + round(60 * done / count),
-                                        f"AI-ретушь {done}/{count}",
-                                    ),
-                                )
-                            elif retouch_enabled:
-                                self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • LUT продолжает работу")
                         except (RuntimeError, OSError, ValueError, cv2.error) as exc:
                             face_mask = None
+                            if retouch_enabled:
+                                raise RuntimeError(f"AI-ретушь не выполнена: анализ лица завершился ошибкой: {exc}") from exc
                             self.photo_progress.emit(str(source_path), 20, f"Анализ лица пропущен • {exc}")
+                            boxes = []
+                        if retouch_enabled and boxes:
+                            if engine is None:
+                                engine = get_abpn_engine()
+                            self.photo_progress.emit(str(source_path), 28, "AI-ретушь")
+                            result = engine.retouch(
+                                image, face_mask, boxes,
+                                strength=self.strengths.get(photo_key, 50) / 100.0,
+                                progress=lambda done, count, source_path=source_path: self.photo_progress.emit(
+                                    str(source_path), 30 + round(60 * done / count),
+                                    f"AI-ретушь {done}/{count}",
+                                ),
+                            )
+                        elif retouch_enabled:
+                            self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • ретушь пропущена")
                     lut_id, lut_amount, photo_mode = self.photo_lut_settings.get(
                         str(source_path.resolve()), (self.preset_id, self.lut_strength, self.lut_mode)
                     )
@@ -589,19 +592,24 @@ class ExportWorker(QThread):
                         download_asset("face_landmarker"), download_asset("face_parsing")
                     )
                     face_mask, boxes = masker.mask_and_boxes(self.image)
-                    if self.retouch_enabled and boxes:
-                        self.progress.emit(30, "AI-ретушь")
-                        result = get_abpn_engine().retouch(
-                            self.image, face_mask, boxes, strength=self.strength / 100.0,
-                            progress=lambda done, count: self.progress.emit(
-                                30 + round(55 * done / count), f"Ретушь лица {done}/{count}"
-                            ),
-                        )
-                    elif self.retouch_enabled:
-                        self.progress.emit(30, "Лицо не найдено • ретушь пропущена")
                 except (OSError, ValueError, RuntimeError, cv2.error) as exc:
                     face_mask = None
+                    if self.retouch_enabled:
+                        raise RuntimeError(
+                            f"AI-ретушь не выполнена: анализ лица завершился ошибкой: {exc}"
+                        ) from exc
                     self.progress.emit(30, f"Анализ лица пропущен • {exc}")
+                    boxes = []
+                if self.retouch_enabled and boxes:
+                    self.progress.emit(30, "AI-ретушь")
+                    result = get_abpn_engine().retouch(
+                        self.image, face_mask, boxes, strength=self.strength / 100.0,
+                        progress=lambda done, count: self.progress.emit(
+                            30 + round(55 * done / count), f"Ретушь лица {done}/{count}"
+                        ),
+                    )
+                elif self.retouch_enabled:
+                    self.progress.emit(30, "Лицо не найдено • ретушь пропущена")
             if self.preset_id:
                 self.progress.emit(90, "Применение LUT")
                 result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
@@ -1985,7 +1993,7 @@ class HumanProWindow(QMainWindow):
         super().keyPressEvent(event)
 
     def _run_ai_action(self) -> None:
-        # AI retouch is preview-only; exporting is handled by the explicit export buttons.
+        # Queue the same per-photo retouch recipe for both preview and full-resolution export.
         self._toggle_ai(True)
 
     def _toggle_ai(self, enabled: bool = True) -> None:
