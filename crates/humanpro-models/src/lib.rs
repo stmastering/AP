@@ -33,7 +33,7 @@ pub struct ModelAssetSpec {
     pub signature: Option<&'static [u8]>,
 }
 
-pub const MODEL_ASSETS: [ModelAssetSpec; 5] = [
+pub const MODEL_ASSETS: [ModelAssetSpec; 4] = [
     ModelAssetSpec {
         id: ModelAssetId::FaceLandmarker,
         filename: "face_landmarker.task",
@@ -42,15 +42,6 @@ pub const MODEL_ASSETS: [ModelAssetSpec; 5] = [
         sha256: "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
         max_bytes: 30 * 1024 * 1024,
         signature: Some(b"PK"),
-    },
-    ModelAssetSpec {
-        id: ModelAssetId::ScrfdFaceDetection,
-        filename: "scrfd_10g_kps.onnx",
-        source: "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx",
-        gzip: false,
-        sha256: "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
-        max_bytes: 25 * 1024 * 1024,
-        signature: None,
     },
     ModelAssetSpec {
         id: ModelAssetId::FaceParsing,
@@ -78,6 +69,20 @@ pub const MODEL_ASSETS: [ModelAssetSpec; 5] = [
         sha256: "8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5",
         max_bytes: 100 * 1024 * 1024,
         signature: Some(b"TFL3"),
+    },
+];
+ 
+/// Optional detector weights are not required by the production MediaPipe
+/// portrait pipeline. They are resolved only when explicitly installed.
+pub const OPTIONAL_MODEL_ASSETS: [ModelAssetSpec; 1] = [
+    ModelAssetSpec {
+        id: ModelAssetId::ScrfdFaceDetection,
+        filename: "scrfd_10g_kps.onnx",
+        source: "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx",
+        gzip: false,
+        sha256: "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+        max_bytes: 25 * 1024 * 1024,
+        signature: None,
     },
 ];
 
@@ -195,17 +200,36 @@ impl ModelBundle {
                 return Err(ModelBundleError::Missing { asset: spec.id, searched });
             }
         }
+        // Optional assets are integrity-checked when present, but their
+        // absence must not prevent the dense-landmark production path loading.
+        for spec in OPTIONAL_MODEL_ASSETS {
+            for root in roots {
+                let path = root.join(spec.filename);
+                if !path.is_file() { continue; }
+                verify_asset(&path, &spec).map_err(|reason| ModelBundleError::Invalid {
+                    asset: spec.id, path: path.clone(), reason,
+                })?;
+                paths.insert(spec.id, path);
+                break;
+            }
+        }
         Ok(Self { paths })
     }
 
     pub fn path(&self, id: ModelAssetId) -> &Path {
-        self.paths.get(&id).expect("ModelBundle always contains every required asset")
+        self.paths.get(&id).expect("ModelBundle required asset is missing")
+    }
+
+    pub fn optional_path(&self, id: ModelAssetId) -> Option<&Path> {
+        self.paths.get(&id).map(PathBuf::as_path)
     }
 
     pub fn paths(&self) -> &HashMap<ModelAssetId, PathBuf> { &self.paths }
 
     pub fn verify(&self) -> Result<(), ModelBundleError> {
-        for spec in MODEL_ASSETS {
+        for spec in MODEL_ASSETS.into_iter().chain(
+            OPTIONAL_MODEL_ASSETS.into_iter().filter(|spec| self.paths.contains_key(&spec.id))
+        ) {
             let path = self.path(spec.id);
             verify_asset(path, &spec).map_err(|reason| ModelBundleError::Invalid {
                 asset: spec.id, path: path.to_path_buf(), reason,
@@ -256,6 +280,13 @@ fn hex_digest(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    #[test]
+    fn scrfd_is_optional_for_the_dense_landmark_pipeline() {
+        assert_eq!(MODEL_ASSETS.len(), 4);
+        assert!(MODEL_ASSETS.iter().all(|asset| asset.id != ModelAssetId::ScrfdFaceDetection));
+        assert_eq!(OPTIONAL_MODEL_ASSETS[0].id, ModelAssetId::ScrfdFaceDetection);
+    }
 
     #[test]
     fn rejects_empty_or_wrong_signature() {
