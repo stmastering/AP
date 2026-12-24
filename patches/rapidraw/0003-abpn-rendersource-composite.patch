@@ -1,13 +1,6 @@
 diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
 --- a/src-tauri/src/render/gpu/compute.rs
 +++ b/src-tauri/src/render/gpu/compute.rs
-@@ -100,5 +100,5 @@ impl Group {
-             ),
-             Group::Transform => (
-                 include_str!("../../shaders/transform.wgsl"),
--                &["tf_warp", "tf_frame", "tf_downscale", "tf_grain"],
-+                &["tf_warp", "tf_frame", "tf_downscale", "tf_downscale_rgba", "tf_grain"],
-             ),
 @@ -80,6 +80,7 @@ pub enum Group {
      Denoise,
      Viewpoint,
@@ -22,6 +15,13 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
          Group::Viewpoint,
 +        Group::Abpn,
      ];
+@@ -100,5 +100,5 @@ impl Group {
+             ),
+             Group::Transform => (
+                 include_str!("../../shaders/transform.wgsl"),
+-                &["tf_warp", "tf_frame", "tf_downscale", "tf_grain"],
++                &["tf_warp", "tf_frame", "tf_downscale", "tf_downscale_rgba", "tf_grain"],
+             ),
 @@ -271,7 +273,11 @@ impl Group {
              Group::Viewpoint => (
                  include_str!("../../shaders/viewpoint.wgsl"),
@@ -79,7 +79,6 @@ diff --git a/src-tauri/src/shaders/transform.wgsl b/src-tauri/src/shaders/transf
 diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
 new file mode 100644
 --- /dev/null
-+++ b/src-tauri/src/shaders/abpn.wgsl
 @@ -0,0 +1,12 @@
 +@compute @workgroup_size(8, 8, 1)
 +fn abpn_composite(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -93,27 +92,6 @@ new file mode 100644
 +        source.a
 +    ));
 +}
-diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
---- a/src-tauri/src/render/source.rs
-+++ b/src-tauri/src/render/source.rs
-@@ -448,5 +448,5 @@
-             let size = source.size;
-             stage(enc, &mut current, size, &|enc, src, dst| {
--                warp(enc, geometry, src, dst)
-+                warp(enc, geometry, src, dst, true)
-             });
-         }
-@@ -545,1 +545,1 @@
--fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot) {
-+fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot, photometric: bool) {
-@@ -559,5 +559,5 @@
-         (model.has_lens_correction, WARP_LENS),
-         (model.has_tca, WARP_TCA),
--        (model.has_vignetting, WARP_VIGNETTE),
-+        (photometric && model.has_vignetting, WARP_VIGNETTE),
-         (model.k_distortion.abs() > 1e-5, WARP_DISTORTION),
--        (model.gain_map.is_some(), WARP_GAIN_MAP),
-+        (photometric && model.gain_map.is_some(), WARP_GAIN_MAP),
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
@@ -200,6 +178,13 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            }
 +        }
          let output = crate::render::gpu::compute::encode(context, |enc| {
+@@ -448,5 +448,5 @@
+             let size = source.size;
+             stage(enc, &mut current, size, &|enc, src, dst| {
+-                warp(enc, geometry, src, dst)
++                warp(enc, geometry, src, dst, true)
+             });
+         }
 @@ -457,6 +518,37 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              stage(enc, &mut current, working_size, &|enc, src, dst| {
@@ -238,6 +223,17 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            current = Some(output);
 +        }
          if transform.effects {
+@@ -545,1 +545,1 @@
+-fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot) {
++fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot, photometric: bool) {
+@@ -559,5 +559,5 @@
+         (model.has_lens_correction, WARP_LENS),
+         (model.has_tca, WARP_TCA),
+-        (model.has_vignetting, WARP_VIGNETTE),
++        (photometric && model.has_vignetting, WARP_VIGNETTE),
+         (model.k_distortion.abs() > 1e-5, WARP_DISTORTION),
+-        (model.gain_map.is_some(), WARP_GAIN_MAP),
++        (photometric && model.gain_map.is_some(), WARP_GAIN_MAP),
 @@ -642,3 +729,19 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
          Bind::default(),
      );
@@ -267,3 +263,4 @@ diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_e
                  noise_key: source.noise_key,
 +                abpn: source.abpn.clone(),
              })
+
