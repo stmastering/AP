@@ -1,0 +1,8 @@
+[package]
+name = "ap-litert-rust-smoke"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+google-ai-edge-litert = "=0.2.2"
