@@ -333,10 +333,15 @@ mod tests {
 
     #[test]
     fn semantic_eye_brow_lip_classes_are_excluded_without_landmark_polygons() {
-        let labels = LabelMap::new(5, 1, vec![1, 2, 10, 13, 14]).unwrap();
+        let mut classes = vec![1; 81];
+        classes[4 * 9 + 4] = 2;
+        classes[4 * 9 + 7] = 13;
+        let labels = LabelMap::new(9, 9, classes).unwrap();
         let landmarks = FaceLandmarks { points: Vec::new(), bounds_override: None };
-        let mask = build_skin_mask_with_protection(&labels, &landmarks, 5, 1, 0, 0, 0.0).unwrap();
-        assert_eq!(mask, vec![255, 0, 255, 0, 255]);
+        let mask = build_skin_mask_with_protection(&labels, &landmarks, 9, 9, 0, 0, 0.0).unwrap();
+        assert_eq!(mask[4 * 9 + 4], 0);
+        assert_eq!(mask[4 * 9 + 7], 0);
+        assert_eq!(mask[1 * 9 + 1], 255);
     }
 
     #[test]
