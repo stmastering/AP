@@ -76,18 +76,21 @@ class ABPNRetouchEngine:
     def retouch(self, bgr: np.ndarray, face_mask: np.ndarray,
                 face_boxes: list[tuple[float, float, float, float]],
                 strength: float = 1.0,
-                progress: Callable[[int, int], None] | None = None) -> np.ndarray:
+                progress: Callable[[int, int], None] | None = None,
+                apply_mask: bool = True) -> np.ndarray:
         # LiteRT Interpreter instances are stateful (set_tensor/invoke/get_tensor).
         # Serialize access because preview, batch and export workers share this engine.
         with self._inference_lock:
             return self._retouch_locked(
-                bgr, face_mask, face_boxes, strength=strength, progress=progress
+                bgr, face_mask, face_boxes, strength=strength, progress=progress,
+                apply_mask=apply_mask,
             )
 
     def _retouch_locked(self, bgr: np.ndarray, face_mask: np.ndarray,
                         face_boxes: list[tuple[float, float, float, float]],
                         strength: float = 1.0,
-                        progress: Callable[[int, int], None] | None = None) -> np.ndarray:
+                        progress: Callable[[int, int], None] | None = None,
+                        apply_mask: bool = True) -> np.ndarray:
         if bgr.ndim != 3 or bgr.shape[2] != 3:
             raise ValueError("ABPN ожидает BGR изображение")
         if face_mask.shape != bgr.shape[:2]:
@@ -140,12 +143,18 @@ class ABPNRetouchEngine:
 
             sx0, sy0 = pl, pt
             sx1, sy1 = sx0 + dx1-dx0, sy0 + dy1-dy0
-            alpha = face_mask[dy0:dy1, dx0:dx1].astype(np.float32)/255.0
-            alpha = cv2.GaussianBlur(alpha, (0,0), 1.2)
-            alpha = np.clip(alpha*amount,0,1)[...,None]
-            original = result[dy0:dy1,dx0:dx1].astype(np.float32)
-            generated = smoothed[sy0:sy1,sx0:sx1].astype(np.float32)
-            result[dy0:dy1,dx0:dx1] = np.uint8(np.clip(np.rint(original*(1-alpha)+generated*alpha),0,255))
+            generated = smoothed[sy0:sy1,sx0:sx1]
+            if apply_mask:
+                alpha = face_mask[dy0:dy1, dx0:dx1].astype(np.float32) / 255.0
+                alpha = cv2.GaussianBlur(alpha, (0, 0), 1.2)
+                alpha = np.clip(alpha * amount, 0, 1)[..., None]
+                original = result[dy0:dy1, dx0:dx1].astype(np.float32)
+                result[dy0:dy1, dx0:dx1] = np.uint8(np.clip(
+                    np.rint(original * (1 - alpha) + generated.astype(np.float32) * alpha),
+                    0, 255,
+                ))
+            else:
+                result[dy0:dy1, dx0:dx1] = generated
             if progress:
                 progress(face_index, len(face_boxes))
         return result
