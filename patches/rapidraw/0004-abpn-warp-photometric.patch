@@ -30,4 +30,5 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        None
 +    })
 +    .map_or(Default::default(), |map| {
-             let columns = |m: [[f32; 3]; 3]| m.map(|[x, y, z]| [x, y, z, 0.0]);
+-            let columns = |m: [[f32; 3]; 3]| m.map(|[x, y, z]| [x, y, z, 0.0]);
++        let columns = |m: [[f32; 3]; 3]| m.map(|[x, y, z]| [x, y, z, 0.0]);
