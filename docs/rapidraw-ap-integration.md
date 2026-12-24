@@ -15,14 +15,14 @@ The model binaries are not checked into `models/`; CI downloads them from the ma
 ## Important parity gaps in the current Rust port
 
 1. `humanpro-ai::build_face_skin_mask` currently ignores the 478-point landmarks. The Python reference additionally protects BiSeNet classes `[2, 3, 4, 5, 6, 9, 11, 12, 13]`, fills convex hulls for both eyes, both eyebrows, and lips, dilates the protected area with an ellipse, then applies the 2.2-pixel Gaussian feather and clears protected pixels.
-2. The current Rust bundle loader adds SCRFD box-only detections to MediaPipe faces. Those boxes do not contain the 478 landmarks needed for AP's eye/brow/lip protection. They must not be used as AP skin-mask or ABPN face inputs unless MediaPipe landmarks are generated for them.
+2. SCRFD returns bounding boxes, not the 478-point MediaPipe mesh. The production portrait pipeline now uses only dense MediaPipe landmark results for skin-mask geometry and ABPN face crops. Box-only SCRFD detections are explicitly filtered from mask candidates; SCRFD is not currently part of the production face-mask path, matching the Python reference.
 3. The current Windows inference smoke test proves that MediaPipe, BiSeNet, and both LiteRT models execute. It does not yet prove portrait detection or mask quality on a real face image.
 
 These are explicit parity tasks, not permission to simplify the original algorithm.
 
 ## Runtime packaging
 
-RapidRAW's build script stages its own ONNX Runtime 1.24.4 and DirectML provider. AP uses ONNX Runtime 1.28.0 for ort rc.13/API 27. Keep AP's ONNX runtime under a separate resource directory and pass that exact DLL path to `ort::init_from`. MediaPipe and LiteRT DLLs are also staged with AP's model bundle. Never replace RapidRAW's runtime DLL with AP's runtime DLL.
+RapidRAW and AP now both use `ort` rc.15/API 22 with ONNX Runtime 1.24.4. The Windows package stages one SHA-256-verified `onnxruntime.dll` and both engines initialize against that same runtime. Do not package two different ONNX Runtime DLLs with the same module name in one process. MediaPipe and LiteRT DLLs remain AP-specific and are staged alongside the AP model bundle.
 
 ## Baseline verification
 
