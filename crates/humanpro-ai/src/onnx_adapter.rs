@@ -49,7 +49,7 @@ impl OnnxBiSeNetParser {
     ) -> Result<Self, AiError> {
         let builder = Session::builder(environment)
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX session: {e}")))?;
-        let builder = builder.with_intra_threads(4)
+        let mut builder = builder.with_intra_threads(4)
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX thread config: {e}")))?;
         let session = builder.commit_from_file(model_path)
             .map_err(|e| AiError::ModelUnavailable(format!("BiSeNet ONNX model: {e}")))?;
