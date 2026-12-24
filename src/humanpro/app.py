@@ -2708,9 +2708,11 @@ def _abpn_runtime_self_test() -> int:
     report = Path(
         os.environ.get(
             "HUMANPRO_ABPN_SELF_TEST_REPORT",
-            str(Path.cwd() / "humanpro-abpn-runtime-selftest.txt"),
+            str(Path.cwd() / "humanpro-abpn-runtime-selftest.json"),
         )
     )
+    report.parent.mkdir(parents=True, exist_ok=True)
+    engine = None
     try:
         engine = get_abpn_engine()
         probe = np.full((160, 160, 3), 112, dtype=np.uint8)
@@ -2720,19 +2722,32 @@ def _abpn_runtime_self_test() -> int:
             raise RuntimeError(f"Unexpected ABPN output: {output.shape}/{output.dtype}")
         if not np.isfinite(output).all():
             raise RuntimeError("ABPN output contains NaN/Inf")
+        payload = {
+            "status": "OK",
+            "output_shape": list(output.shape),
+            "output_dtype": str(output.dtype),
+            "models": engine.model_abi(),
+        }
         report.write_text(
-            json.dumps({
-                "status": "OK",
-                "output_shape": list(output.shape),
-                "output_dtype": str(output.dtype),
-                "models": engine.model_abi(),
-            }, ensure_ascii=False, indent=2),
+            json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         return 0
     except (RuntimeError, OSError, ValueError, ImportError, cv2.error) as exc:
-        report.write_text(f"FAILED\
-{type(exc).__name__}: {exc}", encoding="utf-8")
+        payload = {
+            "status": "FAILED",
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+        }
+        if engine is not None:
+            try:
+                payload["models"] = engine.model_abi()
+            except (RuntimeError, OSError, ValueError, TypeError):
+                payload["models"] = None
+        report.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
         return 22
 
 
