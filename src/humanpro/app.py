@@ -7,7 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -748,6 +748,15 @@ class HumanProWindow(QMainWindow):
         self.tint_slider.valueChanged.connect(self._white_balance_changed)
         self.tint_slider.valueChanged.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
         self.tint_slider.sliderMoved.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
+        # Track the thumb continuously for responsive previews. Persist one edit
+        # snapshot on release so a drag does not flood history or disk writes.
+        for slider in (
+            self.strength, self.lut_strength, self.temperature_slider,
+            self.tint_slider, self.face_wb_temperature,
+        ):
+            slider.setTracking(True)
+            slider.sliderMoved.connect(self._schedule_render)
+            slider.sliderReleased.connect(self._save_current_photo_settings)
         self.save_look_button = QPushButton("Сохранить пресет")
         self.save_look_button.clicked.connect(self._save_global_preset)
         self.apply_look_button = QPushButton("Применить к отмеченным")
@@ -759,6 +768,8 @@ class HumanProWindow(QMainWindow):
 
         self.open_button = QPushButton("Открыть фото")
         self.open_button.clicked.connect(self.open_image)
+        self.panel_toggle_button = QPushButton("Скрыть панель")
+        self.panel_toggle_button.clicked.connect(self._toggle_edit_panel)
         self.compare_button = QPushButton("До")
         self.compare_button.clicked.connect(lambda: self._set_compare_view(not self.show_original))
         self.compare_button.setEnabled(False)
@@ -803,6 +814,7 @@ class HumanProWindow(QMainWindow):
         self.brand_label.clicked.connect(self.show_about)
         top.addWidget(self.brand_label)
         top.addWidget(self.open_button)
+        top.addWidget(self.panel_toggle_button)
         top.addStretch(1)
         top.addWidget(self.export_button)
         top.addWidget(self.run_button)
@@ -876,6 +888,9 @@ class HumanProWindow(QMainWindow):
         self.edit_scroll.setMinimumWidth(190)
         self.edit_scroll.setMaximumWidth(360)
         self.edit_scroll.setWidget(self.edit_panel)
+        self.edit_panel_visible = True
+        self.edit_panel_width = 280
+        self._panel_animation: QPropertyAnimation | None = None
 
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.workspace_splitter.setChildrenCollapsible(False)
@@ -921,6 +936,40 @@ class HumanProWindow(QMainWindow):
         )
         root.setLayout(layout)
         self.setCentralWidget(root)
+
+    def _toggle_edit_panel(self) -> None:
+        if self._panel_animation is not None:
+            self._panel_animation.stop()
+        animation = QPropertyAnimation(self.edit_scroll, b"maximumWidth", self)
+        animation.setDuration(190)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if self.edit_panel_visible:
+            self.edit_panel_width = max(190, self.edit_scroll.width())
+            self.edit_panel_visible = False
+            self.panel_toggle_button.setText("Показать панель")
+            self.edit_scroll.setMinimumWidth(0)
+            animation.setStartValue(self.edit_scroll.width())
+            animation.setEndValue(0)
+            animation.finished.connect(self._finish_edit_panel_collapse)
+        else:
+            self.edit_panel_visible = True
+            self.panel_toggle_button.setText("Скрыть панель")
+            self.edit_scroll.setMinimumWidth(0)
+            self.edit_scroll.setMaximumWidth(0)
+            self.edit_scroll.show()
+            animation.setStartValue(0)
+            animation.setEndValue(self.edit_panel_width)
+            animation.finished.connect(self._finish_edit_panel_expand)
+        self._panel_animation = animation
+        animation.start()
+
+    def _finish_edit_panel_collapse(self) -> None:
+        self.edit_scroll.hide()
+        self.edit_scroll.setMaximumWidth(360)
+
+    def _finish_edit_panel_expand(self) -> None:
+        self.edit_scroll.setMinimumWidth(190)
+        self.edit_scroll.setMaximumWidth(360)
 
     def show_about(self) -> None:
         dialog = QMessageBox(self)
@@ -1130,11 +1179,13 @@ class HumanProWindow(QMainWindow):
                 worker.prioritize(path)
 
     def _white_balance_changed(self, *_: object) -> None:
-        self._save_current_photo_settings()
+        if not (self.temperature_slider.isSliderDown() or self.tint_slider.isSliderDown()):
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _face_white_balance_changed(self, *_: object) -> None:
-        self._save_current_photo_settings()
+        if not self.face_wb_temperature.isSliderDown():
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _save_global_preset(self) -> None:
@@ -2000,11 +2051,13 @@ class HumanProWindow(QMainWindow):
     def _strength_changed(self, value: int) -> None:
         if self.image_path is not None:
             self.photo_strengths[str(self.image_path.resolve())] = value
-        self._save_current_photo_settings()
+        if not self.strength.isSliderDown():
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _lut_strength_changed(self, value: int) -> None:
-        self._save_current_photo_settings()
+        if not self.lut_strength.isSliderDown():
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _preset_changed(self, *_: object) -> None:
