@@ -1,9 +1,7 @@
 diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
 --- a/src-tauri/src/render/gpu/compute.rs
 +++ b/src-tauri/src/render/gpu/compute.rs
-@@ -79,23 +79,25 @@
-     RangeMask,
-     Live,
+@@ -81,6 +81,7 @@ pub enum Group {
      Denoise,
      Viewpoint,
 +    Abpn,
@@ -12,41 +10,27 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
  impl Group {
 -    const ALL: [Group; 14] = [
 +    const ALL: [Group; 15] = [
-         Group::Common,
-         Group::Transform,
-         Group::Relight,
-         Group::Fog,
-         Group::LensBlur,
-         Group::Light,
-         Group::Video,
-         Group::VideoCompose,
-         Group::Pixelate,
-         Group::Flow,
-         Group::RangeMask,
-         Group::Live,
+@@ -99,3 +100,4 @@ impl Group {
          Group::Denoise,
          Group::Viewpoint,
 +        Group::Abpn,
      ];
-@@ -108,5 +110,11 @@ impl Group {
+@@ -108,5 +110,5 @@ impl Group {
              ),
              Group::Transform => (
                  include_str!("../../shaders/transform.wgsl"),
 -                &["tf_warp", "tf_frame", "tf_downscale", "tf_grain"],
-+                &[
-+                    "tf_warp",
-+                    "tf_frame",
-+                    "tf_downscale",
-+                    "tf_downscale_rgba",
-+                    "tf_grain",
-+                ],
++                &["tf_warp", "tf_frame", "tf_downscale", "tf_downscale_rgba", "tf_grain"],
              ),
-@@ -271,7 +279,8 @@ impl Group {
+@@ -271,7 +273,11 @@ impl Group {
              Group::Viewpoint => (
                  include_str!("../../shaders/viewpoint.wgsl"),
                  &["vp_splat", "vp_resolve"],
              ),
-+            Group::Abpn => (include_str!("../../shaders/abpn.wgsl"), &["abpn_composite"]),
++            Group::Abpn => (
++                include_str!("../../shaders/abpn.wgsl"),
++                &["abpn_composite"],
++            ),
          }
      }
  }
@@ -110,7 +94,7 @@ new file mode 100644
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
-@@ -263,4 +263,41 @@ impl SourcePixels<'_> {
+@@ -263,4 +263,35 @@ impl SourcePixels<'_> {
      }
  }
  
@@ -127,9 +111,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            .checked_mul(size.1 as usize)
 +            .filter(|_| size.0 > 0 && size.1 > 0)
 +            .ok_or("ABPN layer dimensions are invalid")?;
-+        let expected = pixels
-+            .checked_mul(8)
-+            .ok_or("ABPN layer byte size overflow")?;
++        let expected = pixels.checked_mul(8).ok_or("ABPN layer byte size overflow")?;
 +        if rgba16.len() != expected {
 +            return Err("ABPN RGBA16 buffer does not match its dimensions".into());
 +        }
@@ -139,11 +121,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        }) {
 +            return Err("ABPN layer contains non-finite half-float values".into());
 +        }
-+        Ok(Self {
-+            size,
-+            revision,
-+            rgba16: rgba16.into(),
-+        })
++        Ok(Self { size, revision, rgba16: rgba16.into() })
 +    }
 +
 +    fn matches(&self, size: (u32, u32)) -> bool {
@@ -152,97 +130,35 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +}
 +
  pub struct RenderSource<'a> {
-@@ -273,3 +310,4 @@ pub struct RenderSource<'a> {
+@@ -273,3 +304,4 @@ pub struct RenderSource<'a> {
      pub footage: bool,
      pub noise_key: u64,
 +    pub abpn: Option<Arc<AbpnLayer>>,
  }
-@@ -279,70 +317,84 @@ impl<'a> RenderSource<'a> {
-         image: &'a DynamicImage,
-         id: u64,
-         adjustments: &'a Value,
-         transform: SourceTransform,
-     ) -> Self {
-         Self {
-             pixels: SourcePixels::Cpu(image),
-             id,
-             adjustments,
-             transform,
-             retouch: None,
-             patches: &[],
+@@ -291,3 +323,4 @@ impl<'a> RenderSource<'a> {
              footage: false,
              noise_key: 0,
 +            abpn: None,
          }
-     }
- 
-     pub fn gpu(
-         slot: &'a Slot,
-         id: u64,
-         adjustments: &'a Value,
-         transform: SourceTransform,
-     ) -> Self {
-         Self {
-             pixels: SourcePixels::Gpu(slot),
-             id,
-             adjustments,
-             transform,
-             retouch: None,
-             patches: &[],
+@@ -309,3 +342,4 @@ impl<'a> RenderSource<'a> {
              footage: false,
              noise_key: 0,
 +            abpn: None,
          }
-     }
- 
-     pub fn image(&self) -> Option<&'a DynamicImage> {
-         match self.pixels {
-             SourcePixels::Cpu(image) => Some(image),
-             SourcePixels::Gpu(_) => None,
+@@ -346,3 +380,12 @@ impl<'a> RenderSource<'a> {
          }
      }
  
-     pub fn plain(image: &'a DynamicImage) -> Self {
-         let mut hasher = DefaultHasher::new();
-         image.as_bytes().hash(&mut hasher);
-         Self::new(
-             image,
-             hasher.finish(),
-             &NO_ADJUSTMENTS,
-             SourceTransform::default(),
-         )
-     }
- 
-     pub fn edited(image: &'a DynamicImage, id: u64, path: &str, adjustments: &'a Value) -> Self {
-         Self::new(
-             image,
-             id,
-             adjustments,
-             SourceTransform::from_adjustments(path, adjustments),
-         )
-     }
- 
-     pub fn with_retouch(self, patches: &'a [Value], space: &LiveSpace) -> Self {
-         Self {
-             retouch: live_retouch(patches, space),
-             patches,
-             ..self
-         }
-     }
-+
 +    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
 +        let expected = self.pixels.dimensions();
 +        if !layer.matches(expected) {
-+            return Err(format!(
-+                "ABPN layer size {:?} does not match source size {:?}",
-+                layer.size, expected
-+            ));
++            return Err(format!("ABPN layer size {:?} does not match source size {:?}", layer.size, expected));
 +        }
 +        self.abpn = Some(layer);
 +        Ok(self)
 +    }
- 
-@@ -413,4 +465,7 @@ impl<'a> RenderSource<'a> {
++
+@@ -413,4 +456,7 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              retouch.key().hash(&mut hasher);
          }
@@ -250,33 +166,34 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            (layer.revision, layer.size).hash(&mut hasher);
 +        }
          hasher.finish()
-@@ -428,2 +483,10 @@ impl<'a> RenderSource<'a> {
+@@ -428,2 +474,7 @@ impl<'a> RenderSource<'a> {
      ) -> Result<Slot, String> {
 +        if let Some(layer) = &self.abpn {
 +            if !layer.matches(source.size) {
-+                return Err(format!(
-+                    "ABPN layer size {:?} does not match source size {:?}",
-+                    layer.size, source.size
-+                ));
++                return Err(format!("ABPN layer size {:?} does not match source size {:?}", layer.size, source.size));
 +            }
 +        }
          let output = crate::render::gpu::compute::encode(context, |enc| {
-@@ -448,5 +511,5 @@
+@@ -448,5 +499,5 @@
              let size = source.size;
              stage(enc, &mut current, size, &|enc, src, dst| {
 -                warp(enc, geometry, src, dst)
 +                warp(enc, geometry, src, dst, true)
              });
          }
-@@ -457,6 +520,33 @@ impl<'a> RenderSource<'a> {
+@@ -457,6 +508,37 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              stage(enc, &mut current, working_size, &|enc, src, dst| {
                  retouch.encode(enc, src, dst)
              });
          }
 +        if let Some(layer) = &self.abpn {
-+            let uploaded =
-+                enc.map_bytes("ABPN Source Layer", layer.size, IMAGE_FORMAT, &layer.rgba16);
++            let uploaded = enc.map_bytes(
++                "ABPN Source Layer",
++                layer.size,
++                IMAGE_FORMAT,
++                &layer.rgba16,
++            );
 +            let mut aligned = uploaded;
 +            if let Some(geometry) = &transform.warp {
 +                let warped = enc.texture("ABPN Warped Layer", source.size, IMAGE_FORMAT);
@@ -302,19 +219,34 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            current = Some(output);
 +        }
          if transform.effects {
-@@ -661,15 +751,31 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
- pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
-     let params = TransformParams {
-         grid: Grid::new(dst.size).with_src(src.size),
-         ..Default::default()
-     };
-     enc.run(
-         Group::Transform,
-         "tf_downscale",
-         &params,
-         dst.size,
-         &[&src.view],
-         Out::F16(&dst.view),
+@@ -551,1 +633,7 @@
+-fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot) {
++fn warp(
++    enc: &mut ComputeEncoder,
++    geometry: &GeometryParams,
++    src: &Slot,
++    dst: &Slot,
++    photometric: bool,
++) {
+@@ -562,5 +650,5 @@
+         (model.has_lens_correction, WARP_LENS),
+         (model.has_tca, WARP_TCA),
+-        (model.has_vignetting, WARP_VIGNETTE),
++        (photometric && model.has_vignetting, WARP_VIGNETTE),
+         (model.k_distortion.abs() > 1e-5, WARP_DISTORTION),
+-        (model.gain_map.is_some(), WARP_GAIN_MAP),
++        (photometric && model.gain_map.is_some(), WARP_GAIN_MAP),
+@@ -572,6 +660,6 @@
+-    let gains = model.gain_map.as_ref().map(|map| {
++    let gains = if photometric { model.gain_map.as_ref().map(|map| {
+         let texels: Vec<[f32; 4]> = map.gains.iter().map(|&[r, g, b]| [r, g, b, 0.0]).collect();
+         enc.buffer("Lens Gain Map", bytemuck::cast_slice(&texels))
+-    });
++    }) } else { None };
+     let (gain_size, gain_camera, gain_inverse) =
+-        model.gain_map.as_ref().map_or(Default::default(), |map| {
++        (if photometric { model.gain_map.as_ref() } else { None }).map_or(Default::default(), |map| {
+@@ -651,3 +739,19 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
          Bind::default(),
      );
  }
