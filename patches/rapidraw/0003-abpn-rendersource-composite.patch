@@ -197,3 +197,13 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              });
          }
          if transform.effects {
+diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_estimate.rs
+--- a/src-tauri/src/export/size_estimate.rs
++++ b/src-tauri/src/export/size_estimate.rs
+@@ -45,6 +45,7 @@
+                 patches: source.patches,
+                 footage: source.footage,
+                 noise_key: source.noise_key,
++                abpn: source.abpn.clone(),
+             })
+         }
