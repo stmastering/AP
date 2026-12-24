@@ -401,7 +401,7 @@ class BatchWorker(QThread):
         lut_mode: str = "normal",
         photo_lut_settings: dict[str, tuple[str | None, int, str]] | None = None,
         photo_tone_settings: dict[str, tuple[int, int]] | None = None,
-        photo_detail_settings: dict[str, tuple[int, int, int]] | None = None,
+        photo_detail_settings: dict[str, tuple[int, int, int, int]] | None = None,
     ) -> None:
         super().__init__()
         self.files = files
@@ -436,31 +436,38 @@ class BatchWorker(QThread):
                     if image is None:
                         raise ValueError("Unsupported or unreadable image")
                     result = image
-                    if str(source_path.resolve()) in self.ai_enabled_paths:
-                        self.photo_progress.emit(str(source_path), 8, "Поиск лиц")
+                    photo_key = str(source_path.resolve())
+                    retouch_enabled = photo_key in self.ai_enabled_paths
+                    noise_luma, noise_color, sharpen, face_temperature = self.photo_detail_settings.get(
+                        photo_key, (0, 0, 0, 0)
+                    )
+                    face_mask = None
+                    if retouch_enabled or face_temperature:
+                        self.photo_progress.emit(str(source_path), 8, "Анализ лица")
                         try:
                             if masker is None:
                                 masker = FaceMasker(
                                     download_asset("face_landmarker"),
                                     download_asset("face_parsing"),
                                 )
-                            mask, boxes = masker.mask_and_boxes(image)
-                            if boxes:
+                            face_mask, boxes = masker.mask_and_boxes(image)
+                            if retouch_enabled and boxes:
                                 if engine is None:
                                     engine = get_abpn_engine()
                                 self.photo_progress.emit(str(source_path), 28, "AI-ретушь")
                                 result = engine.retouch(
-                                    image, mask, boxes,
-                                    strength=self.strengths.get(str(source_path.resolve()), 50) / 100.0,
+                                    image, face_mask, boxes,
+                                    strength=self.strengths.get(photo_key, 50) / 100.0,
                                     progress=lambda done, count, source_path=source_path: self.photo_progress.emit(
                                         str(source_path), 30 + round(60 * done / count),
                                         f"AI-ретушь {done}/{count}",
                                     ),
                                 )
-                            else:
+                            elif retouch_enabled:
                                 self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • LUT продолжает работу")
                         except (RuntimeError, OSError, ValueError, cv2.error) as exc:
-                            self.photo_progress.emit(str(source_path), 20, f"AI пропущен • {exc}")
+                            face_mask = None
+                            self.photo_progress.emit(str(source_path), 20, f"Анализ лица пропущен • {exc}")
                     lut_id, lut_amount, photo_mode = self.photo_lut_settings.get(
                         str(source_path.resolve()), (self.preset_id, self.lut_strength, self.lut_mode)
                     )
@@ -471,9 +478,10 @@ class BatchWorker(QThread):
                         str(source_path.resolve()), (0, 0)
                     )
                     result = apply_white_balance(result, temperature, tint)
-                    noise_luma, noise_color, sharpen = self.photo_detail_settings.get(
-                        str(source_path.resolve()), (0, 0, 0)
-                    )
+                    if face_temperature and face_mask is not None:
+                        result = apply_face_white_balance(
+                            result, face_temperature, face_mask, 100
+                        )
                     if noise_luma or noise_color:
                         result = denoise_image(result, noise_luma, noise_color)
                     if sharpen:
@@ -552,6 +560,7 @@ class ExportWorker(QThread):
         noise_luminance: int = 0,
         noise_color: int = 0,
         sharpen_amount: int = 0,
+        face_temperature: int = 0,
     ) -> None:
         super().__init__()
         self.image = image
@@ -565,20 +574,22 @@ class ExportWorker(QThread):
         self.noise_luminance = noise_luminance
         self.noise_color = noise_color
         self.sharpen_amount = sharpen_amount
+        self.face_temperature = face_temperature
         self.lut_mode = lut_mode
 
     def run(self) -> None:
         masker = None
         try:
             result = self.image.copy()
-            if self.retouch_enabled:
-                self.progress.emit(5, "Поиск лиц")
+            face_mask = None
+            if self.retouch_enabled or self.face_temperature:
+                self.progress.emit(5, "Анализ лица")
                 try:
                     masker = FaceMasker(
                         download_asset("face_landmarker"), download_asset("face_parsing")
                     )
                     face_mask, boxes = masker.mask_and_boxes(self.image)
-                    if boxes:
+                    if self.retouch_enabled and boxes:
                         self.progress.emit(30, "AI-ретушь")
                         result = get_abpn_engine().retouch(
                             self.image, face_mask, boxes, strength=self.strength / 100.0,
@@ -586,14 +597,19 @@ class ExportWorker(QThread):
                                 30 + round(55 * done / count), f"Ретушь лица {done}/{count}"
                             ),
                         )
-                    else:
+                    elif self.retouch_enabled:
                         self.progress.emit(30, "Лицо не найдено • ретушь пропущена")
                 except (OSError, ValueError, RuntimeError, cv2.error) as exc:
-                    self.progress.emit(30, f"AI пропущен • {exc}")
+                    face_mask = None
+                    self.progress.emit(30, f"Анализ лица пропущен • {exc}")
             if self.preset_id:
                 self.progress.emit(90, "Применение LUT")
                 result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
             result = apply_white_balance(result, self.tone_settings, self.tint_settings)
+            if self.face_temperature and face_mask is not None:
+                result = apply_face_white_balance(
+                    result, self.face_temperature, face_mask, 100
+                )
             if self.noise_luminance or self.noise_color:
                 self.progress.emit(92, "Шумоподавление")
                 result = denoise_image(result, self.noise_luminance, self.noise_color)
@@ -1868,7 +1884,7 @@ class HumanProWindow(QMainWindow):
             )
             photo_detail_settings[str(path.resolve())] = (
                 int(saved.get("noise_luminance", 0)), int(saved.get("noise_color", 0)),
-                int(saved.get("sharpen_amount", 0)),
+                int(saved.get("sharpen_amount", 0)), int(saved.get("face_temperature", 0)),
             )
             batch_photo_strengths.setdefault(
                 str(path.resolve()), int(saved.get("retouch_strength", 65))
@@ -2535,6 +2551,7 @@ class HumanProWindow(QMainWindow):
             self.noise_luminance.value(),
             self.noise_color.value(),
             self.sharpen_amount.value(),
+            self.face_wb_temperature.value(),
         )
         self.export_progress.setValue(0)
         self.export_progress.setFormat("%p% • подготовка")
