@@ -161,21 +161,14 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 @@ -428,2 +474,10 @@ impl<'a> RenderSource<'a> {
      ) -> Result<Slot, String> {
 +        if let Some(layer) = &self.abpn {
-+            if !layer.matches(source.size) {
++            if !layer.matches(self.transform.working_size(source.size)) {
 +                return Err(format!(
-+                    "ABPN layer size {:?} does not match source size {:?}",
++                    "ABPN layer size {:?} does not match working size {:?}",
 +                    layer.size, source.size
 +                ));
 +            }
 +        }
          let output = crate::render::gpu::compute::encode(context, |enc| {
-@@ -448,5 +499,5 @@
-             let size = source.size;
-             stage(enc, &mut current, size, &|enc, src, dst| {
--                warp(enc, geometry, src, dst)
-+                warp(enc, geometry, src, dst)
-             });
-         }
 @@ -457,6 +508,22 @@ impl<'a> RenderSource<'a> {
 +        if let Some(layer) = &self.abpn {
 +            let uploaded =
