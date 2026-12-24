@@ -25,6 +25,9 @@ class EditRecipe:
     temperature: int = 0
     tint: int = 0
     face_temperature: int = 0
+    noise_luminance: int = 0
+    noise_color: int = 0
+    sharpen_amount: int = 0
     version: int = RECIPE_VERSION
 
     def __post_init__(self) -> None:
@@ -37,6 +40,9 @@ class EditRecipe:
         _bounded_int("temperature", self.temperature, -100, 100)
         _bounded_int("tint", self.tint, -100, 100)
         _bounded_int("face_temperature", self.face_temperature, -100, 100)
+        _bounded_int("noise_luminance", self.noise_luminance, 0, 100)
+        _bounded_int("noise_color", self.noise_color, 0, 100)
+        _bounded_int("sharpen_amount", self.sharpen_amount, 0, 100)
         if not isinstance(self.lut_mode, str) or self.lut_mode not in LUT_MODES:
             raise ValueError(f"Unsupported LUT blend mode: {self.lut_mode}")
         if self.lut_id is not None and (
@@ -65,6 +71,7 @@ class EditRecipe:
         expected = {
             "version", "retouch_enabled", "retouch_strength", "lut_id",
             "lut_strength", "lut_mode", "temperature", "tint", "face_temperature",
+            "noise_luminance", "noise_color", "sharpen_amount",
         }
         unknown = set(data) - expected
         if unknown:
