@@ -254,7 +254,8 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            current = Some(output);
 +        }
          if transform.effects {
-@@ -551,1 +633,7 @@
+@@ -550,2 +632,8 @@
+ 
 -fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &Slot) {
 +fn warp(
 +    enc: &mut ComputeEncoder,
