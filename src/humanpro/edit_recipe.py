@@ -33,6 +33,7 @@ class EditRecipe:
         _bounded_int("lut_strength", self.lut_strength, 0, 100)
         _bounded_int("temperature", self.temperature, -100, 100)
         _bounded_int("tint", self.tint, -100, 100)
+        _bounded_int("face_temperature", self.face_temperature, -100, 100)
         if not isinstance(self.lut_mode, str) or self.lut_mode not in LUT_MODES:
             raise ValueError(f"Unsupported LUT blend mode: {self.lut_mode}")
         if self.lut_id is not None and (
@@ -41,6 +42,10 @@ class EditRecipe:
             raise ValueError("lut_id must be a non-empty string or None")
         if not isinstance(self.retouch_enabled, bool):
             raise ValueError("retouch_enabled must be a boolean")
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the validated settings as a plain mapping for app persistence."""
+        return asdict(self)
 
     def to_json(self) -> str:
         """Serialize deterministically for sidecars, history and cache keys."""
@@ -56,7 +61,7 @@ class EditRecipe:
             raise ValueError("Edit recipe must be a JSON object")
         expected = {
             "version", "retouch_enabled", "retouch_strength", "lut_id",
-            "lut_strength", "lut_mode", "temperature", "tint",
+            "lut_strength", "lut_mode", "temperature", "tint", "face_temperature",
         }
         unknown = set(data) - expected
         if unknown:
