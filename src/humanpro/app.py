@@ -46,7 +46,7 @@ from humanpro.batch_grid import (
 from humanpro.edit_recipe import EditRecipe
 from humanpro.effects_engine import denoise_image, sharpen_image
 from humanpro.image_io import decode_image
-from humanpro.image_ops import blend_masked_preview
+from humanpro.image_ops import blend_masked_preview, blend_masked_tiled
 from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
 from humanpro.model_manager import download_asset, ensure_required_models
@@ -535,6 +535,7 @@ class ABPNPreviewWorker(QThread):
                 progress=lambda done, count: self.progress.emit(
                     self.generation, 25 + round(70 * done / count), 100
                 ),
+                apply_mask=False,
             )
             self.progress.emit(self.generation, 100, 100)
             self.completed.emit(self.generation, result)
@@ -603,10 +604,14 @@ class ExportWorker(QThread):
                 if self.retouch_enabled and boxes:
                     self.progress.emit(30, "AI-ретушь")
                     result = get_abpn_engine().retouch(
-                        self.image, face_mask, boxes, strength=self.strength / 100.0,
+                        self.image, face_mask, boxes, strength=1.0,
                         progress=lambda done, count: self.progress.emit(
                             30 + round(55 * done / count), f"Ретушь лица {done}/{count}"
                         ),
+                        apply_mask=False,
+                    )
+                    result = blend_masked_tiled(
+                        self.image, result, face_mask, self.strength,
                     )
                 elif self.retouch_enabled:
                     self.progress.emit(30, "Лицо не найдено • ретушь пропущена")
