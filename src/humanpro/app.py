@@ -463,11 +463,16 @@ class BatchWorker(QThread):
                             self.photo_progress.emit(str(source_path), 28, "AI-ретушь")
                             result = engine.retouch(
                                 image, face_mask, boxes,
-                                strength=self.strengths.get(photo_key, 50) / 100.0,
+                                strength=1.0,
                                 progress=lambda done, count, source_path=source_path: self.photo_progress.emit(
                                     str(source_path), 30 + round(60 * done / count),
                                     f"AI-ретушь {done}/{count}",
                                 ),
+                                apply_mask=False,
+                            )
+                            result = blend_masked_tiled(
+                                image, result, face_mask,
+                                self.strengths.get(photo_key, 50),
                             )
                         elif retouch_enabled:
                             self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • ретушь пропущена")
