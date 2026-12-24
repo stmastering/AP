@@ -33,3 +33,27 @@ This is the first seam for connecting the existing PySide6 editor to a future Ru
 - Invalid or stale preview jobs cannot overwrite the current image.
 - Preview and export consume the same versioned edit recipe.
 - CI tests pass on the isolated integration branch before any merge is proposed.
+
+## Architecture decision — RapidRAW is the rendering source of truth
+
+The integration target is the existing RapidRAW implementation, not a second renderer inspired by it. Reuse its Rust/Tauri/wgpu architecture and algorithms wherever they already exist; do not create parallel OpenCV/Python implementations for capabilities already provided by RapidRAW.
+
+Verified RapidRAW implementation areas (upstream `CyberTimon/RapidRAW`, default branch):
+
+- `src-tauri/src/render/gpu/processor.rs`: central GPU processor; existing denoise, sharpening, mask and cache paths.
+- `src-tauri/src/render/gpu/pipelines.rs` and `compute.rs`: existing GPU pipeline and compute infrastructure.
+- `src-tauri/src/render/gpu/output.rs` and `render/source.rs`: render output/source orchestration and cache-facing flow.
+- `src-tauri/src/decode/raw_processing.rs` and `decode/develop.rs`: RAW decode and develop pipeline.
+- `src-tauri/src/render/uniforms.rs`, `render/color_space.rs`, and `render/agx.rs`: shared adjustment parameters, color science and AgX implementation.
+- `src-tauri/src/effects/light.rs`: existing GPU light-effects implementation; masks and adjustment structures are shared with the renderer.
+
+Integration rules:
+
+1. Treat upstream RapidRAW code and behavior as authoritative for rendering, color management, masks, denoise/sharpen, cache, preview and export. First locate and call/reuse an existing implementation; only add code where a concrete missing capability is demonstrated.
+2. Port AP-specific portrait/face analysis and ABPN retouch as an isolated extension/plugin stage that feeds RapidRAW's image/mask/adjustment interfaces. Do not replace RapidRAW's decoder, renderer, color pipeline or GPU effects with Python equivalents.
+3. Keep the edit recipe as a parameter/state contract. Map its controls to RapidRAW's native adjustment structures; avoid maintaining duplicate algorithm implementations in the UI layer.
+4. The current Python `effects_engine.py` denoise/sharpen routines are transitional compatibility code, not the target rendering engine. They must not be expanded as a competing implementation. Replace their final preview/export role with RapidRAW's existing GPU path when the renderer adapter is available, preserving a fallback only where platform support requires it and parity is tested.
+5. Before each new feature, record the upstream file/API reused, the AP-specific adapter required, and the test proving preview/export parity. Do not claim GPU execution unless the operation is actually dispatched through RapidRAW's wgpu path.
+6. Keep changes isolated to `work/humanpro-rapidraw-integration`; never modify `main` or `Stebel`.
+
+This decision supersedes the earlier wording “RapidRAW-inspired renderer”: the goal is direct reuse/integration of RapidRAW's working implementation, not a reimplementation of its architecture.
