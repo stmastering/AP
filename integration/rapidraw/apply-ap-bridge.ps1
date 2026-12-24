@@ -93,12 +93,7 @@ Write-Host 'AP portrait bridge registered: Tauri command + HumanPro panel + shar
 # WebView2 at the protocol root instead of the bundled dist directory.
 $viteConfigPath = Join-Path $rapidrawRoot 'vite.config.mjs'
 $viteConfig = Get-Content -LiteralPath $viteConfigPath -Raw
-if ($viteConfig -notmatch '(?m)^\s*base:\s*[\x27\x22]\./[\x27\x22],?\s* Join-Path $rapidrawRoot 'src-tauri/tauri.conf.json'
-$tauriConfig = Get-Content -LiteralPath $tauriConfigPath -Raw
-$tauriConfig = $tauriConfig.Replace('"io.github.CyberTimon.RapidRAW"', '"io.humanpro.desktop"')
-$tauriConfig = $tauriConfig.Replace('"title": "RapidRAW"', '"title": "HumanPro"')
-Set-Content -LiteralPath $tauriConfigPath -Value $tauriConfig -NoNewline -Encoding utf8
-) {
+if (-not $viteConfig.Contains("base: './',")) {
     $viteAnchor = '  plugins: [tailwindcss(), react()],'
     if (-not $viteConfig.Contains($viteAnchor)) { throw 'RapidRAW Vite config changed; cannot set the Tauri production asset base safely.' }
     $viteConfig = $viteConfig.Replace($viteAnchor, $viteAnchor + [Environment]::NewLine + "  base: './',")
