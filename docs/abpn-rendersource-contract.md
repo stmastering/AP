@@ -29,11 +29,15 @@ For an in-range SDR working pixel, the colour-primary conversion required at the
 
 The matrices alone are insufficient; applying them directly to gamma-encoded RGB is incorrect. The conversion must use the exact RapidRAW helpers/conventions, including their extended-range handling where applicable.
 
-## Unresolved SDR/HDR boundary
+## SDR-only policy (no HDR support)
 
-The AP implementation consumes and emits uint8 RGB, clips intermediate results to [0,1], and cannot represent negative values or highlights above SDR white. RapidRAW's working pipeline can carry extended-range values and has separate HDR/output transforms. A direct replacement or blend of the model's SDR output into an HDR working pixel would silently clip or alter highlight energy.
+ABPN is an SDR-only feature. Do not add an HDR inference path, HDR model variant, inverse tone-map, or highlight-reconstruction stage.
 
-Before implementation, define and test the HDR policy: whether ABPN is restricted to an explicitly SDR-bounded source, or whether the renderer derives an SDR model input and applies the ABPN correction as a controlled delta to the original extended-range working pixel. Do not silently clamp the source or claim HDR-preserving behaviour. The latter policy requires validation against the existing AP equation and preview/export parity.
+At the ABPN boundary, convert RapidRAW working RGB to sRGB using the exact order: sRGB-transfer decode, linear Rec.2020-to-sRGB primary matrix, sRGB-transfer encode. Then clamp each encoded channel to [0,1] and quantize to the uint8 RGB domain expected by the existing AP preprocessing. This intentionally clips out-of-sRGB gamut values and values above SDR white; that loss is part of the explicitly SDR-only feature contract, not an HDR-preserving conversion.
+
+Run the existing ABPN models and preserve their preprocessing, smoothing equation, blemish threshold/inpainting, and face-alpha blend. Convert the resulting sRGB RGB layer back to RapidRAW working RGB using sRGB-transfer decode, linear sRGB-to-Rec.2020 matrix, and the working sRGB-transfer encode. Composite the layer with the separate face alpha in the existing working texture. The untouched source remains unchanged outside the alpha.
+
+The UI/API must identify the operation as SDR retouch and must not advertise HDR preservation. Do not silently route HDR data through an alternate tone mapper: the ABPN boundary's clamp is the defined SDR conversion. Add regression tests for values below zero, within [0,1], and above one so clipping and round-trip behaviour are intentional and stable.
 
 ## Cache split
 
