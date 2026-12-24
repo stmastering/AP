@@ -90,6 +90,58 @@ class ResettableSlider(QSlider):
         super().mouseDoubleClickEvent(event)
 
 
+class AnimatedSection(QWidget):
+    """Expandable section whose content height animates without blocking layout."""
+
+    def __init__(self, title: str, content: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.content = content
+        self.expanded = True
+        self.header = QPushButton(f"▾  {title}")
+        self.header.setCheckable(True)
+        self.header.setChecked(True)
+        self.header.setStyleSheet(
+            "QPushButton { text-align:left; font-weight:700; padding:9px 11px; "
+            "background:#252A30; border:1px solid #3B424B; border-radius:8px; }"
+            "QPushButton:hover { background:#303740; }"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        layout.addWidget(self.header)
+        layout.addWidget(self.content)
+        self.content.setMaximumHeight(16777215)
+        self.animation = QPropertyAnimation(self.content, b"maximumHeight", self)
+        self.animation.setDuration(210)
+        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.header.toggled.connect(self._set_expanded)
+
+    def _set_expanded(self, expanded: bool) -> None:
+        self.animation.stop()
+        self.expanded = expanded
+        self.header.setText(("▾  " if expanded else "▸  ") + self.header.text()[3:])
+        if expanded:
+            self.content.show()
+            self.content.setMaximumHeight(0)
+            target = max(1, self.content.sizeHint().height())
+            self.animation.setStartValue(0)
+            self.animation.setEndValue(target)
+            self.animation.finished.connect(self._finish_expand)
+        else:
+            self.animation.setStartValue(self.content.height())
+            self.animation.setEndValue(0)
+            self.animation.finished.connect(self._finish_collapse)
+        self.animation.start()
+
+    def _finish_expand(self) -> None:
+        self.animation.finished.disconnect(self._finish_expand)
+        self.content.setMaximumHeight(16777215)
+
+    def _finish_collapse(self) -> None:
+        self.animation.finished.disconnect(self._finish_collapse)
+        self.content.hide()
+
+
 class ZoomableImageLabel(QLabel):
     """Photo viewport with smooth zoom and drag-to-pan navigation."""
 
@@ -918,7 +970,7 @@ class HumanProWindow(QMainWindow):
         edit_layout = QVBoxLayout(self.edit_panel)
         edit_layout.setContentsMargins(8, 0, 0, 0)
         edit_layout.setSpacing(0)
-        edit_layout.addWidget(retouch_group)
+        edit_layout.addWidget(AnimatedSection("Ретушь", retouch_group))
         edit_layout.addSpacing(8)
         compare_row = QHBoxLayout()
         compare_row.setSpacing(5)
@@ -929,8 +981,8 @@ class HumanProWindow(QMainWindow):
             compare_row.addWidget(compare_control, 1)
         edit_layout.addLayout(compare_row)
         edit_layout.addSpacing(8)
-        edit_layout.addWidget(color_group)
-        edit_layout.addWidget(detail_group)
+        edit_layout.addWidget(AnimatedSection("Цвет и тон", color_group))
+        edit_layout.addWidget(AnimatedSection("Детализация", detail_group))
         edit_layout.addStretch(1)
 
         # The splitter gives the preview and editing controls independent,
