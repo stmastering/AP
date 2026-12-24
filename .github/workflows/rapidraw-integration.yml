@@ -24,6 +24,7 @@ jobs:
           for patch in \
             patches/rapidraw/0001-face-analysis-retouch-input.patch \
             patches/rapidraw/0002-abpn-sdr-colour-boundary.patch \
+            patches/rapidraw/0003a-abpn-warp-signature.patch \
             patches/rapidraw/0003-abpn-rendersource-composite.patch
           do
             git -C rapidraw apply --verbose --check "$GITHUB_WORKSPACE/$patch"
