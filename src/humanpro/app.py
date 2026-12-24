@@ -114,6 +114,7 @@ class AnimatedSection(QWidget):
         self.animation = QPropertyAnimation(self.content, b"maximumHeight", self)
         self.animation.setDuration(210)
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.finished.connect(self._finish_animation)
         self.header.toggled.connect(self._set_expanded)
 
     def _set_expanded(self, expanded: bool) -> None:
@@ -126,20 +127,16 @@ class AnimatedSection(QWidget):
             target = max(1, self.content.sizeHint().height())
             self.animation.setStartValue(0)
             self.animation.setEndValue(target)
-            self.animation.finished.connect(self._finish_expand)
         else:
             self.animation.setStartValue(self.content.height())
             self.animation.setEndValue(0)
-            self.animation.finished.connect(self._finish_collapse)
         self.animation.start()
 
-    def _finish_expand(self) -> None:
-        self.animation.finished.disconnect(self._finish_expand)
-        self.content.setMaximumHeight(16777215)
-
-    def _finish_collapse(self) -> None:
-        self.animation.finished.disconnect(self._finish_collapse)
-        self.content.hide()
+    def _finish_animation(self) -> None:
+        if self.expanded:
+            self.content.setMaximumHeight(16777215)
+        else:
+            self.content.hide()
 
 
 class ZoomableImageLabel(QLabel):
