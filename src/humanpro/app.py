@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -2720,9 +2721,12 @@ def _abpn_runtime_self_test() -> int:
         if not np.isfinite(output).all():
             raise RuntimeError("ABPN output contains NaN/Inf")
         report.write_text(
-            f"OK\
-shape={output.shape}\
-models=ABPN smoothing + blemish detector",
+            json.dumps({
+                "status": "OK",
+                "output_shape": list(output.shape),
+                "output_dtype": str(output.dtype),
+                "models": engine.model_abi(),
+            }, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         return 0
