@@ -172,8 +172,12 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
          let output = crate::render::gpu::compute::encode(context, |enc| {
 @@ -457,6 +508,22 @@ impl<'a> RenderSource<'a> {
 +        if let Some(layer) = &self.abpn {
-+            let uploaded =
-+                enc.map_bytes("ABPN Working Layer", layer.size, IMAGE_FORMAT, &layer.rgba16);
++            let uploaded = enc.map_bytes(
++                "ABPN Working Layer",
++                layer.size,
++                IMAGE_FORMAT,
++                &layer.rgba16,
++            );
 +            let output = enc.texture("ABPN Composite", working_size, IMAGE_FORMAT);
 +            let input = current.as_deref().unwrap_or(source);
 +            enc.run(
