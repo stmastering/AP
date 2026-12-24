@@ -92,3 +92,21 @@ A second read-only source audit was performed against commit `2f000f91bd634c4483
 - The current render sequence confirms the proposed stage order: geometry warp, working-size downscale, live retouch, then effects. The ABPN composite is inserted between live retouch and effects.
 
 This is a static API/context audit only. It is **not** equivalent to applying the patch: no local checkout or disposable worktree was available to run `git apply --check`, `cargo fmt`, `cargo check`, Rust tests, or GPU shader validation. In particular, the patch still needs real compilation and execution tests. The `revision` supplied to `AbpnLayer::new` must be a stable content/configuration revision derived from both model digests, preprocessing and retouch parameters, and the generated layer content; otherwise equal revision/size pairs can collide in the render cache. The patch currently treats that revision as caller-supplied and does not compute it itself.
+
+
+## Follow-up: align ABPN layer before the GPU geometry pipeline
+
+A review of the actual preview and export call sites exposed a producer/consumer mismatch in renderer patch 0003. Both paths construct a `RenderSource` from an image that is still in pre-warp source coordinates:
+
+- Preview: `prepare_preview_source` returns a working image plus a `SourceTransform`; `process_preview_job` then creates `RenderSource::new(...)` and passes it through the renderer.
+- Export: `process_image_for_export_pipeline` creates `RenderSource::edited(...).scaled(...)`; geometry warp and working-size downscale are likewise performed later by `RenderSource::encode` on the GPU.
+
+The current 0003 API instead requires `AbpnLayer.size == transform.working_size(pixels.dimensions())`. A producer that runs before `RenderSource::encode` cannot naturally satisfy that contract without independently reproducing the renderer's geometry warp/downscale or introducing an extra GPU readback/pass. That creates avoidable preview/export parity risk. The existing face mask and ABPN result are naturally produced in the pre-warp coordinates of the image being retouched.
+
+**Required correction before applying 0003:** change the layer contract to source-pixel coordinates, matching `RenderSource::pixels.dimensions()`. The renderer should upload the layer at source dimensions and apply the exact same geometry warp and working-size downscale used by the source before compositing. This makes the layer and source share the same transform implementation and avoids CPU-side geometry duplication. The composite remains after LiveRetouch and before effects/frame transform.
+
+Prefer packing the retouched working-RGB result in RGBA16Float with the face alpha in the fourth component. Then the existing RGBA warp/downscale operations can transform RGB and alpha together with identical sampling. The composite shader reads the layer alpha as the blend weight and preserves the source alpha. This removes the separate R32Float upload and avoids maintaining two independently transformed textures. Validate all four half-float components for finiteness and constrain/clip the mask alpha to [0,1] at layer construction or production.
+
+Preview and export may have different pre-warp source dimensions because each prepares its own working image. Keep a canonical ABPN inference result/cache, then resample the RGB result and face alpha together to the exact `RenderSource::pixels.dimensions()` before constructing the layer. The renderer then applies its own authoritative geometry warp and working-size downscale. Cache identity must include source/base-image identity, face-analysis identity, model digests, preprocessing/settings, and output dimensions; the render-layer revision must change whenever any of those inputs changes.
+
+Consequently, 0003 as currently authored is **not ready to apply**, even if its API calls are statically consistent. Revise the patch and this contract first, then validate with a disposable checkout using `git apply --check`, Rust formatting/build/tests, and GPU tests. No actual patch application or runtime validation has occurred.
