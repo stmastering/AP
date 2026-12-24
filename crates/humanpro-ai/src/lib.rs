@@ -52,7 +52,15 @@ pub fn build_face_skin_mask(
     let crop_height = (context.crop.y1 - context.crop.y0) as u32;
     let labels_512 = parser.parse(crop_rgb, crop_width, crop_height)?;
     let labels = resize_label_map_nearest(&labels_512, crop_width, crop_height)?;
-    Ok(build_skin_mask_with_protection(\n        &labels, landmarks, context.image_width, context.image_height,\n        context.crop.x0, context.crop.y0, 2.2,\n    )?)
+    Ok(build_skin_mask_with_protection(
+        &labels,
+        landmarks,
+        context.image_width,
+        context.image_height,
+        context.crop.x0,
+        context.crop.y0,
+        2.2,
+    )?)
 }
 
 pub fn composite_face_mask(
