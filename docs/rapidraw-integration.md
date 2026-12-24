@@ -208,3 +208,19 @@ The official Google source tree now exposes the Rust package at `litert/rust/` (
 Sources inspected: [official LiteRT Rust package manifest](https://github.com/google-ai-edge/LiteRT/blob/main/litert/rust/Cargo.toml), [build target selection](https://github.com/google-ai-edge/LiteRT/blob/main/litert/rust/build/build.rs), [public Rust API](https://github.com/google-ai-edge/LiteRT/blob/main/litert/rust/src/lib.rs), and [CompiledModel implementation](https://github.com/google-ai-edge/LiteRT/blob/main/litert/rust/src/compiled_model.rs). The official getting-started guide confirms Cargo, Clang and CMake prerequisites: [LiteRT setup](https://developers.google.com/edge/litert/overview).
 
 This source/API verification narrows the adapter design but does not validate either AP model. Still outstanding: download and inspect the exact two model artifacts, confirm their signatures/tensor names/shapes/types and operator coverage with LiteRT 2.5.0, then run fixed-image numerical parity against the AP Python reference. Do not add a production Rust dependency or claim ABPN inference works until those checks and a native build pass.
+
+
+
+### ABPN model artifact and operator audit (2026-12-24)
+
+The upstream Hugging Face model card for `ellyxeo/skin-retouch-gpu` now confirms the exact model ABI at the graph level:
+
+- Smoothing asset: `skin-smooth-512-gpu.tflite.gz`; input `[1,512,512,3]` RGB in 0..1; output `[1,512,512,3]` blend layer in 0..1; decompressed TFLite SHA-256 matches the AP manifest.
+- Blemish asset: `skin-blemish-768-gpu.tflite.gz`; input `[1,768,768,3]` RGB in 0..1; output `[1,768,768,1]` blemish probability; decompressed TFLite SHA-256 matches the AP manifest.
+- Both graphs are NHWC float32 and the model card lists only `CONV_2D`, `CONCATENATION`, `MAX_POOL_2D`, `RESIZE_*`, `PAD`, `LEAKY_RELU`, `LOGISTIC`, `MUL`, and `SUB`. It reports that the graphs can run on the LiteRT GPU delegate.
+- The model card documents the same smoothing blend equation used by AP and blemish threshold behavior (0.35–0.5 soft transition). It states that no inpainting network or skin-segmentation graph is included; AP's Telea fill and RapidRAW's existing face mask therefore remain separate host-side responsibilities.
+- The published conversion report claims 86 dB PSNR and maximum absolute difference 0.0014 against the original PyTorch FP32 model. This is model-conversion evidence, not proof of AP's full image pipeline parity.
+
+Source: [upstream model card and artifact metadata](https://huggingface.co/ellyxeo/skin-retouch-gpu?library=litert).
+
+Important remaining ABI gap: the model card establishes tensor ranks, dimensions, data format and element type, but does not publish concrete TFLite tensor names or confirm that both flatbuffers contain a default SignatureDef. AP's Python reference accesses tensors by interpreter tensor index and validates the dimensions/dtype at runtime. Before selecting the Rust `SignatureRunner` route, inspect the actual downloaded flatbuffers for SignatureDefs and exact input/output tensor names; if absent, use a supported low-level LiteRT model/tensor API rather than assuming a signature exists. Then test the exact pinned files with the exact Rust crate/runtime build. No tensor-name or native Rust inference claim is accepted based on the model card alone.
