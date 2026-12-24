@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from itertools import pairwise
+
 import cv2
 import numpy as np
 
@@ -87,7 +89,7 @@ def apply_tone_curves(
                 raise ValueError(f"{name} curve coordinates must be integers between 0 and 255")
             xs.append(x)
             ys.append(y)
-        if xs[0] != 0 or xs[-1] != 255 or any(a >= b for a, b in zip(xs, xs[1:])):
+        if xs[0] != 0 or xs[-1] != 255 or any(a >= b for a, b in pairwise(xs)):
             raise ValueError(f"{name} curve x coordinates must increase from 0 to 255")
         lut_cache[name] = np.clip(
             np.rint(np.interp(np.arange(256), xs, ys)), 0, 255
