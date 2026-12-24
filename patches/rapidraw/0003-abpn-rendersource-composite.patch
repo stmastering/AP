@@ -1,13 +1,11 @@
 diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
 --- a/src-tauri/src/render/gpu/compute.rs
 +++ b/src-tauri/src/render/gpu/compute.rs
-@@ -81,6 +81,7 @@ pub enum Group {
+@@ -81,2 +81,3 @@
      Denoise,
      Viewpoint,
 +    Abpn,
- }
- 
- impl Group {
+@@ -86,1 +87,1 @@
 -    const ALL: [Group; 14] = [
 +    const ALL: [Group; 15] = [
 @@ -99,3 +100,4 @@ impl Group {
@@ -145,10 +143,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -346,3 +380,12 @@ impl<'a> RenderSource<'a> {
-         }
-     }
- 
+@@ -373,1 +407,10 @@ impl<'a> RenderSource<'a> {
 +    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
 +        let expected = self.pixels.dimensions();
 +        if !layer.matches(expected) {
@@ -158,6 +153,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        Ok(self)
 +    }
 +
+     pub fn scaled(mut self, scale: f32) -> Self {
 @@ -413,4 +456,7 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              retouch.key().hash(&mut hasher);
