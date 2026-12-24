@@ -1,0 +1,38 @@
+name: HumanPro integration validation
+
+on:
+  push:
+    branches:
+      - work/humanpro-rapidraw-integration
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: humanpro-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-validation:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[build]"
+          pip uninstall -y onnxruntime
+          pip install onnxruntime-directml==1.22.0
+          pip check
+      - name: Lint
+        run: ruff check .
+      - name: Tests
+        run: pytest -q
