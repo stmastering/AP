@@ -221,6 +221,8 @@ Sources inspected: [official LiteRT Rust package manifest](https://github.com/go
 
 This source/API verification narrows the adapter design but does not validate either AP model. Still outstanding: download and inspect the exact two model artifacts, confirm their signatures/tensor names/shapes/types and operator coverage with LiteRT 2.5.0, then run fixed-image numerical parity against the AP Python reference. Do not add a production Rust dependency or claim ABPN inference works until those checks and a native build pass.
 
+The Python ABPN engine now exposes `model_abi()`, reporting the runtime-observed input/output tensor names, indices, shapes, dtypes, and SignatureDef list when the interpreter exposes it. The `--self-test-abpn-runtime` report writes this ABI as JSON after a real synthetic inference pass. This is the diagnostic gate for deciding whether the Rust adapter can use `SignatureRunner` or must use a lower-level subgraph/tensor route. The unit test covers the metadata contract with fake interpreters; only a self-test against the pinned model files can establish their actual signature metadata.
+
 
 
 ### ABPN model artifact and operator audit (2026-12-24)
