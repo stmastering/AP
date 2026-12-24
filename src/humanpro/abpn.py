@@ -54,6 +54,39 @@ class ABPNRetouchEngine:
         return detail
 
     @staticmethod
+    def _tensor_metadata(interpreter) -> dict[str, object]:
+        def describe(details) -> list[dict[str, object]]:
+            result = []
+            for detail in details:
+                result.append({
+                    "name": str(detail.get("name", "")),
+                    "index": int(detail["index"]),
+                    "shape": [int(value) for value in detail["shape"]],
+                    "dtype": np.dtype(detail["dtype"]).name,
+                })
+            return result
+
+        signatures = None
+        get_signatures = getattr(interpreter, "get_signature_list", None)
+        if callable(get_signatures):
+            try:
+                signatures = get_signatures()
+            except (RuntimeError, ValueError):
+                signatures = None
+        return {
+            "inputs": describe(interpreter.get_input_details()),
+            "outputs": describe(interpreter.get_output_details()),
+            "signatures": signatures,
+        }
+
+    def model_abi(self) -> dict[str, object]:
+        """Return runtime-observed tensor ABI; do not infer signatures from shapes."""
+        return {
+            "smoothing": self._tensor_metadata(self.smooth),
+            "blemish": self._tensor_metadata(self.blemish),
+        }
+
+    @staticmethod
     def _square_box(box, width: int, height: int):
         left, top, right, bottom = box
         face_w, face_h = max(2.0, right-left), max(2.0, bottom-top)
