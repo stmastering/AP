@@ -77,3 +77,35 @@ jobs:
           name: abpn-runtime-abi
           path: artifacts/abpn-runtime-selftest.json
           if-no-files-found: warn
+
+  litert-rust-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Install LiteRT native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake libclang-dev
+          clang --version
+          clang++ --version
+          cmake --version
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download and verify pinned ABPN models
+        run: python3 scripts/download_abpn_smoke_models.py artifacts/abpn-models
+      - name: Build native LiteRT Rust smoke runner
+        run: cargo build --release --manifest-path integration/litert-rust-smoke/Cargo.toml
+      - name: Run both models with native LiteRT CPU runtime
+        shell: bash
+        run: |
+          runtime_dir="$(find target/release/build -name libLiteRt.so -printf '%h\\n' -quit)"
+          if [ -z "$runtime_dir" ]; then
+            echo "LiteRT shared runtime was not found in Cargo build output" >&2
+            exit 1
+          fi
+          LD_LIBRARY_PATH="$runtime_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            cargo run --release --manifest-path integration/litert-rust-smoke/Cargo.toml -- \
+              artifacts/abpn-models/skin-smooth-512-gpu.tflite \
+              artifacts/abpn-models/skin-blemish-768-gpu.tflite
