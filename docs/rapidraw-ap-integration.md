@@ -12,13 +12,13 @@ The AP portrait implementation is present in `src/humanpro/`:
 
 The model binaries are not checked into `models/`; CI downloads them from the manifest/workflow URLs and verifies SHA-256 before use. No extra user-supplied archive is currently required.
 
-## Important parity gaps in the current Rust port
+## Port status and remaining parity work
 
-1. `humanpro-ai::build_face_skin_mask` currently ignores the 478-point landmarks. The Python reference additionally protects BiSeNet classes `[2, 3, 4, 5, 6, 9, 11, 12, 13]`, fills convex hulls for both eyes, both eyebrows, and lips, dilates the protected area with an ellipse, then applies the 2.2-pixel Gaussian feather and clears protected pixels.
+1. The Rust mask now uses the 478-point landmarks to protect both eyes, both eyebrows, and lips; it also excludes BiSeNet feature classes `[2, 3, 4, 5, 6, 9, 11, 12, 13]`, dilates the protected region, feathers the skin edge with the 2.2-pixel Gaussian, and clears protected pixels. Unit tests cover semantic exclusions and landmark-protected regions.
 2. SCRFD returns bounding boxes, not the 478-point MediaPipe mesh. The production portrait pipeline now uses only dense MediaPipe landmark results for skin-mask geometry and ABPN face crops. Box-only SCRFD detections are explicitly filtered from mask candidates; SCRFD is not currently part of the production face-mask path, matching the Python reference.
-3. The current Windows inference smoke test proves that MediaPipe, BiSeNet, and both LiteRT models execute. It does not yet prove portrait detection or mask quality on a real face image.
+3. The Windows inference smoke test proves that MediaPipe, BiSeNet, and both LiteRT models execute. It does not yet prove face detection, mask boundaries, or retouch quality against a real portrait fixture. A golden-image comparison with the Python reference remains required before declaring visual parity.
 
-These are explicit parity tasks, not permission to simplify the original algorithm.
+Do not simplify the original algorithm to close these remaining gaps.
 
 ## Runtime packaging
 
