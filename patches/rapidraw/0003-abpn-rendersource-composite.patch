@@ -28,7 +28,6 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
          Group::Viewpoint,
 +        Group::Abpn,
      ];
-
 @@ -108,5 +110,5 @@ impl Group {
              ),
              Group::Transform => (
