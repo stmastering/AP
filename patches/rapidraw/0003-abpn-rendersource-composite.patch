@@ -134,7 +134,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
      pub noise_key: u64,
 +    pub abpn: Option<Arc<AbpnLayer>>,
  }
-@@ -278,16 +310,17 @@ impl<'a> RenderSource<'a> {
+@@ -278,15 +310,16 @@ impl<'a> RenderSource<'a> {
          image: &'a DynamicImage,
          id: u64,
          adjustments: &'a Value,
@@ -151,7 +151,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -296,17 +329,18 @@ impl<'a> RenderSource<'a> {
+@@ -296,16 +329,17 @@ impl<'a> RenderSource<'a> {
      pub fn gpu(
          slot: &'a Slot,
          id: u64,
