@@ -6,7 +6,7 @@ from typing import Any
 
 
 RECIPE_VERSION = 1
-LUT_MODES = frozenset({"normal", "soft_light", "color", "luminosity"})
+LUT_MODES = frozenset({"normal", "soft_light", "color"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,9 +24,12 @@ class EditRecipe:
     lut_mode: str = "normal"
     temperature: int = 0
     tint: int = 0
+    face_temperature: int = 0
     version: int = RECIPE_VERSION
 
     def __post_init__(self) -> None:
+        if isinstance(self.version, bool) or not isinstance(self.version, int):
+            raise ValueError("version must be an integer")
         if self.version != RECIPE_VERSION:
             raise ValueError(f"Unsupported edit recipe version: {self.version}")
         _bounded_int("retouch_strength", self.retouch_strength, 0, 100)
