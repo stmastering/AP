@@ -70,6 +70,13 @@ impl DocumentStore {
 }
 
 #[tauri::command]
+fn frontend_ready() -> Result<(), String> {
+    let marker = std::env::temp_dir().join(format!("HumanPro-frontend-ready-{}.txt", std::process::id()));
+    std::fs::write(&marker, "React frontend mounted; Tauri IPC is available")
+        .map_err(|error| format!("Could not write frontend startup marker: {error}"))
+}
+
+#[tauri::command]
 fn app_info() -> AppInfo {
     AppInfo {
         name: "HumanPro",
@@ -223,6 +230,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(DocumentStore::default())
         .invoke_handler(tauri::generate_handler![
+            frontend_ready,
             app_info,
             open_image_path,
             close_image_document,

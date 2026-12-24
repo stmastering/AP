@@ -33,7 +33,20 @@ function App() {
   const appWindow = getCurrentWindow();
 
   useEffect(() => {
-    void invoke<AppInfo>("app_info").then(setInfo).catch(() => undefined);
+    let cancelled = false;
+    void invoke("frontend_ready")
+      .then(() => invoke<AppInfo>("app_info"))
+      .then((result) => {
+        if (!cancelled) setInfo(result);
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setError(`Связь с Rust backend не установлена: ${reason instanceof Error ? reason.message : String(reason)}`);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const openPhoto = async () => {

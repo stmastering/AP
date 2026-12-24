@@ -432,7 +432,13 @@ jobs:
           # Keep the matching app-local MSVC CRT in place: the package must be
           # tested in the same dependency layout that will be shipped.
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          Start-Sleep -Seconds 8
+          $marker = Join-Path $env:TEMP "HumanPro-frontend-ready-$($process.Id).txt"
+          $deadline = (Get-Date).AddSeconds(25)
+          do {
+            Start-Sleep -Seconds 1
+            $process.Refresh()
+            if ($process.HasExited) { break }
+          } while (!(Test-Path $marker) -and (Get-Date) -lt $deadline)
           $process.Refresh()
           if ($process.HasExited) {
             Write-Host "Packaged startup exited: $($process.ExitCode)"
@@ -441,10 +447,23 @@ jobs:
             $since = (Get-Date).AddMinutes(-3)
             Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
               Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
-            throw "Packaged HumanPro.exe failed to stay running with its bundled MSVC CRT (exit code $($process.ExitCode))."
+            throw "Packaged HumanPro.exe exited before the React frontend became ready (exit code $($process.ExitCode))."
+          }
+          if (!(Test-Path $marker)) {
+            Write-Host "Main window handle: $($process.MainWindowHandle); title: $($process.MainWindowTitle)"
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)" -ErrorAction SilentlyContinue
+            $children | Select-Object ProcessId, Name, CommandLine | Format-List | Out-String -Width 300 | Write-Host
+            throw 'HumanPro.exe stayed running, but React did not mount or Tauri IPC did not respond within 25 seconds.'
+          }
+          Write-Host "Frontend readiness confirmed: $(Get-Content $marker -Raw)"
+          if ($process.MainWindowHandle -eq [IntPtr]::Zero) {
+            throw 'React frontend became ready, but the native main window handle is missing.'
           }
           Stop-Process -Id $process.Id -Force
-          Write-Host 'Packaged app starts successfully with its bundled MSVC CRT.'
+          Remove-Item $marker -Force -ErrorAction SilentlyContinue
+          Write-Host 'Packaged app window and React frontend start successfully with the bundled MSVC CRT.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview
