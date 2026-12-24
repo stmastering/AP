@@ -1,8 +1,7 @@
 diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
-index 0000000..0000000 100644
 --- a/src-tauri/src/masks/face.rs
 +++ b/src-tauri/src/masks/face.rs
-@@
+@@ -145,5 +145,55 @@
  pub struct FaceAnalysis {
      pub path_hash: String,
      pub faces: Vec<DetectedFace>,
