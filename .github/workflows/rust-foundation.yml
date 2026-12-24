@@ -77,16 +77,12 @@ jobs:
           if ($mpDlls.Count -ne 1) { throw "Expected one libmediapipe.dll in the pinned MediaPipe wheel; found $($mpDlls.Count)" }
           Copy-Item $mpDlls[0].FullName (Join-Path $runtime 'libmediapipe.dll')
 
-          # ort 2.0.0-rc.13 enables API 27; use the matching ONNX Runtime 1.28.0.
-          $ortZip = Join-Path $env:RUNNER_TEMP 'onnxruntime-win-x64-1.28.0.zip'
-          Invoke-WebRequest -Uri 'https://github.com/microsoft/onnxruntime/releases/download/v1.28.0/onnxruntime-win-x64-1.28.0.zip' -OutFile $ortZip
-          $ortHash = (Get-FileHash -Algorithm SHA256 $ortZip).Hash.ToLowerInvariant()
-          if ($ortHash -ne 'abef733dacbe2f571547a7150b479b5cb9cc0df22f96c24983a42cadb1b4f8bc') { throw "ONNX Runtime archive SHA-256 mismatch: $ortHash" }
-          $ortExtract = Join-Path $env:RUNNER_TEMP 'onnxruntime'
-          Expand-Archive -LiteralPath $ortZip -DestinationPath $ortExtract -Force
-          $ortDlls = @(Get-ChildItem $ortExtract -Filter 'onnxruntime.dll' -File -Recurse)
-          if ($ortDlls.Count -ne 1) { throw "Expected one onnxruntime.dll in the pinned ONNX Runtime archive; found $($ortDlls.Count)" }
-          Copy-Item $ortDlls[0].FullName (Join-Path $runtime 'onnxruntime.dll')
+          # Match RapidRAW's pinned ort rc.15 / API 22 runtime exactly.
+          # A single ONNX Runtime DLL must be shared by both engines in-process.
+          $ortDll = Join-Path $runtime 'onnxruntime.dll'
+          Invoke-WebRequest -Uri 'https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/onnxruntimes-v1.24.4/onnxruntime-directml-windows-x86_64.dll?download=true' -OutFile $ortDll
+          $ortHash = (Get-FileHash -Algorithm SHA256 $ortDll).Hash.ToLowerInvariant()
+          if ($ortHash -ne 'e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40') { throw "ONNX Runtime DLL SHA-256 mismatch: $ortHash" }
 
           $liteRtDll = Join-Path $env:LOCALAPPDATA 'litert-sys\v0.10.2\x86_64-pc-windows-msvc\libLiteRt.dll'
           if (!(Test-Path $liteRtDll)) { throw "LiteRT runtime DLL was not downloaded to $liteRtDll" }
