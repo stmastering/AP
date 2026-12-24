@@ -150,3 +150,17 @@ The public RapidRAW v1.7.4 technical reference and the pinned source clarify an 
 Therefore the earlier phrase “feed the face alpha and crop geometry into ABPN” is necessary but not a complete render integration design. The host patch must also establish the pixel-domain and coordinate-space bridge: it must use the exact geometry-corrected sRGB source associated with the cached face analysis, preserve the AP model crop/preprocessing equations, and convert/blend the result back into the correct render stage without applying tone/color edits twice. The preferred solution must be selected by tracing the actual cached geometry-copy and GPU upload/readback APIs in the pinned source, not by inserting ABPN into the GPU adjustment shader or by modifying the original image buffer in place.
 
 Do not reuse RapidRAW's broad face-region bounds as a substitute for AP's square model crop without fixture comparison. The extension API should return face-skin alpha and stable face crop geometry from the same cached analysis, while keeping landmarks and segmentation internals private. The final implementation still needs to preserve retouch anchoring when geometry changes and produce matching preview/export output at their respective resolutions.
+
+
+### Concrete geometry-source API traced in pinned host (2026-12-24)
+
+The pinned src-tauri/src/render/preview.rs provides a concrete source for the pixel-domain bridge:
+
+- get_cached_full_warped_image delegates to get_cached_full_warped_image_for_path.
+- get_cached_full_warped_image_for_path obtains the prepared base image and runs build_mask_source, caching the result under a key that includes the loaded path and calculate_geometry_hash(adjustments).
+- mask_source(..., analysis = true) selects this full warped image path. Face AI commands already call get_cached_full_warped_image, so ABPN can be driven from the exact same geometry-corrected source and cache identity as the existing face analysis.
+- EditorRender::prepare separately builds masks for the preview/export dimensions and passes their bitmaps into RenderRequest; it also computes a per-render mask cache key.
+
+This rules out running ABPN on the raw decode or the pre-geometry base_image: that would put its face crops and alpha in a different coordinate space from FaceAnalysis. The promising host design is to generate/cache the ABPN result against the full warped source and apply it in the shared GPU render pass at the geometry-corrected stage, before crop/frame and color adjustments. That would let the full-resolution result feed both preview and export, with each render sampling it at its own output scale. The exact GPU texture/resource contract and placement relative to existing Clone/Heal/Liquify/Retouch must still be traced and compiled before accepting this design; do not treat it as implemented.
+
+Cache identity for this stage must include the same warped-source key plus the ABPN model digests and ABPN strength/settings. It must not be keyed only by file path, because geometry changes alter the analysis pixels and crop coordinates.
