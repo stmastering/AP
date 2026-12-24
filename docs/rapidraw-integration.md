@@ -136,3 +136,17 @@ A second source-level review of the pinned host found that face analysis is alre
 6. Validate fixed portrait fixtures against AP's Python reference: face-mask overlap, smoothing and blemish intermediate outputs, final pixel error, edge halos, and identical preview/export output. A successful build or inference smoke test is not a visual parity gate.
 
 This is intentionally a small host extension, not a second portrait editor. The pinned upstream repository's contribution guidance asks larger UI/architecture changes to be discussed with its maintainer before implementation; this integration branch therefore keeps the source mapping and patch contract explicit and does not silently rewrite the upstream submodule.
+
+
+
+### Render-order constraint verified against RapidRAW technical reference (2026-12-24)
+
+The public RapidRAW v1.7.4 technical reference and the pinned source clarify an important constraint that must be resolved before implementing the ABPN host patch:
+
+- Face-mask analysis sees the unedited, geometry-corrected image converted from linear Rec.2020 to 8-bit sRGB. Lens correction and transform are applied; color/tone edits and retouch edits are not. AI masks then follow later geometry changes through their stored geometry anchor rather than rerunning the models. See [AI & Masks](https://www.getrapidraw.com/docs/technical/ai-and-masks).
+- The documented render order places capture sharpening, AI denoise, RapidRes and negative conversion in CPU preparation; then the working copy and masks are uploaded; geometry, retouching, frame and adjustments are processed on the GPU. Preview and export share the rendering lifecycle but use different image resolutions. See [Rendering Pipeline](https://www.getrapidraw.com/docs/technical/pipeline).
+- AP's current ABPN implementation consumes 8-bit BGR crops, converts them to RGB float32 in [0,1] for both TFLite models, then blends the generated result through a feathered face alpha. This input domain is compatible in principle with RapidRAW's 8-bit sRGB face-analysis copy, but it is not the same as RapidRAW's internal linear Rec.2020 working image.
+
+Therefore the earlier phrase “feed the face alpha and crop geometry into ABPN” is necessary but not a complete render integration design. The host patch must also establish the pixel-domain and coordinate-space bridge: it must use the exact geometry-corrected sRGB source associated with the cached face analysis, preserve the AP model crop/preprocessing equations, and convert/blend the result back into the correct render stage without applying tone/color edits twice. The preferred solution must be selected by tracing the actual cached geometry-copy and GPU upload/readback APIs in the pinned source, not by inserting ABPN into the GPU adjustment shader or by modifying the original image buffer in place.
+
+Do not reuse RapidRAW's broad face-region bounds as a substitute for AP's square model crop without fixture comparison. The extension API should return face-skin alpha and stable face crop geometry from the same cached analysis, while keeping landmarks and segmentation internals private. The final implementation still needs to preserve retouch anchoring when geometry changes and produce matching preview/export output at their respective resolutions.
