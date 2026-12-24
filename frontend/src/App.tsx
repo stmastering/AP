@@ -74,14 +74,16 @@ function App() {
                 if (!preview) throw new Error("RAW smoke test did not mount the image preview");
                 await preview.decode();
                 await invoke("ui_smoke_image_ready", {
-                  shell: true,
-                  inspector: true,
-                  width: bounds.width,
-                  height: bounds.height,
-                  imageWidth: preview.naturalWidth,
-                  imageHeight: preview.naturalHeight,
-                  exposureEv,
-                  previewChanged
+                  report: {
+                    shell: true,
+                    inspector: true,
+                    width: bounds.width,
+                    height: bounds.height,
+                    imageWidth: preview.naturalWidth,
+                    imageHeight: preview.naturalHeight,
+                    exposureEv,
+                    previewChanged
+                  }
                 });
               } catch (reason) {
                 reportError(reason);

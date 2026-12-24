@@ -2,7 +2,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use humanpro_imaging::{decode_path, linear_rec2020_to_srgb, linear_srgb_to_rec2020, LinearPixelBuffer};
 use humanpro_raw::{RawDecoder, RawOutputProfile, RawlerDecoder};
 use image::{DynamicImage, ImageFormat};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::{Cursor, Write},
@@ -37,6 +37,19 @@ struct OpenImageResponse {
 #[serde(rename_all = "camelCase")]
 struct PreviewUpdateResponse {
     preview_data_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UiSmokeImageReady {
+    shell: bool,
+    inspector: bool,
+    width: f64,
+    height: f64,
+    image_width: u32,
+    image_height: u32,
+    exposure_ev: f32,
+    preview_changed: bool,
 }
 
 /// App-lifetime document storage. IPC returns bounded previews and IDs, never full frames.
@@ -86,37 +99,31 @@ fn ui_smoke_fixture_path() -> Option<String> {
 }
 
 #[tauri::command]
-fn ui_smoke_image_ready(
-    shell: bool,
-    inspector: bool,
-    width: f64,
-    height: f64,
-    image_width: u32,
-    image_height: u32,
-    exposure_ev: f32,
-    preview_changed: bool,
-) -> Result<(), String> {
+fn ui_smoke_image_ready(report: UiSmokeImageReady) -> Result<(), String> {
     std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")
         .ok_or_else(|| "UI smoke reporting is disabled".to_string())?;
-    if !shell || !inspector || width < 900.0 || height < 600.0
-        || image_width == 0 || image_height == 0
-        || (exposure_ev - 0.5).abs() > 0.001 || !preview_changed
+    if !report.shell || !report.inspector || report.width < 900.0 || report.height < 600.0
+        || report.image_width == 0 || report.image_height == 0
+        || (report.exposure_ev - 0.5).abs() > 0.001 || !report.preview_changed
     {
         return Err(format!(
-            "UI smoke validation failed (shell={shell}, inspector={inspector}, window={width}x{height}, image={image_width}x{image_height}, exposure={exposure_ev}, changed={preview_changed})"
+            "UI smoke validation failed (shell={}, inspector={}, window={}x{}, image={}x{}, exposure={}, changed={})",
+            report.shell, report.inspector, report.width, report.height,
+            report.image_width, report.image_height, report.exposure_ev, report.preview_changed
         ));
     }
-    let report = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")
+    let report_path = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")
         .ok_or_else(|| "UI smoke report path is missing".to_string())?;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(report)
+        .open(report_path)
         .map_err(|error| format!("Could not open UI smoke report: {error}"))?;
     writeln!(
         file,
         "ui-ready=true\nshell=true\ninspector=true\nworkspace={}x{}\nui-image-ready=true\nimage-width={}\nimage-height={}\nexposure-ev={}\nexposure-preview-changed={}",
-        width, height, image_width, image_height, exposure_ev, preview_changed
+        report.width, report.height, report.image_width, report.image_height,
+        report.exposure_ev, report.preview_changed
     )
     .map_err(|error| format!("Could not write UI smoke report: {error}"))
 }
