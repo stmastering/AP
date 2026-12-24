@@ -260,3 +260,15 @@ git -C rapidraw apply ../patches/rapidraw/0001-face-analysis-retouch-input.patch
 ```
 
 The patch has been reviewed against the exact pinned source context, but no Rust build or patch-application test has been run in this environment. It does not yet connect ABPN inference or alter the renderer. The next host patch must add a non-destructive ABPN layer to `RenderSource` and composite it after live retouch, while applying the matching followed face alpha; that larger change must wait for the LiteRT model ABI/runtime gate and a native build environment.
+
+
+### Followed face-alpha implementation detail (2026-12-24)
+
+A second source inspection confirms the mask-follow route at shader level, not just at the Rust call site:
+
+- `RenderSource::follow()` calls `LiveRetouch::following(self.patches)`; `LiveRetouch::following` rebuilds the same visible patch operations in `self.space.following()`, whose pixel mode is `Mask`.
+- `LiveRetouch::encode` copies its input texture with `lv_copy` and applies the operation list in order. In mask mode, the existing operation construction suppresses the tonal `Retouch` operation; mask-specific fill/removal handling remains in the existing code.
+- The `lv_copy` shader copies the sampled RGBA value unchanged. Clone/Liquify and the other image operations preserve the channels while applying their spatial mapping. Therefore a single-channel face alpha can be uploaded as an R32Float texture, passed through the followed retouch path, and read back from the red channel of the RGBA16F result. This red-channel convention must be made explicit in the host helper and covered by tests; do not treat the output alpha channel as the face mask.
+- `ComputeEncoder::map` already uploads an `&[f32]` into a caller-selected texture format, `texture` allocates pooled GPU targets, and `run` dispatches the existing compute pipelines. No new GPU abstraction is required merely to transport a face mask through the existing follow path.
+
+This confirms how to align the alpha mask, but not the final ABPN composite. The source-stage change still needs a defined representation for the inferred RGB layer, a GPU composite kernel (or a deliberately justified existing kernel), cache ownership/lifetime across preview and export, and tests for no-retouch, clone/heal/liquify, crop/rotation, multiple faces, and preview/export parity. Do not write a speculative renderer patch until those contracts and the LiteRT inference boundary are implemented and buildable.
