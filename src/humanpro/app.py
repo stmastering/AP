@@ -44,6 +44,7 @@ from humanpro.batch_grid import (
     thumbnail_tile_size,
 )
 from humanpro.image_io import decode_image
+from humanpro.edit_recipe import EditRecipe
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
@@ -1883,15 +1884,22 @@ class HumanProWindow(QMainWindow):
         return dict(value) if isinstance(value, dict) else {}
 
     def _settings_from_controls(self) -> dict[str, object]:
-        return {
-            "retouch_strength": self.strength.value(),
-            "lut_id": self.preset_combo.currentData(),
-            "lut_strength": self.lut_strength.value(),
-            "lut_mode": self.lut_mode_combo.currentData() or "normal",
-            "temperature": self.temperature_slider.value(),
-            "tint": self.tint_slider.value(),
-            "face_temperature": self.face_wb_temperature.value(),
-        }
+        # Persist a validated, versioned edit recipe rather than an ad-hoc set
+        # of widget values. The renderer still consumes the same parameters.
+        recipe = EditRecipe(
+            retouch_enabled=(
+                self.image_path is not None
+                and str(self.image_path.resolve()) in self.ai_enabled_paths
+            ),
+            retouch_strength=self.strength.value(),
+            lut_id=self.preset_combo.currentData(),
+            lut_strength=self.lut_strength.value(),
+            lut_mode=self.lut_mode_combo.currentData() or "normal",
+            temperature=self.temperature_slider.value(),
+            tint=self.tint_slider.value(),
+            face_temperature=self.face_wb_temperature.value(),
+        )
+        return recipe.to_dict()
 
     def _push_undo(self, label: str, snapshots: list[tuple[Path, dict[str, object]]]) -> None:
         if snapshots and not self._restoring_undo:
