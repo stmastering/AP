@@ -1,4 +1,4 @@
-use super::{FaceLandmarks, NormalizedPoint};
+use super::FaceLandmarks;
 use thiserror::Error;
 
 pub const BISENET_SKIN_CLASSES: [u8; 3] = [1, 10, 14];
