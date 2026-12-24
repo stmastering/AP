@@ -19,17 +19,24 @@ class ABPNRetouchEngine:
 
     def __init__(self, device: str | None = None, smooth_interpreter=None,
                  blemish_interpreter=None) -> None:
-        try:
-            from ai_edge_litert.interpreter import Interpreter
-        except ImportError as exc:
-            raise RuntimeError("Для ABPN требуется LiteRT. Переустановите HumanPro.") from exc
-
         self._inference_lock = Lock()
-        self.smooth = smooth_interpreter or Interpreter(
-            model_path=str(download_asset("abpn_smooth")), num_threads=4
+        if smooth_interpreter is None or blemish_interpreter is None:
+            try:
+                from ai_edge_litert.interpreter import Interpreter
+            except ImportError as exc:
+                raise RuntimeError("Для ABPN требуется LiteRT. Переустановите HumanPro.") from exc
+        else:
+            Interpreter = None
+
+        self.smooth = (
+            smooth_interpreter
+            if smooth_interpreter is not None
+            else Interpreter(model_path=str(download_asset("abpn_smooth")), num_threads=4)
         )
-        self.blemish = blemish_interpreter or Interpreter(
-            model_path=str(download_asset("abpn_blemish")), num_threads=4
+        self.blemish = (
+            blemish_interpreter
+            if blemish_interpreter is not None
+            else Interpreter(model_path=str(download_asset("abpn_blemish")), num_threads=4)
         )
         self.smooth.allocate_tensors()
         self.blemish.allocate_tensors()
