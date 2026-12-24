@@ -164,3 +164,15 @@ The pinned src-tauri/src/render/preview.rs provides a concrete source for the pi
 This rules out running ABPN on the raw decode or the pre-geometry base_image: that would put its face crops and alpha in a different coordinate space from FaceAnalysis. The promising host design is to generate/cache the ABPN result against the full warped source and apply it in the shared GPU render pass at the geometry-corrected stage, before crop/frame and color adjustments. That would let the full-resolution result feed both preview and export, with each render sampling it at its own output scale. The exact GPU texture/resource contract and placement relative to existing Clone/Heal/Liquify/Retouch must still be traced and compiled before accepting this design; do not treat it as implemented.
 
 Cache identity for this stage must include the same warped-source key plus the ABPN model digests and ABPN strength/settings. It must not be keyed only by file path, because geometry changes alter the analysis pixels and crop coordinates.
+
+
+### Correction: ABPN must respect the live-retouch stage (2026-12-24)
+
+A deeper trace of `src-tauri/src/retouch/live.rs` changes the earlier placement proposal. `LiveRetouch::encode` applies Clone/Heal/Retouch/Liquify operations in sequence to the working GPU slot. `LiveRetouch::follow` separately maps existing masks through those same operations, and the rendering documentation confirms that AI masks follow retouch edits. Therefore a standalone ABPN overlay inserted before live retouch would be modified by the user's retouch operations, while a face alpha used without `follow` would no longer align with the edited face.
+
+The host integration must explicitly choose and test one of two semantically valid orders:
+
+1. **ABPN after live retouch (preferred for user-visible ordering):** make the neural result available as a GPU-sampleable layer and composite it after `LiveRetouch::encode`, using the face-skin alpha transformed with the same live-retouch mapping. This preserves manual retouch as the earlier operation. It still needs a defined inference source: either accept the geometry-corrected pre-live-retouch pixels as ABPN input, or add a carefully bounded readback/recompute path if ABPN must see the post-retouch pixels. Do not silently assume those are equivalent.
+2. **ABPN before live retouch:** only acceptable if product semantics explicitly require later manual retouch to modify the ABPN result, and if the face alpha and ABPN layer are both passed through the exact live-retouch operation. This must be proven against fixtures, not inferred from layer order.
+
+In either case, preview and export must use the same operation order and full-resolution cache identity, with preview sampling/downscaling the cached result. The public rendering pipeline describes geometry, live retouch, depth effects and frame as a combined GPU pass; the exact host insertion point must be verified in the pinned call chain before writing a patch. This supersedes the earlier tentative “before crop/frame and color adjustments” placement: that statement was incomplete because it did not account for the live-retouch stage.
