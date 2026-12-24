@@ -5,6 +5,7 @@ on:
     branches: [feature/rust-ai-ui-integration]
     paths:
       - 'vendor/rapidraw'
+      - 'Cargo.toml'
       - '.github/workflows/rapidraw-base-windows.yml'
       - 'ARCHITECTURE.md'
       - 'docs/rapidraw-ap-integration.md'
