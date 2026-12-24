@@ -1,14 +1,40 @@
 diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
 --- a/src-tauri/src/render/gpu/compute.rs
 +++ b/src-tauri/src/render/gpu/compute.rs
-@@ -81,2 +81,3 @@
+@@ -68,34 +68,36 @@
+ pub enum Group {
+     Common,
+     Transform,
+     Relight,
+     Fog,
+     LensBlur,
+     Light,
+     Video,
+     VideoCompose,
+     Pixelate,
+     Flow,
+     RangeMask,
+     Live,
      Denoise,
      Viewpoint,
 +    Abpn,
-@@ -86,1 +87,1 @@
+ }
+ 
+ impl Group {
 -    const ALL: [Group; 14] = [
 +    const ALL: [Group; 15] = [
-@@ -99,3 +100,4 @@ impl Group {
+         Group::Common,
+         Group::Transform,
+         Group::Relight,
+         Group::Fog,
+         Group::LensBlur,
+         Group::Light,
+         Group::Video,
+         Group::VideoCompose,
+         Group::Pixelate,
+         Group::Flow,
+         Group::RangeMask,
+         Group::Live,
          Group::Denoise,
          Group::Viewpoint,
 +        Group::Abpn,
