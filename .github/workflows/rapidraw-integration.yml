@@ -1,0 +1,33 @@
+name: RapidRAW integration patch
+
+on:
+  push:
+    branches:
+      - work/humanpro-rapidraw-integration
+  pull_request:
+
+jobs:
+  apply-and-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Verify pinned RapidRAW revision
+        run: |
+          test "$(git -C rapidraw rev-parse HEAD)" = "2f000f91bd634c4483050b3753e064b8b97a4428"
+      - name: Apply integration patches in order
+        run: |
+          for patch in \
+            patches/rapidraw/0001-face-analysis-retouch-input.patch \
+            patches/rapidraw/0002-abpn-sdr-colour-boundary.patch \
+            patches/rapidraw/0003-abpn-rendersource-composite.patch
+          do
+            git -C rapidraw apply --check "$GITHUB_WORKSPACE/$patch"
+            git -C rapidraw apply "$GITHUB_WORKSPACE/$patch"
+          done
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path rapidraw/src-tauri/Cargo.toml --all -- --check
