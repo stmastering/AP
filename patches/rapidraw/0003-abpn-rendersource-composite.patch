@@ -78,7 +78,7 @@ diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
 new file mode 100644
 --- /dev/null
 +++ b/src-tauri/src/shaders/abpn.wgsl
-@@ -0,0 +0,12 @@
+@@ -0,0 +1,12 @@
 +@compute @workgroup_size(8, 8, 1)
 +fn abpn_composite(@builtin(global_invocation_id) id: vec3<u32>) {
 +    if (outside(id)) { return; }
@@ -140,7 +140,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -291,3 +324,4 @@ impl<'a> RenderSource<'a> {
+@@ -309,3 +342,4 @@ impl<'a> RenderSource<'a> {
              footage: false,
              noise_key: 0,
 +            abpn: None,
