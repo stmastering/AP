@@ -199,29 +199,6 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              });
          }
          if transform.effects {
-@@ -651,3 +739,19 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
-         Bind::default(),
-     );
- }
-+
-+pub(crate) fn downscale_rgba(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
-+    let params = TransformParams {
-+        grid: Grid::new(dst.size).with_src(src.size),
-+        ..Default::default()
-+    };
-+    enc.run(
-+        Group::Transform,
-+        "tf_downscale_rgba",
-+        &params,
-+        dst.size,
-+        &[&src.view],
-+        Out::F16(&dst.view),
-+        Bind::default(),
-+    );
-+}
-diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_estimate.rs
---- a/src-tauri/src/export/size_estimate.rs
-+++ b/src-tauri/src/export/size_estimate.rs
 @@ -51,4 +51,5 @@
                  patches: source.patches,
                  footage: source.footage,
