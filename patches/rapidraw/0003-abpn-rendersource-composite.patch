@@ -44,7 +44,13 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
              Group::Transform => (
                  include_str!("../../shaders/transform.wgsl"),
 -                &["tf_warp", "tf_frame", "tf_downscale", "tf_grain"],
-+                &["tf_warp", "tf_frame", "tf_downscale", "tf_downscale_rgba", "tf_grain"],
++                &[
++                    "tf_warp",
++                    "tf_frame",
++                    "tf_downscale",
++                    "tf_downscale_rgba",
++                    "tf_grain",
++                ],
              ),
 @@ -271,7 +273,11 @@ impl Group {
              Group::Viewpoint => (
@@ -52,9 +58,7 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
                  &["vp_splat", "vp_resolve"],
              ),
 +            Group::Abpn => (
-+                include_str!("../../shaders/abpn.wgsl"),
-+                &["abpn_composite"],
-+            ),
++            Group::Abpn => (include_str!("../../shaders/abpn.wgsl"), &["abpn_composite"]),
          }
      }
  }
@@ -135,7 +139,9 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            .checked_mul(size.1 as usize)
 +            .filter(|_| size.0 > 0 && size.1 > 0)
 +            .ok_or("ABPN layer dimensions are invalid")?;
-+        let expected = pixels.checked_mul(8).ok_or("ABPN layer byte size overflow")?;
++        let expected = pixels
++            .checked_mul(8)
++            .ok_or("ABPN layer byte size overflow")?;
 +        if rgba16.len() != expected {
 +            return Err("ABPN RGBA16 buffer does not match its dimensions".into());
 +        }
@@ -145,7 +151,11 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        }) {
 +            return Err("ABPN layer contains non-finite half-float values".into());
 +        }
-+        Ok(Self { size, revision, rgba16: rgba16.into() })
++        Ok(Self {
++            size,
++            revision,
++            rgba16: rgba16.into(),
++        })
 +    }
 +
 +    fn matches(&self, size: (u32, u32)) -> bool {
@@ -173,7 +183,10 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
 +        let expected = self.pixels.dimensions();
 +        if !layer.matches(expected) {
-+            return Err(format!("ABPN layer size {:?} does not match source size {:?}", layer.size, expected));
++            return Err(format!(
++                "ABPN layer size {:?} does not match source size {:?}",
++                layer.size, expected
++            ));
 +        }
 +        self.abpn = Some(layer);
 +        Ok(self)
@@ -192,7 +205,10 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
      ) -> Result<Slot, String> {
 +        if let Some(layer) = &self.abpn {
 +            if !layer.matches(source.size) {
-+                return Err(format!("ABPN layer size {:?} does not match source size {:?}", layer.size, source.size));
++                return Err(format!(
++                    "ABPN layer size {:?} does not match source size {:?}",
++                    layer.size, source.size
++                ));
 +            }
 +        }
          let output = crate::render::gpu::compute::encode(context, |enc| {
@@ -210,12 +226,8 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              });
          }
 +        if let Some(layer) = &self.abpn {
-+            let uploaded = enc.map_bytes(
-+                "ABPN Source Layer",
-+                layer.size,
-+                IMAGE_FORMAT,
-+                &layer.rgba16,
-+            );
++            let uploaded =
++                enc.map_bytes("ABPN Source Layer", layer.size, IMAGE_FORMAT, &layer.rgba16);
 +            let mut aligned = uploaded;
 +            if let Some(geometry) = &transform.warp {
 +                let warped = enc.texture("ABPN Warped Layer", source.size, IMAGE_FORMAT);
