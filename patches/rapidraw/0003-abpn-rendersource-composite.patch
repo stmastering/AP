@@ -39,18 +39,12 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
          Group::Viewpoint,
 +        Group::Abpn,
      ];
-@@ -108,5 +110,11 @@ impl Group {
+@@ -108,5 +110,5 @@ impl Group {
              ),
              Group::Transform => (
                  include_str!("../../shaders/transform.wgsl"),
 -                &["tf_warp", "tf_frame", "tf_downscale", "tf_grain"],
-+                &[
-+                    "tf_warp",
-+                    "tf_frame",
-+                    "tf_downscale",
-+                    "tf_downscale_rgba",
-+                    "tf_grain",
-+                ],
++                &["tf_warp", "tf_frame", "tf_downscale", "tf_grain"],
              ),
 @@ -271,7 +273,8 @@ impl Group {
              Group::Viewpoint => (
@@ -61,46 +55,6 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
          }
      }
  }
-diff --git a/src-tauri/src/shaders/transform.wgsl b/src-tauri/src/shaders/transform.wgsl
---- a/src-tauri/src/shaders/transform.wgsl
-+++ b/src-tauri/src/shaders/transform.wgsl
-@@ -217,4 +217,36 @@ fn tf_downscale(@builtin(global_invocation_id) id: vec3<u32>) {
-     textureStore(out_f16, id.xy, vec4<f32>(acc, 1.0));
- }
- 
-+@compute @workgroup_size(8, 8, 1)
-+fn tf_downscale_rgba(@builtin(global_invocation_id) id: vec3<u32>) {
-+    if (outside(id)) { return; }
-+    let src = params.grid.src;
-+    let ratio = vec2<f32>(src) / vec2<f32>(params.grid.dst);
-+    let start = vec2<f32>(id.xy) * ratio;
-+    let end = vec2<f32>(id.xy + 1u) * ratio;
-+    let lo = vec2<u32>(floor(start));
-+    let hi = min(vec2<u32>(ceil(end)), src);
-+    var total = vec2<f32>(0.0);
-+    for (var x = lo.x; x < hi.x; x++) {
-+        total.x += max(min(end.x, f32(x + 1u)) - max(start.x, f32(x)), 0.0);
-+    }
-+    for (var y = lo.y; y < hi.y; y++) {
-+        total.y += max(min(end.y, f32(y + 1u)) - max(start.y, f32(y)), 0.0);
-+    }
-+    var acc = vec4<f32>(0.0);
-+    if (total.x > 0.0 && total.y > 0.0) {
-+        let inv = 1.0 / total;
-+        for (var y = lo.y; y < hi.y; y++) {
-+            let wy = max(min(end.y, f32(y + 1u)) - max(start.y, f32(y)), 0.0) * inv.y;
-+            if (wy <= 0.0) { continue; }
-+            for (var x = lo.x; x < hi.x; x++) {
-+                let wx = max(min(end.x, f32(x + 1u)) - max(start.x, f32(x)), 0.0) * inv.x;
-+                if (wx <= 0.0) { continue; }
-+                acc += textureLoad(t0, vec2<u32>(x, y), 0) * (wx * wy);
-+            }
-+        }
-+    }
-+    textureStore(out_f16, id.xy, acc);
-+}
-+
- fn grain_luma(p: vec2<u32>) -> f32 {
 diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
 new file mode 100644
 --- /dev/null
@@ -121,7 +75,7 @@ new file mode 100644
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
-@@ -263,4 +263,41 @@ impl SourcePixels<'_> {
+@@ -263,4 +263,45 @@ impl SourcePixels<'_> {
      }
  }
  
@@ -184,10 +138,10 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
          }
 @@ -373,1 +407,13 @@ impl<'a> RenderSource<'a> {
 +    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
-+        let expected = self.pixels.dimensions();
++        let expected = self.transform.working_size(self.pixels.dimensions());
 +        if !layer.matches(expected) {
 +            return Err(format!(
-+                "ABPN layer size {:?} does not match source size {:?}",
++                "ABPN layer size {:?} does not match working size {:?}",
 +                layer.size, expected
 +            ));
 +        }
@@ -219,29 +173,13 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              let size = source.size;
              stage(enc, &mut current, size, &|enc, src, dst| {
 -                warp(enc, geometry, src, dst)
-+                warp(enc, geometry, src, dst, true)
++                warp(enc, geometry, src, dst)
              });
          }
-@@ -457,6 +508,33 @@ impl<'a> RenderSource<'a> {
-         if let Some(retouch) = &self.retouch {
-             stage(enc, &mut current, working_size, &|enc, src, dst| {
-                 retouch.encode(enc, src, dst)
-             });
-         }
+@@ -457,6 +508,22 @@ impl<'a> RenderSource<'a> {
 +        if let Some(layer) = &self.abpn {
 +            let uploaded =
-+                enc.map_bytes("ABPN Source Layer", layer.size, IMAGE_FORMAT, &layer.rgba16);
-+            let mut aligned = uploaded;
-+            if let Some(geometry) = &transform.warp {
-+                let warped = enc.texture("ABPN Warped Layer", source.size, IMAGE_FORMAT);
-+                warp(enc, geometry, &aligned, &warped, false);
-+                aligned = warped.detach();
-+            }
-+            if working_size != source.size {
-+                let scaled = enc.texture("ABPN Working Layer", working_size, IMAGE_FORMAT);
-+                downscale_rgba(enc, &aligned, &scaled);
-+                aligned = scaled.detach();
-+            }
++                enc.map_bytes("ABPN Working Layer", layer.size, IMAGE_FORMAT, &layer.rgba16);
 +            let output = enc.texture("ABPN Composite", working_size, IMAGE_FORMAT);
 +            let input = current.as_deref().unwrap_or(source);
 +            enc.run(
@@ -249,12 +187,17 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +                "abpn_composite",
 +                &Grid::new(working_size),
 +                working_size,
-+                &[&input.view, &aligned.view],
++                &[&input.view, &uploaded.view],
 +                Out::F16(&output.view),
 +                Bind::default(),
 +            );
 +            current = Some(output);
 +        }
+         if let Some(retouch) = &self.retouch {
+             stage(enc, &mut current, working_size, &|enc, src, dst| {
+                 retouch.encode(enc, src, dst)
+             });
+         }
          if transform.effects {
 @@ -651,3 +739,19 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
          Bind::default(),
