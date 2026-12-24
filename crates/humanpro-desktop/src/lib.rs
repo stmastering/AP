@@ -71,7 +71,9 @@ impl DocumentStore {
 
 #[tauri::command]
 fn frontend_ready() -> Result<(), String> {
-    let marker = std::env::temp_dir().join(format!("HumanPro-frontend-ready-{}.txt", std::process::id()));
+    let marker = std::env::current_dir()
+        .map_err(|error| format!("Could not resolve application directory: {error}"))?
+        .join(format!("HumanPro-frontend-ready-{}.txt", std::process::id()));
     std::fs::write(&marker, "React frontend mounted; Tauri IPC is available")
         .map_err(|error| format!("Could not write frontend startup marker: {error}"))
 }

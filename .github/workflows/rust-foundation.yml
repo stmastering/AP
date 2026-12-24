@@ -432,7 +432,7 @@ jobs:
           # Keep the matching app-local MSVC CRT in place: the package must be
           # tested in the same dependency layout that will be shipped.
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          $marker = Join-Path $env:TEMP "HumanPro-frontend-ready-$($process.Id).txt"
+          $marker = Join-Path $bundle "HumanPro-frontend-ready-$($process.Id).txt"
           $deadline = (Get-Date).AddSeconds(25)
           do {
             Start-Sleep -Seconds 1
