@@ -198,7 +198,7 @@ The cache must distinguish at least: source identity, geometry hash, live-retouc
 
 ### LiteRT crate/API verification update (2026-12-24)
 
-The official Google source tree now exposes the Rust package at `litert/rust/` (the package is `google-ai-edge-litert`, library name `litert`), version `0.2.2`. The current source was checked directly rather than inferring the API from a third-party wrapper:
+The official Google LiteRT `v2.5.0` source tree exposes the Rust package at `litert/rust/` (package `google-ai-edge-litert`, library `litert`), version `0.2.1` (not `0.2.2`). The exact tagged `Cargo.toml`, `src/lib.rs`, `src/model.rs`, and `src/compiled_model.rs` were inspected. Do not pin `0.2.2` based on the earlier main-branch observation; use the released/tagged `0.2.1` API until a corresponding release tag is verified:
 
 - The high-level route is `LiteRTModelExecutor::from_file(...)` followed by `signature_runner(SignatureIndex::DEFAULT)`, `set_input(...)`, `run()`, and `get_output(...)`. The runner retains reusable input/output buffers; the API also provides typed output locks. This is a better adapter boundary for two persistent ABPN sessions than allocating low-level tensor buffers for every face.
 - The API also exposes lower-level `Environment`, `Model`, `CompiledModel`, `Options`, and `TensorBuffer`. Hardware selection is explicit through `Options::create_with_accelerator(LiteRtHwAccelerator::Cpu/Gpu/...)`; requesting GPU is not proof that a supported delegate actually executed the ABPN graph.
