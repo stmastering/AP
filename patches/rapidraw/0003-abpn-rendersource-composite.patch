@@ -183,7 +183,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -348,0 +382,9 @@
+@@ -348,0 +383,9 @@
 +    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
 +        let expected = self.pixels.dimensions();
 +        if !layer.matches(expected) {
