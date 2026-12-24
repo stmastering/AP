@@ -12,7 +12,7 @@ Pinned RapidRAW revision: `2f000f91bd634c4483050b3753e064b8b97a4428`.
 
 The source-stage order is geometry warp, working-size downscale, live retouch, depth effects, frame transform, final downscale.
 
-The ABPN RGB result and scalar face alpha must be aligned to the exact `working_size` coordinate space and composited after live retouch, before depth effects and frame transform. Preserve source alpha. The face alpha is a separate scalar channel. When passed through the existing followed-mask route, read the red channel of the RGBA result, not its alpha channel.
+The ABPN RGB result and face alpha must be aligned to the same source coordinate space and composited after live retouch, before depth effects and frame transform. The current host patch stores straight (non-premultiplied) RGB in the RGBA16 layer and face alpha in its A component; the shader must multiply the layer RGB by that alpha when blending. Preserve source alpha. If alpha is instead passed through the existing followed-mask route, read the red channel of that RGBA result, not its alpha channel.
 
 ## Verified colour-space facts
 
@@ -62,10 +62,9 @@ The source encoder has a single confirmed insertion point immediately after `Liv
 
 The initial seam description above is valid, with one important upload constraint: `ComputeEncoder::map` is a byte upload, not a numeric format converter. It forwards the supplied byte slice to `create_texture_with_data` using the requested texture format. Therefore the CPU-owned immutable layer must use explicit GPU-compatible packing:
 
-- Pack working RGB as four half-float components per pixel (RGBA16Float / RapidRAW `IMAGE_FORMAT`), with a defined alpha component; do not pass tightly packed three-channel `f32` data to an RGBA16Float texture.
-- Pack face alpha as one `f32` per pixel into an R32Float texture.
+- Pack straight (non-premultiplied) working RGB and face alpha as four half-float components per pixel (RGBA16Float / RapidRAW `IMAGE_FORMAT`), with RGB in the first three components and alpha in the fourth; do not pass tightly packed three-channel `f32` data to an RGBA16Float texture.
 - Check exact pixel count, dimensions, finite values, and the layer revision before upload. Reject mismatched dimensions rather than silently stretching in the composite pass.
-- The composite compute pass samples the current source, uploaded RGBA16Float layer, and R32Float alpha; writes to a fresh `IMAGE_FORMAT` stage texture; blends RGB as `mix(source.rgb, layer.rgb, clamp(alpha, 0, 1))`; and copies source alpha unchanged.
+- The composite compute pass samples the current source and uploaded RGBA16Float layer; writes to a fresh `IMAGE_FORMAT` stage texture; blends RGB as `mix(source.rgb, layer.rgb, clamp(layer.a, 0, 1))`; and copies source alpha unchanged.
 
 The pinned compute framework requires registering a new `Group` in the enum, `Group::ALL`, and `Group::source()` shader-entry list before `ComputeEncoder::run` can dispatch a new entry point. Its common bind-group layout provides sampled inputs at bindings 0–5, uniform parameters at 7, and RGBA16Float output at binding 9 (via `Out::F16`). A dedicated shader entry and group are therefore required; merely calling `map` and `run` with an unregistered group is not sufficient. The output must be a separate texture to avoid read/write aliasing.
 
