@@ -224,3 +224,20 @@ The upstream Hugging Face model card for `ellyxeo/skin-retouch-gpu` now confirms
 Source: [upstream model card and artifact metadata](https://huggingface.co/ellyxeo/skin-retouch-gpu?library=litert).
 
 Important remaining ABI gap: the model card establishes tensor ranks, dimensions, data format and element type, but does not publish concrete TFLite tensor names or confirm that both flatbuffers contain a default SignatureDef. AP's Python reference accesses tensors by interpreter tensor index and validates the dimensions/dtype at runtime. Before selecting the Rust `SignatureRunner` route, inspect the actual downloaded flatbuffers for SignatureDefs and exact input/output tensor names; if absent, use a supported low-level LiteRT model/tensor API rather than assuming a signature exists. Then test the exact pinned files with the exact Rust crate/runtime build. No tensor-name or native Rust inference claim is accepted based on the model card alone.
+
+
+
+### Exact face-crop seam verified in pinned RapidRAW source (2026-12-24)
+
+The pinned `src-tauri/src/masks/face.rs` confirms that `face_region(&DetectedFace, width, height)` already computes the bounded, rotated per-face crop rectangle from the cached face center, angle, size and crop margins. `face_parts_mask` uses that same rectangle to build the face-part mask. These values are currently private implementation details; `DetectedFace` exposes neither the geometry nor its segmentation arrays.
+
+The minimal host API should therefore live beside `compose_face_mask` and operate on the existing `FaceAnalysis`:
+
+- Return the full-resolution `FaceSkin` alpha using the existing face analysis and mask composition logic.
+- Return one bounded crop rectangle per detected face by calling the existing `face_region`; do not expose landmarks, internal segmentation grids, or `DetectedFace` fields.
+- Include the analysis `path_hash` and source dimensions in the result so callers can reject stale or mismatched crops.
+- Validate non-empty, in-bounds rectangles and preserve face ordering. ABPN must still apply its own square crop/preprocessing geometry inside each returned bound; the broad rectangle is not itself the model crop.
+
+The existing `generate_face_mask` path already has the right cached `Arc<FaceAnalysis>` in scope. A small internal helper there can return this bridge result without adding another detector, another segmentation pass, or another global cache. The API should be added as a narrow host patch against the pinned submodule; until that patch is actually applied and compiled, this remains a source-verified implementation contract, not a delivered runtime feature.
+
+The render-side seam is also now source-confirmed: `RenderSource::encode` is private and owns the ordered GPU source stages; `LiveRetouch::encode` is called inside it, while `RenderSource::follow` derives the matching following map. An ABPN layer cannot be attached from the existing public Tauri face-mask command alone. It must be added to the host's source-stage data contract and composited within this renderer path, with the face alpha transformed through the existing follow mapping. This is a coordinated host-source change, not a standalone AP Cargo dependency.
