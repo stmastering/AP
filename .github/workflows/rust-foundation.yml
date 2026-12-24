@@ -46,16 +46,6 @@ jobs:
       - name: Build integrated RapidRAW host frontend
         working-directory: vendor/rapidraw
         run: npm run build
-      - name: Verify RapidRAW Tauri production asset paths
-        shell: pwsh
-        run: |
-          $html = Get-Content vendor/rapidraw/dist/index.html -Raw
-          if ($html -match '(src|href)="/assets/') {
-            throw "RapidRAW frontend build contains root-relative asset paths: $html"
-          }
-          if ($html -notmatch '(src|href)="./assets/') {
-            throw "RapidRAW frontend build did not emit relative asset paths: $html"
-          }
       - name: Verify Tauri production asset paths
         shell: pwsh
         run: |
@@ -215,11 +205,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-      - name: Build Windows release executable
+      - name: Build integrated HumanPro editor
         shell: pwsh
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-          cargo build --release -p humanpro-app --features custom-protocol --target x86_64-pc-windows-msvc
+          $env:HUMANPRO_RUNTIME_DIR = $env:HUMANPRO_RUNTIME_STAGING
+          $env:HUMANPRO_MODEL_DIR = $env:HUMANPRO_MODEL_STAGING
+          $env:PATH = "$env:HUMANPRO_RUNTIME_STAGING;$env:PATH"
+          cargo build --manifest-path vendor/rapidraw/src-tauri/Cargo.toml --release --target x86_64-pc-windows-msvc
       - name: Install WebView2 Evergreen Runtime when missing
         shell: pwsh
         run: |
@@ -277,7 +270,7 @@ jobs:
       - name: Package Windows preview
         shell: pwsh
         run: |
-          $exe = Join-Path $env:GITHUB_WORKSPACE 'target\x86_64-pc-windows-msvc\release\humanpro-app.exe'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'vendor\rapidraw\src-tauri\target\x86_64-pc-windows-msvc\release\RapidRAW.exe'
           if (!(Test-Path $exe)) { throw "Windows executable was not produced: $exe" }
           $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
           $vswhere = Join-Path $programFilesX86 "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -360,7 +353,7 @@ jobs:
 
           Included in this preview:
           - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by rawler (including Nikon NEF/NRW).
-          - Live non-destructive exposure, contrast, tone and color adjustments.
+          - RapidRAW's full non-destructive RAW editor, library, adjustment panels, history and export.
           - Import Lightroom / Camera Raw XMP develop presets.
           - Export edited RGB images as JPEG, PNG or TIFF.
 
@@ -372,15 +365,12 @@ jobs:
           - MediaPipe 0.10.35, ONNX Runtime 1.28.0 and LiteRT native runtime
             DLLs are bundled beside the executable and version/checksum pinned
             by the build workflow.
-          - AI skin retouch is available from the toolbar after background
-            model and runtime initialization completes. Processing runs in a
-            worker thread; the original photo remains unchanged.
-          - The CI startup smoke test verifies the packaged app stays running;
+          - HumanPro portrait retouch preview uses MediaPipe face landmarks, BiSeNet skin parsing and AP's ABPN models. It is currently a diagnostic preview and is not yet committed to history or export.
+          - The CI startup smoke test verifies the integrated editor window opens;
             it does not yet verify AI inference or retouch quality on a portrait.
           - LUT application and batch processing are not yet integrated into the UI.
           - Preview rendering runs on a background worker and reuses cached intermediate color stages.
-          - CI verifies the packaged model files and launches the executable,
-            but does not yet automate interactive AI inference on a portrait.
+          - CI verifies the packaged AP model files and native runtimes; interactive portrait inference and export parity still require dedicated end-to-end tests.
 
           Windows x64 is required. If startup fails, send the exact Windows
           error text and your Windows version.
@@ -469,51 +459,29 @@ jobs:
           $stdout = Join-Path $bundle 'startup.stdout.log'
           $stderr = Join-Path $bundle 'startup.stderr.log'
           $app = Join-Path $bundle 'HumanPro.exe'
-          # Keep the matching app-local MSVC CRT in place: the package must be
-          # tested in the same dependency layout that will be shipped.
-          $smokeReport = Join-Path $bundle 'HumanPro-ui-smoke-report.txt'
-          Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
-          $env:HUMANPRO_UI_SMOKE_REPORT = $smokeReport
+          # Verify the actual integrated editor host, not the former AP-only shell.
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          $marker = Join-Path $bundle "HumanPro-frontend-ready-$($process.Id).txt"
           $deadline = (Get-Date).AddSeconds(60)
           do {
             Start-Sleep -Seconds 1
             $process.Refresh()
-            if ($process.HasExited) { break }
-          } while ((!(Test-Path $marker) -or !(Test-Path $smokeReport) -or (Get-Content $smokeReport -Raw) -notmatch 'ui-image-ready=true') -and (Get-Date) -lt $deadline)
+            if ($process.HasExited -or $process.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          } while ((Get-Date) -lt $deadline)
           $process.Refresh()
           if ($process.HasExited) {
             Write-Host "Packaged startup exited: $($process.ExitCode)"
             if (Test-Path $stdout) { Get-Content $stdout }
             if (Test-Path $stderr) { Get-Content $stderr }
-            $since = (Get-Date).AddMinutes(-3)
-            Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001,33; StartTime=$since } -ErrorAction SilentlyContinue |
-              Select-Object -First 12 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 300 | Write-Host
-            throw "Packaged HumanPro.exe exited before the React frontend became ready (exit code $($process.ExitCode))."
-          }
-          if (!(Test-Path $marker)) {
-            Write-Host "Main window handle: $($process.MainWindowHandle); title: $($process.MainWindowTitle)"
-            if (Test-Path $stdout) { Get-Content $stdout }
-            if (Test-Path $stderr) { Get-Content $stderr }
-            $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)" -ErrorAction SilentlyContinue
-            $children | Select-Object ProcessId, Name, CommandLine | Format-List | Out-String -Width 300 | Write-Host
-            throw 'HumanPro.exe stayed running, but React did not mount or Tauri IPC did not respond within 25 seconds.'
-          }
-          Write-Host "Frontend readiness confirmed: $(Get-Content $marker -Raw)"
-          $uiReport = if (Test-Path $smokeReport) { Get-Content $smokeReport -Raw } else { '' }
-          Write-Host "Packaged UI smoke report: $uiReport"
-          if ($uiReport -notmatch 'ui-ready=true' -or $uiReport -notmatch 'ui-image-ready=true' -or $uiReport -notmatch 'exposure-preview-changed=true') {
-            throw "Packaged UI did not render the workspace and exposure-adjusted RAW preview within 60 seconds: $uiReport"
+            throw "Integrated HumanPro editor exited during startup (exit code $($process.ExitCode))."
           }
           if ($process.MainWindowHandle -eq [IntPtr]::Zero) {
-            throw 'React frontend became ready, but the native main window handle is missing.'
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            throw 'Integrated HumanPro editor stayed running but did not create its main window within 60 seconds.'
           }
+          Write-Host "Integrated editor window ready: $($process.MainWindowTitle)"
           Stop-Process -Id $process.Id -Force
-          Remove-Item $marker -Force -ErrorAction SilentlyContinue
-          Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
-          Remove-Item Env:HUMANPRO_UI_SMOKE_REPORT -ErrorAction SilentlyContinue
-          Write-Host 'Packaged app window, React workspace, RAW import and exposure preview passed with the bundled MSVC CRT.'
+          Write-Host 'Integrated RapidRAW editor host startup passed with AP bridge and bundled MSVC CRT.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview

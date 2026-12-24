@@ -87,3 +87,9 @@ if (-not $app.Contains($panelRender)) {
 Set-Content -LiteralPath $appPath -Value $app -NoNewline -Encoding utf8
 
 Write-Host 'AP portrait bridge registered: Tauri command + HumanPro panel + shared RapidRAW ONNX environment.'
+
+$tauriConfigPath = Join-Path $rapidrawRoot 'src-tauri/tauri.conf.json'
+$tauriConfig = Get-Content -LiteralPath $tauriConfigPath -Raw
+$tauriConfig = $tauriConfig.Replace('"io.github.CyberTimon.RapidRAW"', '"io.humanpro.desktop"')
+$tauriConfig = $tauriConfig.Replace('"title": "RapidRAW"', '"title": "HumanPro"')
+Set-Content -LiteralPath $tauriConfigPath -Value $tauriConfig -NoNewline -Encoding utf8

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { useEditorStore } from '../../../store/useEditorStore';
 import { Loader2, ScanFace, Sparkles } from 'lucide-react';
 
 type Preview = {
@@ -22,7 +23,7 @@ export default function HumanProPanel() {
     setError(null);
     try {
       const result = await invoke<Preview>('humanpro_retouch_preview', {
-        jsAdjustments: {},
+        jsAdjustments: useEditorStore.getState().adjustments,
         strength: strength / 100,
       });
       setPreview(result);
