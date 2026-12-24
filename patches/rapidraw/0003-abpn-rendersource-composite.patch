@@ -102,7 +102,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
  }
  
 +/// Immutable ABPN result in pre-warp source-pixel coordinates.
-+/// Each texel is four little-endian f16 values: working RGB and face coverage.
++/// Each texel is four little-endian f16 values: premultiplied working RGB and face coverage.
 +#[derive(Clone)]
 +pub struct AbpnLayer {
 +    size: (u32, u32),
