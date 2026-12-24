@@ -12,7 +12,7 @@ Pinned RapidRAW revision: `2f000f91bd634c4483050b3753e064b8b97a4428`.
 
 The source-stage order is geometry warp, working-size downscale, live retouch, depth effects, frame transform, final downscale.
 
-The ABPN RGB result and face alpha must be aligned to the same source coordinate space and composited after live retouch, before depth effects and frame transform. The host patch stores premultiplied working RGB in the RGBA16 layer and face alpha in its A component; the shader adds premultiplied layer RGB directly while attenuating source RGB by one minus alpha. Layer construction rejects non-finite half-floats and alpha values outside [0,1]. Preserve source alpha. If alpha is instead passed through the existing followed-mask route, read the red channel of that RGBA result, not its alpha channel.
+The ABPN RGB result and face alpha must be aligned to the geometry-corrected working coordinate space and composited before live retouch, after geometry warp and working-size downscale. The detailed working-space layer design below supersedes this summary. The host patch stores premultiplied working RGB in the RGBA16 layer and face alpha in its A component; the shader adds premultiplied layer RGB directly while attenuating source RGB by one minus alpha. Layer construction rejects non-finite half-floats and alpha values outside [0,1]. Preserve source alpha. If alpha is instead passed through the existing followed-mask route, read the red channel of that RGBA result, not its alpha channel.
 
 ## Verified colour-space facts
 
