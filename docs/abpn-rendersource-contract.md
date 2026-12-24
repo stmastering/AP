@@ -12,7 +12,7 @@ Pinned RapidRAW revision: `2f000f91bd634c4483050b3753e064b8b97a4428`.
 
 The source-stage order is geometry warp, working-size downscale, live retouch, depth effects, frame transform, final downscale.
 
-The ABPN RGB result and face alpha must be aligned to the same source coordinate space and composited after live retouch, before depth effects and frame transform. The current host patch stores premultiplied RGB in the RGBA16 layer and face alpha in its A component; the shader adds premultiplied layer RGB directly while attenuating source RGB by one minus alpha. Preserve source alpha. If alpha is instead passed through the existing followed-mask route, read the red channel of that RGBA result, not its alpha channel.
+The ABPN RGB result and face alpha must be aligned to the same source coordinate space and composited after live retouch, before depth effects and frame transform. The host patch stores premultiplied working RGB in the RGBA16 layer and face alpha in its A component; the shader adds premultiplied layer RGB directly while attenuating source RGB by one minus alpha. Layer construction rejects non-finite half-floats and alpha values outside [0,1]. Preserve source alpha. If alpha is instead passed through the existing followed-mask route, read the red channel of that RGBA result, not its alpha channel.
 
 ## Verified colour-space facts
 
@@ -74,7 +74,7 @@ The renderer patch must also define how the layer is resampled for preview versu
 
 `patches/rapidraw/0003-abpn-rendersource-composite.patch` is the proposed narrow host-side consumer. Apply it only to the pinned RapidRAW submodule after `0001-face-analysis-retouch-input.patch` and `0002-abpn-sdr-colour-boundary.patch`. It adds an immutable `Arc`-owned `AbpnLayer`, validates RGBA16Float byte count and scalar-alpha length, rejects non-finite alpha and working-size mismatch, propagates the layer through the export size-estimation struct literal, and includes the layer revision/dimensions in `RenderSource::key()` without changing `identity()`.
 
-The current patch uploads one prepacked RGBA16Float premultiplied RGB-plus-alpha layer, then blends after live retouch and before effects. The WGSL stage writes a separate RGBA16Float texture and preserves source alpha. The producer must supply already aligned working-size data; preview/export resampling and the ABPN inference producer are intentionally outside this patch.
+The current patch uploads one prepacked source-space RGBA16Float layer containing premultiplied RGB and alpha, warps and downsamples all four channels together, then blends after live retouch and before effects. The WGSL stage writes a separate RGBA16Float texture and preserves source alpha. The producer must supply already aligned working-size data; preview/export resampling and the ABPN inference producer are intentionally outside this patch.
 
 This artifact has been authored against the pinned source inspection, but has **not** been applied with `git apply --check`, Rust-formatted, compiled, or exercised on a GPU. Its blend equation and host integration therefore remain unverified. Before calling the renderer integration complete, apply it in a disposable submodule worktree, fix any context/API issues, add CPU-side layer validation tests and GPU tests for alpha 0/1/fractional values, cache-key invalidation and identity stability, and run the native Rust test/build workflow. The Python CI run does not validate this patch.
 
