@@ -38,7 +38,7 @@ This is the first seam for connecting the existing PySide6 editor to a future Ru
 
 The integration target is the existing RapidRAW implementation, not a second renderer inspired by it. Reuse its Rust/Tauri/wgpu architecture and algorithms wherever they already exist; do not create parallel OpenCV/Python implementations for capabilities already provided by RapidRAW.
 
-Verified RapidRAW implementation areas (upstream `CyberTimon/RapidRAW`, default branch):
+Verified RapidRAW implementation areas (upstream `CyberTimon/RapidRAW`, source snapshot pinned for this audit: [`2f000f91bd634c4483050b3753e064b8b97a4428`](https://github.com/CyberTimon/RapidRAW/commit/2f000f91bd634c4483050b3753e064b8b97a4428); re-check upstream before syncing):
 
 - `src-tauri/src/render/gpu/processor.rs`: central GPU processor; existing denoise, sharpening, mask and cache paths.
 - `src-tauri/src/render/gpu/pipelines.rs` and `compute.rs`: existing GPU pipeline and compute infrastructure.
@@ -60,7 +60,7 @@ This decision supersedes the earlier wording “RapidRAW-inspired renderer”: t
 
 ## Verified feature reuse map (source inspection)
 
-RapidRAW already includes more portrait/AI infrastructure than the initial audit recorded. Prefer these exact implementations over AP duplicates:
+RapidRAW already includes more portrait/AI infrastructure than the initial audit recorded. This mapping was checked against upstream commit `2f000f91bd634c4483050b3753e064b8b97a4428`; re-check upstream before syncing. Prefer these exact implementations over AP duplicates:
 
 | HumanPro capability | Existing RapidRAW implementation | Integration decision |
 | --- | --- | --- |
