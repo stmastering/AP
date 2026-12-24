@@ -158,13 +158,14 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            (layer.revision, layer.size).hash(&mut hasher);
 +        }
          hasher.finish()
-@@ -428,2 +474,10 @@ impl<'a> RenderSource<'a> {
+@@ -428,2 +474,11 @@ impl<'a> RenderSource<'a> {
      ) -> Result<Slot, String> {
 +        if let Some(layer) = &self.abpn {
-+            if !layer.matches(self.transform.working_size(source.size)) {
++            let expected = self.transform.working_size(source.size);
++            if !layer.matches(expected) {
 +                return Err(format!(
 +                    "ABPN layer size {:?} does not match working size {:?}",
-+                    layer.size, source.size
++                    layer.size, expected
 +                ));
 +            }
 +        }
