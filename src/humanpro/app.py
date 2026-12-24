@@ -43,8 +43,8 @@ from humanpro.batch_grid import (
     collect_image_paths,
     thumbnail_tile_size,
 )
-from humanpro.image_io import decode_image
 from humanpro.edit_recipe import EditRecipe
+from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
