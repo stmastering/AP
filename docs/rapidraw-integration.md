@@ -114,3 +114,25 @@ Before importing code from the separate `feature/rust-ai-ui-integration` branch,
 - Its LiteRT adapter is useful as an experimental implementation reference, but model execution, resource lifetime, exact preprocessing parity, and output parity still need independent validation against the two bundled ABPN assets. A successful compile or tensor-shape check alone is not image parity.
 
 Decision: do not cherry-pick or merge that branch wholesale. Reuse only isolated, audited AP-specific pieces where they meet this branch's architecture: ABPN must be an additive stage fed by RapidRAW's existing face mask/face data and ultimately participate in the same non-destructive render/preview/export lifecycle. The next native milestone is therefore a reviewed host-side integration patch against the pinned `rapidraw/` tree, not another parallel renderer or preview-only panel. The separate branch's current CI run was still in progress when this audit was recorded; it is not treated as validation for this branch.
+
+
+## Existing RapidRAW face-retouch integration seam (2026-12-24)
+
+A second source-level review of the pinned host found that face analysis is already cached and shared by the existing face-mask feature. This changes the preferred bridge design:
+
+- `src-tauri/src/ai/commands.rs::cached_face_analysis` reuses `AiState.face_analysis` keyed by the current AI cache key; on a miss it uses the existing EfficientSAM3 face prompt, MediaPipe landmarks and face segmenter.
+- `generate_face_mask` consumes that cached `FaceAnalysis` and `compose_face_mask` to produce the existing `faceSkin`, `bodySkin`, hair, eyes, lips and teeth masks. `AiState` is held on the application state, so ABPN must not create another detector/segmenter cache.
+- `FaceAnalysis` and `DetectedFace` currently keep landmark geometry and segmentation frames private. The smallest safe host extension is a method in `masks/face.rs` that returns the already-computed face-skin bitmap and per-face crop bounds from the existing analysis. It should not expose internal landmark arrays or re-run detection.
+- The user-facing entry point should extend the existing Face AI mask controls in `src/components/panel/right/MasksPanel.tsx` (which already renders `FacePartsIllustration` and selects `faceSkin`) rather than mount a second global HumanPro panel. The existing `AIPanel.tsx` already contains a generic brush Retouch tool; it is not a substitute for ABPN's neural smoothing/blemish stages.
+- The current face mask is geometry-aware and the editor's masks/retouch edits follow crop, rotation and perspective changes. ABPN output must be represented as a non-destructive edit in that same lifecycle, with preview and export consuming the same operation. A command that returns an isolated PNG/data URL is only a diagnostic preview and is not sufficient.
+
+### Implementation contract for the next host patch
+
+1. Extend the existing cached face-analysis API to return `FaceSkin` alpha and face crop geometry for the exact current geometry/cache key.
+2. Feed that alpha and crop geometry into the AP ABPN engine; preserve the two original TFLite models and AP preprocessing/blending equations. Do not initialize a second MediaPipe or face-segmentation pipeline.
+3. Keep ABPN model inference runtime isolated from RapidRAW's ONNX environment; do not modify or fork RapidRAW's shared ONNX session lifecycle merely to attach a new inference engine.
+4. Store the resulting retouch operation as a backward-compatible non-destructive edit/sidecar item and run it identically in preview and export. Define cache invalidation from source identity, geometry, mask/face-analysis key, model digests and ABPN parameters.
+5. Reuse the existing face-mask UI and translations. Do not add a standalone panel or duplicate adjustment keys unless the host maintainer approves that design.
+6. Validate fixed portrait fixtures against AP's Python reference: face-mask overlap, smoothing and blemish intermediate outputs, final pixel error, edge halos, and identical preview/export output. A successful build or inference smoke test is not a visual parity gate.
+
+This is intentionally a small host extension, not a second portrait editor. The pinned upstream repository's contribution guidance asks larger UI/architecture changes to be discussed with its maintainer before implementation; this integration branch therefore keeps the source mapping and patch contract explicit and does not silently rewrite the upstream submodule.
