@@ -1,0 +1,60 @@
+diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
+index 0000000..0000000 100644
+--- a/src-tauri/src/masks/face.rs
++++ b/src-tauri/src/masks/face.rs
+@@
+ pub struct FaceAnalysis {
+     pub path_hash: String,
+     pub faces: Vec<DetectedFace>,
+     body: Vec<(FaceFrame, Vec<f32>)>,
+ }
++
++/// A bounded face crop in the coordinate space of the analyzed image.
++/// The right and bottom edges are exclusive.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FaceCropRegion {
++    pub face_index: usize,
++    pub x: u32,
++    pub y: u32,
++    pub width: u32,
++    pub height: u32,
++}
++
++/// Inputs for an additive portrait-retouch stage, derived from cached analysis.
++pub struct FaceRetouchInput {
++    pub path_hash: String,
++    pub source_size: (u32, u32),
++    pub face_skin_mask: GrayImage,
++    pub face_regions: Vec<FaceCropRegion>,
++}
++
++/// Compose the existing face-skin mask and crop bounds without re-running
++/// detection, landmarks, or segmentation.
++pub fn compose_face_retouch_input(
++    image: &DynamicImage,
++    analysis: &FaceAnalysis,
++) -> FaceRetouchInput {
++    let source_size = image.dimensions();
++    let face_regions = analysis
++        .faces
++        .iter()
++        .enumerate()
++        .filter_map(|(face_index, face)| {
++            let (x0, y0, x1, y1) = face_region(face, source_size.0, source_size.1);
++            (x1 > x0 && y1 > y0).then_some(FaceCropRegion {
++                face_index,
++                x: x0,
++                y: y0,
++                width: x1 - x0,
++                height: y1 - y0,
++            })
++        })
++        .collect();
++
++    FaceRetouchInput {
++        path_hash: analysis.path_hash.clone(),
++        source_size,
++        face_skin_mask: compose_face_mask(image, analysis, &[FacePart::FaceSkin]),
++        face_regions,
++    }
++}
