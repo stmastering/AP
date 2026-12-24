@@ -174,17 +174,18 @@ This rules out running ABPN on the raw decode or the pre-geometry base_image: th
 Cache identity for this stage must include the same warped-source key plus the ABPN model digests and ABPN strength/settings. It must not be keyed only by file path, because geometry changes alter the analysis pixels and crop coordinates.
 
 
-### Correction: ABPN must respect the live-retouch stage (2026-12-24)
+### ABPN/live-retouch order and coordinate-space correction (2026-12-24)
 
-A deeper trace of `src-tauri/src/retouch/live.rs` changes the earlier placement proposal. `LiveRetouch::encode` applies Clone/Heal/Retouch/Liquify operations in sequence to the working GPU slot. `LiveRetouch::follow` separately maps existing masks through those same operations, and the rendering documentation confirms that AI masks follow retouch edits. Therefore a standalone ABPN overlay inserted before live retouch would be modified by the user's retouch operations, while a face alpha used without `follow` would no longer align with the edited face.
+The pinned call chain establishes two different image spaces:
 
-The host integration must explicitly choose and test one of two semantically valid orders:
+- `RenderSource::pixels` is the prepared base image. Geometry warp and working-size downscale are performed later by `RenderSource::encode` on the GPU.
+- AI face analysis is performed on the full geometry-corrected image from `get_cached_full_warped_image_for_path`. `generate_face_mask` composes its FaceSkin mask in this corrected coordinate space. The face regions and mask returned by patch 0001 therefore align with the corrected analysis image, not with pre-warp `RenderSource::pixels`.
 
-1. **ABPN after live retouch (preferred for user-visible ordering):** make the neural result available as a GPU-sampleable layer and composite it after `LiveRetouch::encode`, using the face-skin alpha transformed with the same live-retouch mapping. This preserves manual retouch as the earlier operation. It still needs a defined inference source: either accept the geometry-corrected pre-live-retouch pixels as ABPN input, or add a carefully bounded readback/recompute path if ABPN must see the post-retouch pixels. Do not silently assume those are equivalent.
-2. **ABPN before live retouch:** only acceptable if product semantics explicitly require later manual retouch to modify the ABPN result, and if the face alpha and ABPN layer are both passed through the exact live-retouch operation. This must be proven against fixtures, not inferred from layer order.
+The selected product semantics are **ABPN before manual live retouch**: run ABPN on the full geometry-corrected analysis image, premultiply its output by the matching FaceSkin alpha, convert the result to RapidRAW working RGB, and resample the packed RGBA layer to the exact `SourceTransform::working_size` used by the current preview or export. Insert the composite after the GPU geometry warp and working-size downscale, immediately before `LiveRetouch::encode`. Manual Clone/Heal/Liquify/Retouch then operate on the combined image and naturally preserve alignment between the AI result and source.
 
-In either case, preview and export must use the same operation order and full-resolution cache identity, with preview sampling/downscaling the cached result. The public rendering pipeline describes geometry, live retouch, depth effects and frame as a combined GPU pass; the exact host insertion point must be verified in the pinned call chain before writing a patch. This supersedes the earlier tentative “before crop/frame and color adjustments” placement: that statement was incomplete because it did not account for the live-retouch stage.
+This avoids the previous incorrect assumption that face analysis and the GPU source layer shared pre-warp coordinates. It also avoids applying the geometry transform twice or separately mapping the ABPN layer through LiveRetouch. Preview and export share the same operation order; they use the same canonical full-resolution ABPN inference result, resampled to their respective working sizes.
 
+The renderer consumer patch has been revised to accept only a working-size layer and composite it before live retouch. It does not create that layer. The native LiteRT inference producer, model download/verification, colour conversion, canonical result cache, and preview/export wiring remain to be implemented. Do not claim the feature is integrated until those pieces and the native build/GPU tests pass.
 
 
 ### RenderSource call-chain and mask-follow verification (2026-12-24)
@@ -267,7 +268,7 @@ git -C rapidraw apply --check ../patches/rapidraw/0001-face-analysis-retouch-inp
 git -C rapidraw apply ../patches/rapidraw/0001-face-analysis-retouch-input.patch
 ```
 
-The patch has been reviewed against the exact pinned source context, but no Rust build or patch-application test has been run in this environment. It does not yet connect ABPN inference or alter the renderer. The next host patch must add a non-destructive ABPN layer to `RenderSource` and composite it after live retouch, while applying the matching followed face alpha; that larger change must wait for the LiteRT model ABI/runtime gate and a native build environment.
+The patch has been reviewed against the exact pinned source context, but no Rust build or patch-application test has been run in this environment. It does not yet connect ABPN inference or alter the renderer. The next host patch must add a non-destructive ABPN layer to `RenderSource`, populated from the geometry-corrected face-analysis source and composited before live retouch; that larger change must wait for the LiteRT model ABI/runtime gate and a native build environment.
 
 
 ### Followed face-alpha implementation detail (2026-12-24)
