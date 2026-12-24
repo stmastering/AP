@@ -171,10 +171,15 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -346,3 +380,12 @@ impl<'a> RenderSource<'a> {
-         }
-     }
- 
+@@ -341,8 +375,17 @@ impl<'a> RenderSource<'a> {
+    pub fn with_retouch(self, patches: &'a [Value], space: &LiveSpace) -> Self {
+        Self {
+            retouch: live_retouch(patches, space),
+            patches,
+            ..self
+        }
+    }
+
 +    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
 +        let expected = self.pixels.dimensions();
 +        if !layer.matches(expected) {
@@ -272,7 +277,19 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
      let (gain_size, gain_camera, gain_inverse) =
 -        model.gain_map.as_ref().map_or(Default::default(), |map| {
 +        (if photometric { model.gain_map.as_ref() } else { None }).map_or(Default::default(), |map| {
-@@ -651,3 +739,19 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
+@@ -655,15 +743,31 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
+ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
+     let params = TransformParams {
+         grid: Grid::new(dst.size).with_src(src.size),
+         ..Default::default()
+     };
+     enc.run(
+         Group::Transform,
+         "tf_downscale",
+         &params,
+         dst.size,
+         &[&src.view],
+         Out::F16(&dst.view),
          Bind::default(),
      );
  }
