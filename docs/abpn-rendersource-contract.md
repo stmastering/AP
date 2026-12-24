@@ -31,6 +31,8 @@ The matrices alone are insufficient; applying them directly to gamma-encoded RGB
 
 ## SDR-only policy (no HDR support)
 
+The applyable first-stage host patch is `patches/rapidraw/0002-abpn-sdr-colour-boundary.patch`. It adds `abpn_working_to_srgb8` and `abpn_srgb8_to_working` using RapidRAW's existing transfer functions and primary matrices, plus focused clipping/neutral-round-trip tests. Apply it after the face-input patch against the pinned revision. This is a colour-boundary helper only: it does not add model inference, a RenderSource layer, or compositing. The patch has been authored but has not yet been applied or compiled against the submodule.
+
 ABPN is an SDR-only feature. Do not add an HDR inference path, HDR model variant, inverse tone-map, or highlight-reconstruction stage.
 
 At the ABPN boundary, convert RapidRAW working RGB to sRGB using the exact order: sRGB-transfer decode, linear Rec.2020-to-sRGB primary matrix, sRGB-transfer encode. Then clamp each encoded channel to [0,1] and quantize to the uint8 RGB domain expected by the existing AP preprocessing. This intentionally clips out-of-sRGB gamut values and values above SDR white; that loss is part of the explicitly SDR-only feature contract, not an HDR-preserving conversion.
