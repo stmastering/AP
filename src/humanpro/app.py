@@ -2169,6 +2169,9 @@ class HumanProWindow(QMainWindow):
         self.temperature_percent.setText(f"{self.temperature_slider.value():+d}")
         self.tint_percent.setText(f"{self.tint_slider.value():+d}")
         self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
+        self.noise_luminance_percent.setText(f"{self.noise_luminance.value()}%")
+        self.noise_color_percent.setText(f"{self.noise_color.value()}%")
+        self.sharpen_percent.setText(f"{self.sharpen_amount.value()}%")
 
     def _paste_settings(self) -> None:
         if self._copied_settings is None:
@@ -2456,6 +2459,9 @@ class HumanProWindow(QMainWindow):
             self.tint_slider.blockSignals(True)
             self.tint_slider.setValue(0)
             self.tint_slider.blockSignals(False)
+            self.face_wb_temperature.blockSignals(True)
+            self.face_wb_temperature.setValue(0)
+            self.face_wb_temperature.blockSignals(False)
             for control in (self.noise_luminance, self.noise_color, self.sharpen_amount):
                 control.blockSignals(True)
                 control.setValue(0)
@@ -2467,6 +2473,7 @@ class HumanProWindow(QMainWindow):
             self.lut_strength_percent.setText("0%")
             self.temperature_percent.setText("+0")
             self.tint_percent.setText("+0")
+            self.face_wb_percent.setText("+0")
             self.preset_combo.blockSignals(True)
             self.preset_combo.setCurrentIndex(0)
             self.preset_combo.blockSignals(False)
