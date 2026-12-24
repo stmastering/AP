@@ -80,7 +80,7 @@ diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
 new file mode 100644
 --- /dev/null
 +++ b/src-tauri/src/shaders/abpn.wgsl
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,13 @@
 +@compute @workgroup_size(8, 8, 1)
 +fn abpn_composite(@builtin(global_invocation_id) id: vec3<u32>) {
 +    if (outside(id)) { return; }
@@ -88,8 +88,9 @@ new file mode 100644
 +    let source = textureLoad(t0, p, 0);
 +    let retouched = textureLoad(t1, p, 0);
 +    let alpha = clamp(retouched.a, 0.0, 1.0);
++    // Layer RGB is premultiplied before geometry warp/downscale to avoid edge halos.
 +    textureStore(out_f16, id.xy, vec4<f32>(
-+        mix(source.rgb, retouched.rgb, alpha),
++        source.rgb * (1.0 - alpha) + retouched.rgb,
 +        source.a
 +    ));
 +}
