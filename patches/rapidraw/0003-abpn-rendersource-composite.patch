@@ -275,7 +275,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_estimate.rs
 --- a/src-tauri/src/export/size_estimate.rs
 +++ b/src-tauri/src/export/size_estimate.rs
-@@ -51,5 +51,6 @@
+@@ -51,4 +51,5 @@
                  patches: source.patches,
                  footage: source.footage,
                  noise_key: source.noise_key,
