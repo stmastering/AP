@@ -1,7 +1,7 @@
 //! SCRFD-10G-KPS ONNX detector. Returns boxes, not synthetic face meshes.
 use crate::{AiError, FaceBox, FaceLandmarks, FaceLandmarker as FaceLandmarkerContract};
 use ndarray::Array4;
-use ort::{session::Session, value::Tensor};
+use ort::{environment::Environment, session::Session, value::Tensor};
 use std::{path::Path, sync::Mutex};
 const INPUT: usize = 640;
 const STRIDES: [usize; 3] = [8, 16, 32];
@@ -10,11 +10,27 @@ const NMS_THRESHOLD: f32 = 0.40;
 const MAX_FACES: usize = 50;
 pub struct ScrfdFaceDetector { session: Mutex<Session> }
 impl ScrfdFaceDetector {
-    /// ONNX Runtime must already be initialized by the BiSeNet adapter.
+    /// Standalone loader for applications where AP owns ONNX Runtime.
     pub fn load(model_path: impl AsRef<Path>) -> Result<Self, AiError> {
-        let session = Session::builder().map_err(|e| AiError::ModelUnavailable(format!("SCRFD session: {e}")))?
-            .with_intra_threads(4).map_err(|e| AiError::ModelUnavailable(format!("SCRFD thread config: {e}")))?
-            .commit_from_file(model_path).map_err(|e| AiError::ModelUnavailable(format!("SCRFD model: {e}")))?;
+        let environment = ort::init()
+            .with_name("HumanPro")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime environment: {e}")))?;
+        Self::load_with_environment(model_path, &environment)
+    }
+
+    /// Use the host application's process-wide ONNX Runtime environment.
+    pub fn load_with_environment(
+        model_path: impl AsRef<Path>,
+        environment: &Environment,
+    ) -> Result<Self, AiError> {
+        let session = Session::builder(environment)
+            .map_err(|e| AiError::ModelUnavailable(format!("SCRFD session: {e}")))?
+            .with_intra_threads(4)
+            .map_err(|e| AiError::ModelUnavailable(format!("SCRFD thread config: {e}")))?
+            .commit_from_file(model_path)
+            .map_err(|e| AiError::ModelUnavailable(format!("SCRFD model: {e}")))?;
         if session.inputs().len() != 1 || session.outputs().len() != 9 {
             return Err(AiError::ModelUnavailable("SCRFD-10G-KPS must expose one input and nine outputs".into()));
         }
