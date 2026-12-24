@@ -81,6 +81,8 @@ jobs:
   litert-rust-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      CARGO_TARGET_DIR: target/litert-rust-smoke
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,7 +102,7 @@ jobs:
       - name: Run both models with native LiteRT CPU runtime
         shell: bash
         run: |
-          runtime_dir="$(find target/release/build -name libLiteRt.so -printf '%h\\n' -quit)"
+          runtime_dir="$(find target/litert-rust-smoke/release/build -name libLiteRt.so -printf '%h\\n' -quit)"
           if [ -z "$runtime_dir" ]; then
             echo "LiteRT shared runtime was not found in Cargo build output" >&2
             exit 1
