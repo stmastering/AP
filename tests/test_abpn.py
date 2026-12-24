@@ -42,6 +42,18 @@ def _engine(smooth=0.8, blemish=0.0):
     )
 
 
+def test_abpn_reports_runtime_tensor_abi_without_assuming_signatures():
+    abi = _engine().model_abi()
+    assert abi["smoothing"]["inputs"] == [{
+        "name": "", "index": 0, "shape": [1, 512, 512, 3], "dtype": "float32",
+    }]
+    assert abi["smoothing"]["outputs"][0]["shape"] == [1, 512, 512, 3]
+    assert abi["blemish"]["inputs"][0]["shape"] == [1, 768, 768, 3]
+    assert abi["blemish"]["outputs"][0]["shape"] == [1, 768, 768, 1]
+    assert abi["smoothing"]["signatures"] is None
+    assert abi["blemish"]["signatures"] is None
+
+
 def test_abpn_preserves_pixels_outside_existing_skin_mask():
     engine = _engine()
     image = np.full((180,180,3), 80, dtype=np.uint8)
