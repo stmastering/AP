@@ -1,0 +1,21 @@
+diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
+--- a/src-tauri/src/render/source.rs
++++ b/src-tauri/src/render/source.rs
+@@ -650,5 +650,5 @@
+         (model.has_lens_correction, WARP_LENS),
+         (model.has_tca, WARP_TCA),
+-        (model.has_vignetting, WARP_VIGNETTE),
++        (photometric && model.has_vignetting, WARP_VIGNETTE),
+         (model.k_distortion.abs() > 1e-5, WARP_DISTORTION),
+-        (model.gain_map.is_some(), WARP_GAIN_MAP),
++        (photometric && model.gain_map.is_some(), WARP_GAIN_MAP),
+@@ -660,6 +660,6 @@
+-    let gains = model.gain_map.as_ref().map(|map| {
++    let gains = if photometric { model.gain_map.as_ref().map(|map| {
+         let texels: Vec<[f32; 4]> = map.gains.iter().map(|&[r, g, b]| [r, g, b, 0.0]).collect();
+         enc.buffer("Lens Gain Map", bytemuck::cast_slice(&texels))
+-    });
++    }) } else { None };
+     let (gain_size, gain_camera, gain_inverse) =
+-        model.gain_map.as_ref().map_or(Default::default(), |map| {
++        (if photometric { model.gain_map.as_ref() } else { None }).map_or(Default::default(), |map| {
