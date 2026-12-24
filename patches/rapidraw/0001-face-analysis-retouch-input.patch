@@ -1,13 +1,8 @@
 diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
 --- a/src-tauri/src/masks/face.rs
 +++ b/src-tauri/src/masks/face.rs
-@@ -138,5 +138,50 @@
- pub struct FaceAnalysis {
-     pub path_hash: String,
-     pub faces: Vec<DetectedFace>,
-     body: Vec<(FaceFrame, Vec<f32>)>,
- }
-+
+@@ -145,1 +145,45 @@
+-fn inside(x: f32, y: f32, width: usize, height: usize) -> bool {
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub struct FaceCropRegion {
 +    pub face_index: usize,
@@ -52,3 +47,4 @@ diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
 +        face_regions,
 +    }
 +}
++fn inside(x: f32, y: f32, width: usize, height: usize) -> bool {
