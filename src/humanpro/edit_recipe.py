@@ -29,7 +29,7 @@ class EditRecipe:
 
     def __post_init__(self) -> None:
         if isinstance(self.version, bool) or not isinstance(self.version, int):
-            raise ValueError("version must be an integer")
+            raise ValueError("version must be an integer")  # noqa: TRY004 - keep recipe validation errors uniform
         if self.version != RECIPE_VERSION:
             raise ValueError(f"Unsupported edit recipe version: {self.version}")
         _bounded_int("retouch_strength", self.retouch_strength, 0, 100)
@@ -44,7 +44,7 @@ class EditRecipe:
         ):
             raise ValueError("lut_id must be a non-empty string or None")
         if not isinstance(self.retouch_enabled, bool):
-            raise ValueError("retouch_enabled must be a boolean")
+            raise ValueError("retouch_enabled must be a boolean")  # noqa: TRY004 - keep recipe validation errors uniform
 
     def to_dict(self) -> dict[str, object]:
         """Return the validated settings as a plain mapping for app persistence."""
@@ -61,7 +61,7 @@ class EditRecipe:
         except (TypeError, json.JSONDecodeError) as exc:
             raise ValueError("Invalid edit recipe JSON") from exc
         if not isinstance(data, dict):
-            raise ValueError("Edit recipe must be a JSON object")
+            raise ValueError("Edit recipe must be a JSON object")  # noqa: TRY004 - malformed payload is a value error
         expected = {
             "version", "retouch_enabled", "retouch_strength", "lut_id",
             "lut_strength", "lut_mode", "temperature", "tint", "face_temperature",
@@ -77,6 +77,6 @@ class EditRecipe:
 
 def _bounded_int(name: str, value: int, minimum: int, maximum: int) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{name} must be an integer")
+        raise ValueError(f"{name} must be an integer")  # noqa: TRY004 - keep recipe validation errors uniform
     if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
