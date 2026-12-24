@@ -117,3 +117,17 @@ Consequently, 0003 as currently authored is **not ready to apply**, even if its 
 The packed-RGBA approach above needs one additional host change. The pinned `tf_warp` shader does preserve the input alpha channel: it samples channel 3 and writes it to the output alpha. However, the existing `tf_downscale` shader explicitly accumulates RGB only and writes alpha as `1.0`. Therefore it would erase a face mask packed in RGBA16Float alpha whenever `working_size != source.size`.
 
 Do not route the packed layer through the existing `downscale` helper unchanged. Add a dedicated RGBA-preserving downscale entry (for example `tf_downscale_rgba`) that area-averages all four channels with the same footprint and weights as `tf_downscale`, register it in the existing Transform compute group, and use it only for the ABPN layer. Alternatively, keep alpha in R32Float and implement corresponding dedicated R32 warp/downscale passes. The packed RGBA16Float route remains the narrower design, but its alpha-preserving downscale must be implemented and tested explicitly. Tests must verify mask values survive geometry warp and downscale, including fractional edge coverage; testing only alpha 0/1 at native resolution is insufficient.
+
+
+## Revised renderer consumer design (supersedes the earlier working-size layer contract)
+
+Patch 0003 has been revised to accept an ABPN layer in the exact pre-warp dimensions of `RenderSource::pixels`, then send that layer through RapidRAW's own spatial pipeline before compositing:
+
+1. Upload the immutable source-space layer as RGBA16Float.
+2. If geometry warp is enabled, run the same `WarpModel`/transform shader used for source pixels. The warp helper now accepts a `photometric` switch: the source path enables vignette and gain-map adjustments; the ABPN layer path disables those photometric changes while retaining lens/distortion/TCA coordinate alignment.
+3. If working-size downscale is needed, use a dedicated `tf_downscale_rgba` entry. The existing `tf_downscale` writes alpha=1 and must not be used for a face-coverage channel.
+4. Composite after live retouch and before effects/frame transform.
+
+The RGBA layer is **premultiplied** before entering the GPU geometry pipeline: RGB stores `retouched_working_rgb * face_alpha`, alpha stores face coverage. Warp and area downscale therefore filter premultiplied colour and coverage together, avoiding colour fringes at soft-mask edges. The composite computes `source.rgb * (1 - alpha) + premultiplied_layer.rgb` and preserves source alpha. The producer must use the exact same alpha that defines the ABPN result, clamp it to [0,1], and premultiply after converting the retouched SDR sRGB result back to RapidRAW working RGB.
+
+This revision addresses the previously identified coordinate mismatch and alpha-loss issue. It remains a proposed patch only: no local application, `git apply --check`, Rust compile, WGSL validation, or GPU test has been performed. Before use, verify the patch against a disposable checkout of the pinned revision and add tests for geometry on/off, photometric warp disabled for the layer, alpha 0/1/fractional, downscale edge coverage, and cache invalidation. The patch also remains only the renderer consumer; it does not yet create the ABPN layer from the AP inference pipeline or establish preview/export parity.
