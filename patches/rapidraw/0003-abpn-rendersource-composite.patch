@@ -1,23 +1,23 @@
 diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
 --- a/src-tauri/src/render/gpu/compute.rs
 +++ b/src-tauri/src/render/gpu/compute.rs
-@@ -74,4 +74,5 @@
+@@ -80,4 +80,5 @@
      Live,
      Denoise,
      Viewpoint,
 +    Abpn,
  }
-@@ -78,2 +79,2 @@
+@@ -85,2 +85,2 @@
  impl Group {
 -    const ALL: [Group; 14] = [
 +    const ALL: [Group; 15] = [
-@@ -92,4 +93,5 @@
+@@ -98,4 +99,5 @@
          Group::Live,
          Group::Denoise,
          Group::Viewpoint,
 +        Group::Abpn,
      ];
-@@ -181,5 +183,9 @@
+@@ -271,5 +273,9 @@
              Group::Viewpoint => (
                  include_str!("../../shaders/viewpoint.wgsl"),
                  &["vp_splat", "vp_resolve"],
@@ -47,7 +47,7 @@ new file mode 100644
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
-@@ -187,10 +187,51 @@
+@@ -257,10 +257,51 @@
  impl SourcePixels<'_> {
      pub fn dimensions(&self) -> (u32, u32) {
          match self {
@@ -99,22 +99,22 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +}
 +
  pub struct RenderSource<'a> {
-@@ -190,3 +232,4 @@
+@@ -274,3 +274,4 @@
      pub footage: bool,
      pub noise_key: u64,
 +    pub abpn: Option<Arc<AbpnLayer>>,
  }
-@@ -209,3 +252,4 @@
+@@ -292,3 +293,4 @@
              footage: false,
              noise_key: 0,
 +            abpn: None,
          }
-@@ -228,3 +272,4 @@
+@@ -310,3 +311,4 @@
              footage: false,
              noise_key: 0,
 +            abpn: None,
          }
-@@ -250,9 +294,18 @@
+@@ -341,9 +341,18 @@
      pub fn with_retouch(self, patches: &'a [Value], space: &LiveSpace) -> Self {
          Self {
              retouch: live_retouch(patches, space),
@@ -133,7 +133,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +    }
 +
      pub fn retouched(self, scale: f32, crop_offset: (f32, f32), is_raw: bool) -> Self {
-@@ -324,5 +376,8 @@
+@@ -413,5 +416,8 @@
          if let Some(retouch) = &self.retouch {
              retouch.key().hash(&mut hasher);
          }
@@ -142,12 +142,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        }
          hasher.finish()
      }
-@@ -335,7 +389,13 @@
-     pub fn render_with_lens_blur(
-         &self,
-         context: &GpuContext,
-         source: &Slot,
-         lens_blur: bool,
+@@ -428,2 +434,8 @@
      ) -> Result<Slot, String> {
 +        if let Some(layer) = &self.abpn {
 +            let expected = self.transform.working_size(source.size);
@@ -156,7 +151,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            }
 +        }
          let output = crate::render::gpu::compute::encode(context, |enc| {
-@@ -369,6 +432,22 @@
+@@ -457,6 +473,22 @@
          if let Some(retouch) = &self.retouch {
              stage(enc, &mut current, working_size, &|enc, src, dst| {
                  retouch.encode(enc, src, dst)
@@ -182,7 +177,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_estimate.rs
 --- a/src-tauri/src/export/size_estimate.rs
 +++ b/src-tauri/src/export/size_estimate.rs
-@@ -35,4 +35,5 @@
+@@ -53,4 +54,5 @@
                  patches: source.patches,
                  footage: source.footage,
                  noise_key: source.noise_key,
