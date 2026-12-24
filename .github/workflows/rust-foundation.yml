@@ -281,6 +281,22 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !($headers -match '8664 machine \(x64\)')) { throw "Executable is not a valid x64 Windows PE" }
           $bundle = Join-Path $env:RUNNER_TEMP 'HumanPro-Windows-preview'
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+
+          # Ship Microsoft's offline Evergreen installer so users do not need
+          # to find or install WebView2 separately. The installer is only run
+          # on the target PC when the runtime is not already present.
+          $webViewInstaller = Join-Path $bundle 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $webViewInstaller
+          if (!(Test-Path $webViewInstaller) -or (Get-Item $webViewInstaller).Length -lt 10000000) {
+            throw 'Microsoft WebView2 Evergreen Standalone Installer download is missing or incomplete.'
+          }
+          $webViewSignature = Get-AuthenticodeSignature -FilePath $webViewInstaller
+          if ($webViewSignature.Status -ne 'Valid' -or $webViewSignature.SignerCertificate.Subject -notmatch 'Microsoft') {
+            throw "WebView2 standalone installer signature validation failed: $($webViewSignature.Status)"
+          }
+          Write-Host "Bundled signed Microsoft WebView2 standalone installer: $((Get-Item $webViewInstaller).Length) bytes"
+
           Copy-Item $exe (Join-Path $bundle 'HumanPro.exe')
           Copy-Item $env:HUMANPRO_MODEL_STAGING (Join-Path $bundle 'models') -Recurse
           # Bundle the CRT shipped with the exact MSVC toolset used by this
@@ -346,10 +362,68 @@ jobs:
             Write-Host "Native loader probe passed: $($dll.Name)"
           }
           @'
+          @echo off
+          setlocal
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Install-HumanPro.ps1"
+          if errorlevel 1 (
+            echo.
+            echo HumanPro setup failed. See the message above.
+            pause
+            exit /b 1
+          )
+          endlocal
+          '@ | Set-Content -Encoding ascii (Join-Path $bundle 'Install-HumanPro.bat')
+          @'
+          $ErrorActionPreference = 'Stop'
+          $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+          $app = Join-Path $root 'HumanPro.exe'
+          $installer = Join-Path $root 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+          $runtimeKeys = @(
+            'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKLM:\\SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKCU:\\Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          )
+          function Get-WebView2Version {
+            foreach ($key in $runtimeKeys) {
+              if (Test-Path $key) {
+                $value = (Get-ItemProperty -Path $key -Name pv -ErrorAction SilentlyContinue).pv
+                $version = [version]'0.0.0.0'
+                if ($value -and [version]::TryParse([string]$value, [ref]$version) -and $version -gt [version]'0.0.0.0') { return $version }
+              }
+            }
+            return $null
+          }
+          if (!(Test-Path $app)) { throw 'HumanPro.exe was not found. Extract the complete ZIP folder before running setup.' }
+          $version = Get-WebView2Version
+          if (!$version) {
+            if (!(Test-Path $installer)) { throw 'The bundled WebView2 installer is missing. Re-download the complete HumanPro package.' }
+            Write-Host 'Installing Microsoft WebView2 Runtime (required once)...'
+            $process = Start-Process -FilePath $installer -ArgumentList @('/silent', '/install') -Wait -PassThru
+            if ($process.ExitCode -notin @(0, 3010)) { throw "WebView2 installation failed (exit code $($process.ExitCode))." }
+            $deadline = (Get-Date).AddMinutes(3)
+            do {
+              Start-Sleep -Seconds 2
+              $version = Get-WebView2Version
+            } while (!$version -and (Get-Date) -lt $deadline)
+            if (!$version) { throw 'WebView2 setup finished but the runtime was not detected. Restart Windows and run setup again.' }
+          }
+          Write-Host "WebView2 Runtime ready: $version"
+          Write-Host 'Starting HumanPro...'
+          Start-Process -FilePath $app -WorkingDirectory $root
+          '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'Install-HumanPro.ps1')
+          @'
           HumanPro Windows preview (x64)
 
-          Start HumanPro.exe. Keep the executable, models folder and runtime DLLs together.
-          No Rust toolchain or separately installed Visual C++ Redistributable is required; the matching x64 MSVC runtime DLLs are bundled beside the executable.
+          First launch: double-click Install-HumanPro.bat. It checks WebView2,
+          installs the bundled Microsoft Evergreen Runtime only if needed,
+          then starts HumanPro. No separate runtime download or manual setup
+          is required. Internet access is not required for WebView2 installation
+          because the Evergreen Standalone Installer is included in this ZIP.
+
+          Keep the complete extracted folder together. HumanPro.exe, models,
+          runtime DLLs and the WebView2 installer must remain in this folder.
+          No Rust toolchain or separately installed Visual C++ Redistributable
+          is required; the matching x64 MSVC runtime DLLs are bundled.
 
           Included in this preview:
           - Open JPEG, PNG, TIFF, BMP and WebP images, plus camera RAW formats supported by rawler (including Nikon NEF/NRW).
@@ -362,7 +436,7 @@ jobs:
           - All four pinned AI model files are included in the models folder
             and SHA-256 verified during the build; first-run model downloads
             are not required.
-          - MediaPipe 0.10.35, ONNX Runtime 1.28.0 and LiteRT native runtime
+          - MediaPipe 0.10.35, ONNX Runtime 1.24.4 and LiteRT native runtime
             DLLs are bundled beside the executable and version/checksum pinned
             by the build workflow.
           - HumanPro portrait retouch preview uses MediaPipe face landmarks, BiSeNet skin parsing and AP's ABPN models. It is currently a diagnostic preview and is not yet committed to history or export.
