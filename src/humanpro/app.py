@@ -362,6 +362,33 @@ class PreviewWorker(QThread):
             if masker is not None:
                 masker.close()
 
+class DetailPreviewWorker(QThread):
+    completed = Signal(int, object, object)
+    failed = Signal(int, str)
+
+    def __init__(
+        self, image: np.ndarray, luminance: int, color: int,
+        sharpen: int, generation: int,
+    ) -> None:
+        super().__init__()
+        self.image = image
+        self.luminance = luminance
+        self.color = color
+        self.sharpen = sharpen
+        self.generation = generation
+
+    def run(self) -> None:
+        try:
+            result = self.image
+            if self.luminance or self.color:
+                result = denoise_image(result, self.luminance, self.color)
+            if self.sharpen:
+                result = sharpen_image(result, self.sharpen)
+            self.completed.emit(self.generation, result, None)
+        except (ValueError, RuntimeError, cv2.error) as exc:
+            self.failed.emit(self.generation, str(exc))
+
+
 class BatchWorker(QThread):
     progress = Signal(int, int, str)
     photo_progress = Signal(str, int, str)
@@ -637,6 +664,11 @@ class HumanProWindow(QMainWindow):
         self._render_face_wb_cache_key: tuple[object, ...] | None = None
         self._render_detail_cache: np.ndarray | None = None
         self._render_detail_cache_key: tuple[object, ...] | None = None
+        self.detail_worker: DetailPreviewWorker | None = None
+        self.detail_worker_key: tuple[object, ...] | None = None
+        self.detail_generation = 0
+        self.pending_detail_request: tuple[np.ndarray, int, int, int, tuple[object, ...]] | None = None
+        self._current_detail_key: tuple[object, ...] | None = None
         self._displayed_image: np.ndarray | None = None
         self._displayed_pixmap: QPixmap | None = None
         self.preview_mask: np.ndarray | None = None
@@ -2295,21 +2327,71 @@ class HumanProWindow(QMainWindow):
             face_key, self.noise_luminance.value(), self.noise_color.value(),
             self.sharpen_amount.value(),
         )
-        if self._render_detail_cache is None or self._render_detail_cache_key != detail_key:
-            detail_result = self._render_face_wb_cache
-            if self.noise_luminance.value() or self.noise_color.value():
-                detail_result = denoise_image(
-                    detail_result, self.noise_luminance.value(), self.noise_color.value()
-                )
-            if self.sharpen_amount.value():
-                detail_result = sharpen_image(detail_result, self.sharpen_amount.value())
-            self._render_detail_cache = detail_result
+        self._current_detail_key = detail_key
+        if self._render_detail_cache is not None and self._render_detail_cache_key == detail_key:
+            self.preview_result = self._render_detail_cache
+        elif not (self.noise_luminance.value() or self.noise_color.value() or self.sharpen_amount.value()):
+            self.detail_generation += 1
+            self.pending_detail_request = None
+            self.preview_result = self._render_face_wb_cache
+            self._render_detail_cache = self.preview_result
             self._render_detail_cache_key = detail_key
-        self.preview_result = self._render_detail_cache
+        else:
+            request = (
+                self._render_face_wb_cache.copy(), self.noise_luminance.value(),
+                self.noise_color.value(), self.sharpen_amount.value(), detail_key,
+            )
+            if self.detail_worker is not None and self.detail_worker.isRunning():
+                if self.detail_worker_key != detail_key:
+                    self.pending_detail_request = request
+            else:
+                self._start_detail_preview(request)
+            # Keep interaction responsive with the last completed stage while
+            # the full detail pass runs off the GUI thread.
+            self.preview_result = self._render_face_wb_cache
         self.preset_combo.setEnabled(True)
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
             self.status.setText("Лицо не обнаружено • LUT работает независимо от ретуши")
+
+    def _start_detail_preview(
+        self, request: tuple[np.ndarray, int, int, int, tuple[object, ...]]
+    ) -> None:
+        image, luminance, color, sharpen, key = request
+        self.detail_generation += 1
+        generation = self.detail_generation
+        worker = DetailPreviewWorker(image, luminance, color, sharpen, generation)
+        self.detail_worker = worker
+        self.detail_worker_key = key
+        worker.completed.connect(self._detail_preview_completed)
+        worker.failed.connect(self._detail_preview_failed)
+        worker.finished.connect(lambda worker=worker: self._detail_preview_finished(worker))
+        worker.start()
+
+    def _detail_preview_completed(
+        self, generation: int, result: np.ndarray, _unused: object
+    ) -> None:
+        if generation != self.detail_generation or self.detail_worker_key != self._current_detail_key:
+            return
+        self._render_detail_cache = result
+        self._render_detail_cache_key = self.detail_worker_key
+        self.preview_result = result
+        if not self.show_original:
+            self._show(result)
+
+    def _detail_preview_failed(self, generation: int, message: str) -> None:
+        if generation == self.detail_generation:
+            self.status.setText(f"Ошибка детализации: {message}")
+
+    def _detail_preview_finished(self, worker: DetailPreviewWorker) -> None:
+        if self.detail_worker is worker:
+            self.detail_worker = None
+            self.detail_worker_key = None
+        worker.deleteLater()
+        pending = self.pending_detail_request
+        self.pending_detail_request = None
+        if pending is not None and pending[4] == self._current_detail_key:
+            self._start_detail_preview(pending)
 
     def _show(self, image: np.ndarray) -> None:
         if image is self._displayed_image and self._displayed_pixmap is not None:
