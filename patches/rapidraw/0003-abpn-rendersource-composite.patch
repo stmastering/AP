@@ -291,7 +291,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            current = Some(output);
 +        }
          if transform.effects {
-@@ -562,5 +650,5 @@
+@@ -568,5 +650,5 @@
          (model.has_lens_correction, WARP_LENS),
          (model.has_tca, WARP_TCA),
 -        (model.has_vignetting, WARP_VIGNETTE),
@@ -299,7 +299,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
          (model.k_distortion.abs() > 1e-5, WARP_DISTORTION),
 -        (model.gain_map.is_some(), WARP_GAIN_MAP),
 +        (photometric && model.gain_map.is_some(), WARP_GAIN_MAP),
-@@ -572,6 +660,6 @@
+@@ -578,6 +660,6 @@
 -    let gains = model.gain_map.as_ref().map(|map| {
 +    let gains = if photometric { model.gain_map.as_ref().map(|map| {
          let texels: Vec<[f32; 4]> = map.gains.iter().map(|&[r, g, b]| [r, g, b, 0.0]).collect();
@@ -309,7 +309,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
      let (gain_size, gain_camera, gain_inverse) =
 -        model.gain_map.as_ref().map_or(Default::default(), |map| {
 +        (if photometric { model.gain_map.as_ref() } else { None }).map_or(Default::default(), |map| {
-@@ -655,15 +743,31 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
+@@ -661,15 +743,31 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
  pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
      let params = TransformParams {
          grid: Grid::new(dst.size).with_src(src.size),
