@@ -57,3 +57,26 @@ Integration rules:
 6. Keep changes isolated to `work/humanpro-rapidraw-integration`; never modify `main` or `Stebel`.
 
 This decision supersedes the earlier wording “RapidRAW-inspired renderer”: the goal is direct reuse/integration of RapidRAW's working implementation, not a reimplementation of its architecture.
+
+## Verified feature reuse map (source inspection)
+
+RapidRAW already includes more portrait/AI infrastructure than the initial audit recorded. Prefer these exact implementations over AP duplicates:
+
+| HumanPro capability | Existing RapidRAW implementation | Integration decision |
+| --- | --- | --- |
+| Face landmarks / face fitting | `masks/face.rs`: `fit_faces`, `analyze_faces`; `ai/models.rs`: `face_landmarks()` | Reuse RapidRAW face analysis; do not run a second MediaPipe detector in the editor. |
+| Face / skin / hair masks | `masks/face.rs`: `compose_face_mask`; `ai/commands.rs`: `generate_face_mask`; `ai/models.rs`: `face_segmenter()` | Reuse RapidRAW's cached analysis and part masks as the ABPN input mask. Validate mask-part semantics against AP before removing AP fallback. |
+| AI subject / foreground / depth masks | `masks/ai.rs`, `ai/processing.rs`, `ai/models.rs` | Reuse native mask generation and mask adjustment flow. |
+| Denoise | `effects/denoise.rs`, `render/gpu/processor.rs::denoised`; optional `ai/bm3d.rs` | Reuse native GPU denoise and existing AI BM3D implementation; do not call AP OpenCV NLM in the final render path. |
+| Local retouch / clone / heal / liquify | `retouch/clone_heal.rs`, `retouch/live.rs`, `retouch/liquify.rs`, `retouch/inpainting.rs`, `retouch/object_removal.rs` | Extend existing retouch tools/state rather than introducing a second retouch canvas or patch format. |
+| Preview, export, cache, color pipeline | `render/gpu/processor.rs`, `render/gpu/output.rs`, `render/preview.rs`, `render/cache_utils.rs`, `render/uniforms.rs`, `render/agx.rs` | Use RapidRAW's renderer and preview/export lifecycle as the only final pixel pipeline. |
+
+### AP-specific functionality that remains genuinely additive
+
+The AP ABPN stage is distinct: `abpn.py` runs two LiteRT/TFLite models (512×512 RGB smoothing map and 768×768 single-channel blemish probability), applies the published smoothing blend equation, then uses a Telea inpaint blend for detected blemishes and blends the result through a face mask. RapidRAW's existing face masks can supply the mask/face regions; its existing clone/heal and inpainting tools are not a drop-in replacement for this neural skin-smoothing model.
+
+The AP model manifest identifies both TFLite assets as Apache-2.0. RapidRAW currently uses ONNX Runtime for its face landmark and segmentation models. Do not silently substitute different weights or rewrite the ABPN network. The next implementation gate is to select a native Rust-compatible LiteRT/TFLite inference route (or a validated model conversion) and prove tensor-shape, output-range and image-parity equivalence against AP fixtures. Only after that gate should the ABPN stage be connected to RapidRAW's face-mask and render pipeline.
+
+### Repository integration constraint
+
+RapidRAW is an application crate, not a clean standalone rendering library: its rendering modules are private to the Tauri binary/library and depend on its own `AppState`, GPU context, caches, and render request types. Adding it as a normal Cargo dependency will not expose `GpuProcessor` or the internal face-mask APIs. Therefore the correct long-term integration is to make the HumanPro product run on RapidRAW's application source tree (a maintained fork/vendor integration), then port AP-only ABPN behavior into RapidRAW's existing AI/retouch/render flow. A thin dependency or a second Python renderer is not a valid substitute.
