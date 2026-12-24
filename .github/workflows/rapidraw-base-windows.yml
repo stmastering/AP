@@ -63,6 +63,10 @@ jobs:
         working-directory: vendor/rapidraw
         run: npm run typecheck
 
+      - name: Apply AP shared ONNX environment bridge
+        shell: pwsh
+        run: ./integration/rapidraw/apply-ap-bridge.ps1
+
       - name: Build RapidRAW Windows application
         working-directory: vendor/rapidraw
         run: npm run tauri -- build --verbose
