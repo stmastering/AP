@@ -37,12 +37,10 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
 diff --git a/src-tauri/src/shaders/transform.wgsl b/src-tauri/src/shaders/transform.wgsl
 --- a/src-tauri/src/shaders/transform.wgsl
 +++ b/src-tauri/src/shaders/transform.wgsl
-@@ -207,4 +207,38 @@ fn tf_downscale(@builtin(global_invocation_id) id: vec3<u32>) {
+@@ -207,4 +207,36 @@ fn tf_downscale(@builtin(global_invocation_id) id: vec3<u32>) {
      textureStore(out_f16, id.xy, vec4<f32>(acc, 1.0));
  }
  
-+// ABPN layers carry face coverage in alpha. The ordinary downscale deliberately
-+// makes source images opaque, so this variant must filter all four channels.
 +@compute @workgroup_size(8, 8, 1)
 +fn tf_downscale_rgba(@builtin(global_invocation_id) id: vec3<u32>) {
 +    if (outside(id)) { return; }
@@ -80,7 +78,7 @@ diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
 new file mode 100644
 --- /dev/null
 +++ b/src-tauri/src/shaders/abpn.wgsl
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,12 @@
 +@compute @workgroup_size(8, 8, 1)
 +fn abpn_composite(@builtin(global_invocation_id) id: vec3<u32>) {
 +    if (outside(id)) { return; }
@@ -88,7 +86,6 @@ new file mode 100644
 +    let source = textureLoad(t0, p, 0);
 +    let retouched = textureLoad(t1, p, 0);
 +    let alpha = clamp(retouched.a, 0.0, 1.0);
-+    // Layer RGB is premultiplied before geometry warp/downscale to avoid edge halos.
 +    textureStore(out_f16, id.xy, vec4<f32>(
 +        source.rgb * (1.0 - alpha) + retouched.rgb,
 +        source.a
@@ -97,12 +94,10 @@ new file mode 100644
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
-@@ -257,4 +257,38 @@ impl SourcePixels<'_> {
+@@ -257,4 +257,35 @@ impl SourcePixels<'_> {
      }
  }
  
-+/// Immutable ABPN result in pre-warp source-pixel coordinates.
-+/// Each texel is four little-endian f16 values: premultiplied working RGB and face coverage.
 +#[derive(Clone)]
 +pub struct AbpnLayer {
 +    size: (u32, u32),
@@ -120,7 +115,6 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        if rgba16.len() != expected {
 +            return Err("ABPN RGBA16 buffer does not match its dimensions".into());
 +        }
-+        // Reject NaN/Inf half-floats. Alpha is clamped in the composite shader.
 +        if rgba16.chunks_exact(2).any(|bytes| {
 +            let value = u16::from_le_bytes([bytes[0], bytes[1]]);
 +            value & 0x7c00 == 0x7c00
