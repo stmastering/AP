@@ -1,0 +1,61 @@
+use std::env;
+use std::error::Error;
+use std::path::Path;
+
+use litert::{
+    LiteRTModelExecutor, LiteRtHwAccelerator, Options, SignatureIndex,
+};
+
+fn run_model(
+    label: &str,
+    path: &Path,
+    input_len: usize,
+    output_len: usize,
+) -> Result<(), Box<dyn Error>> {
+    let options = Options::create_with_accelerator(LiteRtHwAccelerator::Cpu)?;
+    let mut runner = LiteRTModelExecutor::from_file(path, &options)?
+        .signature_runner(SignatureIndex::DEFAULT)?;
+
+    let input = vec![0.25_f32; input_len];
+    runner.set_input("image", &input)?.run()?;
+
+    let mut output = vec![0.0_f32; output_len];
+    runner.get_output("output", &mut output)?;
+
+    if output.iter().any(|value| !value.is_finite()) {
+        return Err(format!("{label}: inference returned NaN or infinity").into());
+    }
+    let min = output.iter().copied().fold(f32::INFINITY, f32::min);
+    let max = output.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    if min < -1.0e-4 || max > 1.0001 {
+        return Err(format!("{label}: output outside expected [0,1] range: [{min},{max}]").into());
+    }
+
+    println!(
+        "{label}: OK; input_elements={input_len}; output_elements={output_len}; output_range=[{min:.6},{max:.6}]"
+    );
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = env::args().skip(1);
+    let smooth = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite>")?;
+    let blemish = args.next().ok_or("usage: ap-litert-rust-smoke <smooth.tflite> <blemish.tflite>")?;
+    if args.next().is_some() {
+        return Err("unexpected extra arguments".into());
+    }
+
+    run_model(
+        "smoothing",
+        Path::new(&smooth),
+        512 * 512 * 3,
+        512 * 512 * 3,
+    )?;
+    run_model(
+        "blemish",
+        Path::new(&blemish),
+        768 * 768 * 3,
+        768 * 768,
+    )?;
+    Ok(())
+}
