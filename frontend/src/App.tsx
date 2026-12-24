@@ -34,16 +34,65 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const reportError = (reason: unknown) => {
+      if (!cancelled) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    };
     void invoke("frontend_ready")
       .then(() => invoke<AppInfo>("app_info"))
-      .then((result) => {
-        if (!cancelled) setInfo(result);
+      .then(async (result) => {
+        if (cancelled) return;
+        setInfo(result);
+
+        // The packaged-app CI sets these variables; regular launches skip this path.
+        const fixturePath = await invoke<string | null>("ui_smoke_fixture_path");
+        if (!fixturePath || cancelled) return;
+        requestAnimationFrame(async () => {
+          try {
+            const shell = document.querySelector<HTMLElement>("#root .app-shell");
+            const inspector = document.querySelector(".inspector-panel");
+            const bounds = shell?.getBoundingClientRect();
+            if (!shell || !inspector || !bounds || bounds.width < 900 || bounds.height < 600) {
+              throw new Error("React workspace or inspector did not render at the expected size");
+            }
+
+            const opened = await invoke<OpenImageResponse>("open_image_path", { path: fixturePath });
+            if (cancelled) return;
+            setImage(opened);
+            const exposureEv = 0.5;
+            const rendered = await invoke<PreviewUpdateResponse>("render_image_preview", {
+              documentId: opened.documentId,
+              exposureEv
+            });
+            const previewChanged = rendered.previewDataUrl !== opened.previewDataUrl;
+            setExposureEv(exposureEv);
+            setImage({ ...opened, previewDataUrl: rendered.previewDataUrl });
+            requestAnimationFrame(async () => {
+              try {
+                const preview = document.querySelector<HTMLImageElement>(".photo-preview");
+                if (!preview) throw new Error("RAW smoke test did not mount the image preview");
+                await preview.decode();
+                await invoke("ui_smoke_image_ready", {
+                  shell: true,
+                  inspector: true,
+                  width: bounds.width,
+                  height: bounds.height,
+                  imageWidth: preview.naturalWidth,
+                  imageHeight: preview.naturalHeight,
+                  exposureEv,
+                  previewChanged
+                });
+              } catch (reason) {
+                reportError(reason);
+              }
+            });
+          } catch (reason) {
+            reportError(reason);
+          }
+        });
       })
-      .catch((reason: unknown) => {
-        if (!cancelled) {
-          setError(`Связь с Rust backend не установлена: ${reason instanceof Error ? reason.message : String(reason)}`);
-        }
-      });
+      .catch(reportError);
     return () => {
       cancelled = true;
     };

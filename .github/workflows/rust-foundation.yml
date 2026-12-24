@@ -442,14 +442,17 @@ jobs:
           $app = Join-Path $bundle 'HumanPro.exe'
           # Keep the matching app-local MSVC CRT in place: the package must be
           # tested in the same dependency layout that will be shipped.
+          $smokeReport = Join-Path $bundle 'HumanPro-ui-smoke-report.txt'
+          Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
+          $env:HUMANPRO_UI_SMOKE_REPORT = $smokeReport
           $process = Start-Process -FilePath $app -WorkingDirectory $bundle -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           $marker = Join-Path $bundle "HumanPro-frontend-ready-$($process.Id).txt"
-          $deadline = (Get-Date).AddSeconds(25)
+          $deadline = (Get-Date).AddSeconds(60)
           do {
             Start-Sleep -Seconds 1
             $process.Refresh()
             if ($process.HasExited) { break }
-          } while (!(Test-Path $marker) -and (Get-Date) -lt $deadline)
+          } while ((!(Test-Path $marker) -or !(Test-Path $smokeReport) -or (Get-Content $smokeReport -Raw) -notmatch 'ui-image-ready=true') -and (Get-Date) -lt $deadline)
           $process.Refresh()
           if ($process.HasExited) {
             Write-Host "Packaged startup exited: $($process.ExitCode)"
@@ -469,12 +472,19 @@ jobs:
             throw 'HumanPro.exe stayed running, but React did not mount or Tauri IPC did not respond within 25 seconds.'
           }
           Write-Host "Frontend readiness confirmed: $(Get-Content $marker -Raw)"
+          $uiReport = if (Test-Path $smokeReport) { Get-Content $smokeReport -Raw } else { '' }
+          Write-Host "Packaged UI smoke report: $uiReport"
+          if ($uiReport -notmatch 'ui-ready=true' -or $uiReport -notmatch 'ui-image-ready=true' -or $uiReport -notmatch 'exposure-preview-changed=true') {
+            throw "Packaged UI did not render the workspace and exposure-adjusted RAW preview within 60 seconds: $uiReport"
+          }
           if ($process.MainWindowHandle -eq [IntPtr]::Zero) {
             throw 'React frontend became ready, but the native main window handle is missing.'
           }
           Stop-Process -Id $process.Id -Force
           Remove-Item $marker -Force -ErrorAction SilentlyContinue
-          Write-Host 'Packaged app window and React frontend start successfully with the bundled MSVC CRT.'
+          Remove-Item $smokeReport -Force -ErrorAction SilentlyContinue
+          Remove-Item Env:HUMANPRO_UI_SMOKE_REPORT -ErrorAction SilentlyContinue
+          Write-Host 'Packaged app window, React workspace, RAW import and exposure preview passed with the bundled MSVC CRT.'
           Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'HumanPro-Windows-preview.zip')
       - name: Upload Windows preview

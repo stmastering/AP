@@ -5,7 +5,7 @@ use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    io::Cursor,
+    io::{Cursor, Write},
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -76,6 +76,49 @@ fn frontend_ready() -> Result<(), String> {
         .join(format!("HumanPro-frontend-ready-{}.txt", std::process::id()));
     std::fs::write(&marker, "React frontend mounted; Tauri IPC is available")
         .map_err(|error| format!("Could not write frontend startup marker: {error}"))
+}
+
+#[tauri::command]
+fn ui_smoke_fixture_path() -> Option<String> {
+    std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")?;
+    let path = PathBuf::from(std::env::var_os("HUMANPRO_RAW_TEST_IMAGE")?);
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn ui_smoke_image_ready(
+    shell: bool,
+    inspector: bool,
+    width: f64,
+    height: f64,
+    image_width: u32,
+    image_height: u32,
+    exposure_ev: f32,
+    preview_changed: bool,
+) -> Result<(), String> {
+    std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")
+        .ok_or_else(|| "UI smoke reporting is disabled".to_string())?;
+    if !shell || !inspector || width < 900.0 || height < 600.0
+        || image_width == 0 || image_height == 0
+        || (exposure_ev - 0.5).abs() > 0.001 || !preview_changed
+    {
+        return Err(format!(
+            "UI smoke validation failed (shell={shell}, inspector={inspector}, window={width}x{height}, image={image_width}x{image_height}, exposure={exposure_ev}, changed={preview_changed})"
+        ));
+    }
+    let report = std::env::var_os("HUMANPRO_UI_SMOKE_REPORT")
+        .ok_or_else(|| "UI smoke report path is missing".to_string())?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(report)
+        .map_err(|error| format!("Could not open UI smoke report: {error}"))?;
+    writeln!(
+        file,
+        "ui-ready=true\nshell=true\ninspector=true\nworkspace={}x{}\nui-image-ready=true\nimage-width={}\nimage-height={}\nexposure-ev={}\nexposure-preview-changed={}",
+        width, height, image_width, image_height, exposure_ev, preview_changed
+    )
+    .map_err(|error| format!("Could not write UI smoke report: {error}"))
 }
 
 #[tauri::command]
@@ -234,6 +277,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             frontend_ready,
             app_info,
+            ui_smoke_fixture_path,
+            ui_smoke_image_ready,
             open_image_path,
             close_image_document,
             render_image_preview
