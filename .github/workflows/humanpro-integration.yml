@@ -99,6 +99,9 @@ jobs:
         run: python3 scripts/download_abpn_smoke_models.py artifacts/abpn-models
       - name: Build native LiteRT Rust smoke runner
         run: cargo build --release --manifest-path integration/litert-rust-smoke/Cargo.toml
+      - name: Install Python LiteRT parity reference
+        run: |
+          python3 -m pip install --user --break-system-packages "ai-edge-litert>=2.4.1,<3" numpy
       - name: Run both models with native LiteRT CPU runtime
         shell: bash
         run: |
@@ -110,4 +113,7 @@ jobs:
           LD_LIBRARY_PATH="$runtime_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
             cargo run --release --manifest-path integration/litert-rust-smoke/Cargo.toml -- \
               artifacts/abpn-models/skin-smooth-512-gpu.tflite \
-              artifacts/abpn-models/skin-blemish-768-gpu.tflite
+              artifacts/abpn-models/skin-blemish-768-gpu.tflite \
+              artifacts/abpn-rust-output
+      - name: Compare native Rust outputs with Python LiteRT
+        run: python3 scripts/compare_litert_outputs.py artifacts/abpn-models artifacts/abpn-rust-output
