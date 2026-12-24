@@ -185,25 +185,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            abpn: None,
          }
 @@ -348,0 +382,9 @@
-+    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
-+        let expected = self.pixels.dimensions();
-+        if !layer.matches(expected) {
-+            return Err(format!("ABPN layer size {:?} does not match source size {:?}", layer.size, expected));
-+        }
-+        self.abpn = Some(layer);
-+        Ok(self)
-+    }
-+
-(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
-+        let expected = self.pixels.dimensions();
-+        if !layer.matches(expected) {
-+            return Err(format!("ABPN layer size {:?} does not match source size {:?}", layer.size, expected));
-+        }
-+        self.abpn = Some(layer);
-+        Ok(self)
-+    }
-+
-@@ -413,4 +456,7 @@ impl<'a> RenderSource<'a> {
++    pub fn with_abpn_layer@@ -413,4 +456,7 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              retouch.key().hash(&mut hasher);
          }
