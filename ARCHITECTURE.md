@@ -29,10 +29,10 @@
 | RAW decoder | Rawler commit `70760326` | Same Rawler commit | Reuse RapidRAW's decode pipeline |
 | Rust | workspace MSRV 1.89 | MSRV 1.100 | Build the host with current stable Rust |
 | WGPU | 27 | 31 | Use RapidRAW's GPU renderer; do not link AP's GPU crate into the host yet |
-| ONNX Runtime | ort rc.13 / API 27; runtime 1.28.0 | ort rc.15 / API 22; runtime 1.24.4 | Keep AP's runtime in its own directory and initialize it by explicit path |
+| ONNX Runtime | ort rc.15 / API 22; runtime 1.24.4 | ort rc.15 / API 22; runtime 1.24.4 | Share one verified runtime DLL and initialize it once; do not load parallel incompatible ONNX Runtime versions |
 | LiteRT / MediaPipe | AP-specific native runtimes | Not the AP runtime stack | Stage AP DLLs and models as a separate resource bundle |
 
-The two ONNX Runtime versions must not overwrite one another in the Windows package. The AP runtime loader must receive the AP runtime path explicitly; RapidRAW keeps its own runtime and provider DLLs.
+AP and RapidRAW now target the same ONNX Runtime ABI and runtime version. The Windows package must contain one verified `onnxruntime.dll`, shared by both engines; loading two different DLL versions with the same module name in one process is not a safe isolation strategy.
 
 ## Migration phases
 
