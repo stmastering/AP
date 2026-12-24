@@ -241,3 +241,22 @@ The minimal host API should therefore live beside `compose_face_mask` and operat
 The existing `generate_face_mask` path already has the right cached `Arc<FaceAnalysis>` in scope. A small internal helper there can return this bridge result without adding another detector, another segmentation pass, or another global cache. The API should be added as a narrow host patch against the pinned submodule; until that patch is actually applied and compiled, this remains a source-verified implementation contract, not a delivered runtime feature.
 
 The render-side seam is also now source-confirmed: `RenderSource::encode` is private and owns the ordered GPU source stages; `LiveRetouch::encode` is called inside it, while `RenderSource::follow` derives the matching following map. An ABPN layer cannot be attached from the existing public Tauri face-mask command alone. It must be added to the host's source-stage data contract and composited within this renderer path, with the face alpha transformed through the existing follow mapping. This is a coordinated host-source change, not a standalone AP Cargo dependency.
+
+
+
+### Host patch artifact — face-analysis retouch input (2026-12-24)
+
+A minimal source patch is now tracked at `patches/rapidraw/0001-face-analysis-retouch-input.patch`. It adds:
+
+- `FaceCropRegion` with stable face index and exclusive-edge pixel bounds.
+- `FaceRetouchInput` carrying the cached analysis key, source dimensions, existing composed `FaceSkin` alpha and the per-face regions.
+- `compose_face_retouch_input(image, analysis)`, which reuses `face_region` and `compose_face_mask`; it does not call detection, landmarks or segmentation.
+
+This is deliberately a host patch artifact, not a modification to the RapidRAW upstream repository or the AP submodule gitlink. Apply/check it against the pinned source with:
+
+```bash
+git -C rapidraw apply --check ../patches/rapidraw/0001-face-analysis-retouch-input.patch
+git -C rapidraw apply ../patches/rapidraw/0001-face-analysis-retouch-input.patch
+```
+
+The patch has been reviewed against the exact pinned source context, but no Rust build or patch-application test has been run in this environment. It does not yet connect ABPN inference or alter the renderer. The next host patch must add a non-destructive ABPN layer to `RenderSource` and composite it after live retouch, while applying the matching followed face alpha; that larger change must wait for the LiteRT model ABI/runtime gate and a native build environment.
