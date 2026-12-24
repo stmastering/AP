@@ -44,6 +44,7 @@ from humanpro.batch_grid import (
     thumbnail_tile_size,
 )
 from humanpro.edit_recipe import EditRecipe
+from humanpro.effects_engine import denoise_image, sharpen_image
 from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
@@ -324,6 +325,7 @@ class BatchWorker(QThread):
         lut_mode: str = "normal",
         photo_lut_settings: dict[str, tuple[str | None, int, str]] | None = None,
         photo_tone_settings: dict[str, tuple[int, int]] | None = None,
+        photo_detail_settings: dict[str, tuple[int, int, int]] | None = None,
     ) -> None:
         super().__init__()
         self.files = files
@@ -335,6 +337,7 @@ class BatchWorker(QThread):
         self.lut_mode = lut_mode
         self.photo_lut_settings = photo_lut_settings or {}
         self.photo_tone_settings = photo_tone_settings or {}
+        self.photo_detail_settings = photo_detail_settings or {}
         self._cancel_requested = False
 
     def cancel(self) -> None:
@@ -392,6 +395,13 @@ class BatchWorker(QThread):
                         str(source_path.resolve()), (0, 0)
                     )
                     result = apply_white_balance(result, temperature, tint)
+                    noise_luma, noise_color, sharpen = self.photo_detail_settings.get(
+                        str(source_path.resolve()), (0, 0, 0)
+                    )
+                    if noise_luma or noise_color:
+                        result = denoise_image(result, noise_luma, noise_color)
+                    if sharpen:
+                        result = sharpen_image(result, sharpen)
                     destination = self.output_dir / f"{source_path.stem}_AP.jpg"
                     success, encoded_output = cv2.imencode(
                         ".jpg", result, [cv2.IMWRITE_JPEG_QUALITY, 95]
@@ -463,6 +473,9 @@ class ExportWorker(QThread):
         tone_settings: int = 0,
         lut_mode: str = "normal",
         tint_settings: int = 0,
+        noise_luminance: int = 0,
+        noise_color: int = 0,
+        sharpen_amount: int = 0,
     ) -> None:
         super().__init__()
         self.image = image
@@ -473,6 +486,9 @@ class ExportWorker(QThread):
         self.lut_strength = lut_strength
         self.tone_settings = tone_settings
         self.tint_settings = tint_settings
+        self.noise_luminance = noise_luminance
+        self.noise_color = noise_color
+        self.sharpen_amount = sharpen_amount
         self.lut_mode = lut_mode
 
     def run(self) -> None:
@@ -502,6 +518,12 @@ class ExportWorker(QThread):
                 self.progress.emit(90, "Применение LUT")
                 result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
             result = apply_white_balance(result, self.tone_settings, self.tint_settings)
+            if self.noise_luminance or self.noise_color:
+                self.progress.emit(92, "Шумоподавление")
+                result = denoise_image(result, self.noise_luminance, self.noise_color)
+            if self.sharpen_amount:
+                self.progress.emit(94, "Резкость")
+                result = sharpen_image(result, self.sharpen_amount)
             self.progress.emit(95, "Сохранение файла")
             extension = self.destination.suffix.lower() or ".jpg"
             params = [cv2.IMWRITE_JPEG_QUALITY, 95] if extension in (".jpg", ".jpeg") else []
@@ -564,6 +586,8 @@ class HumanProWindow(QMainWindow):
         self._render_wb_cache_key: tuple[object, ...] | None = None
         self._render_face_wb_cache: np.ndarray | None = None
         self._render_face_wb_cache_key: tuple[object, ...] | None = None
+        self._render_detail_cache: np.ndarray | None = None
+        self._render_detail_cache_key: tuple[object, ...] | None = None
         self._displayed_image: np.ndarray | None = None
         self._displayed_pixmap: QPixmap | None = None
         self.preview_mask: np.ndarray | None = None
@@ -682,6 +706,23 @@ class HumanProWindow(QMainWindow):
         self.face_wb_temperature.valueChanged.connect(self._face_white_balance_changed)
         self.face_wb_temperature.valueChanged.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
         self.face_wb_temperature.sliderMoved.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
+        self.noise_luminance = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.noise_luminance.setRange(0, 100)
+        self.noise_color = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.noise_color.setRange(0, 100)
+        self.sharpen_amount = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.sharpen_amount.setRange(0, 100)
+        self.noise_luminance_percent = QLabel("0%")
+        self.noise_color_percent = QLabel("0%")
+        self.sharpen_percent = QLabel("0%")
+        for control in (self.noise_luminance, self.noise_color, self.sharpen_amount):
+            control.setTracking(True)
+            control.valueChanged.connect(self._detail_changed)
+            control.sliderMoved.connect(self._schedule_render)
+            control.sliderReleased.connect(self._save_current_photo_settings)
+        self.noise_luminance.valueChanged.connect(lambda value: self.noise_luminance_percent.setText(f"{value}%"))
+        self.noise_color.valueChanged.connect(lambda value: self.noise_color_percent.setText(f"{value}%"))
+        self.sharpen_amount.valueChanged.connect(lambda value: self.sharpen_percent.setText(f"{value}%"))
         self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=65)
         self.strength.setRange(0, 100)
         self.strength.setValue(65)
@@ -827,6 +868,18 @@ class HumanProWindow(QMainWindow):
         strength_row.addWidget(self.strength, 1)
         strength_row.addWidget(self.strength_percent)
         retouch_layout.addLayout(strength_row)
+        detail_group = QGroupBox("Детализация")
+        detail_layout = QVBoxLayout(detail_group)
+        for title, control, value_label in (
+            ("Шумоподавление • яркость", self.noise_luminance, self.noise_luminance_percent),
+            ("Шумоподавление • цвет", self.noise_color, self.noise_color_percent),
+            ("Резкость", self.sharpen_amount, self.sharpen_percent),
+        ):
+            detail_layout.addWidget(QLabel(title))
+            line = QHBoxLayout()
+            line.addWidget(control, 1)
+            line.addWidget(value_label)
+            detail_layout.addLayout(line)
         color_group = QGroupBox("Цвет")
         color_layout = QVBoxLayout(color_group)
         color_layout.addWidget(QLabel("Цветовой LUT"))
@@ -877,6 +930,7 @@ class HumanProWindow(QMainWindow):
         edit_layout.addLayout(compare_row)
         edit_layout.addSpacing(8)
         edit_layout.addWidget(color_group)
+        edit_layout.addWidget(detail_group)
         edit_layout.addStretch(1)
 
         # The splitter gives the preview and editing controls independent,
@@ -1459,6 +1513,8 @@ class HumanProWindow(QMainWindow):
         self._render_wb_cache_key = None
         self._render_face_wb_cache = None
         self._render_face_wb_cache_key = None
+        self._render_detail_cache = None
+        self._render_detail_cache_key = None
         self.preview_smooth = None
         self.preview_ai = None
         self.preview.processed_border = False
@@ -1496,8 +1552,19 @@ class HumanProWindow(QMainWindow):
         self.face_wb_temperature.blockSignals(True)
         self.face_wb_temperature.setValue(int(photo_settings.get("face_temperature", 0)))
         self.face_wb_temperature.blockSignals(False)
+        for control, key in (
+            (self.noise_luminance, "noise_luminance"),
+            (self.noise_color, "noise_color"),
+            (self.sharpen_amount, "sharpen_amount"),
+        ):
+            control.blockSignals(True)
+            control.setValue(int(photo_settings.get(key, 0)))
+            control.blockSignals(False)
         self.face_wb_temperature.setEnabled(True)
         self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
+        self.noise_luminance_percent.setText(f"{self.noise_luminance.value()}%")
+        self.noise_color_percent.setText(f"{self.noise_color.value()}%")
+        self.sharpen_percent.setText(f"{self.sharpen_amount.value()}%")
         self._last_saved_settings = self._settings_from_controls()
         self.ai_requested = False
         self.ai_toggle.setProperty("applied", False)
@@ -1702,6 +1769,7 @@ class HumanProWindow(QMainWindow):
         self._set_busy(True)
         photo_lut_settings = {}
         photo_tone_settings = {}
+        photo_detail_settings = {}
         batch_photo_strengths = dict(self.photo_strengths)
         batch_ai_enabled_paths = set(self.ai_enabled_paths) | (ai_for_files or set())
         for path in selected_files:
@@ -1717,6 +1785,10 @@ class HumanProWindow(QMainWindow):
             photo_tone_settings[str(path.resolve())] = (
                 int(saved.get("temperature", 0)), int(saved.get("tint", 0))
             )
+            photo_detail_settings[str(path.resolve())] = (
+                int(saved.get("noise_luminance", 0)), int(saved.get("noise_color", 0)),
+                int(saved.get("sharpen_amount", 0)),
+            )
             batch_photo_strengths.setdefault(
                 str(path.resolve()), int(saved.get("retouch_strength", 65))
             )
@@ -1724,7 +1796,7 @@ class HumanProWindow(QMainWindow):
             selected_files, self.output_dir, batch_photo_strengths,
             batch_ai_enabled_paths, self.preset_combo.currentData(),
             self.lut_strength.value(), self.lut_mode_combo.currentData() or "normal",
-            photo_lut_settings, photo_tone_settings,
+            photo_lut_settings, photo_tone_settings, photo_detail_settings,
         )
         self.export_progress.setRange(0, 1000)
         self.export_progress.setValue(0)
@@ -1954,6 +2026,9 @@ class HumanProWindow(QMainWindow):
             temperature=self.temperature_slider.value(),
             tint=self.tint_slider.value(),
             face_temperature=self.face_wb_temperature.value(),
+            noise_luminance=self.noise_luminance.value(),
+            noise_color=self.noise_color.value(),
+            sharpen_amount=self.sharpen_amount.value(),
         )
         return recipe.to_dict()
 
@@ -1995,6 +2070,9 @@ class HumanProWindow(QMainWindow):
             (self.temperature_slider, "temperature", 0),
             (self.tint_slider, "tint", 0),
             (self.face_wb_temperature, "face_temperature", 0),
+            (self.noise_luminance, "noise_luminance", 0),
+            (self.noise_color, "noise_color", 0),
+            (self.sharpen_amount, "sharpen_amount", 0),
         ):
             widget.blockSignals(True)
             widget.setValue(int(saved.get(key, default)))
@@ -2057,6 +2135,11 @@ class HumanProWindow(QMainWindow):
 
     def _lut_strength_changed(self, value: int) -> None:
         if not self.lut_strength.isSliderDown():
+            self._save_current_photo_settings()
+        self._schedule_render()
+
+    def _detail_changed(self, *_: object) -> None:
+        if not any(control.isSliderDown() for control in (self.noise_luminance, self.noise_color, self.sharpen_amount)):
             self._save_current_photo_settings()
         self._schedule_render()
 
@@ -2159,7 +2242,21 @@ class HumanProWindow(QMainWindow):
                 self._render_face_wb_cache = self._render_wb_cache
             self._render_face_wb_cache_key = face_key
 
-        self.preview_result = self._render_face_wb_cache
+        detail_key = (
+            face_key, self.noise_luminance.value(), self.noise_color.value(),
+            self.sharpen_amount.value(),
+        )
+        if self._render_detail_cache is None or self._render_detail_cache_key != detail_key:
+            detail_result = self._render_face_wb_cache
+            if self.noise_luminance.value() or self.noise_color.value():
+                detail_result = denoise_image(
+                    detail_result, self.noise_luminance.value(), self.noise_color.value()
+                )
+            if self.sharpen_amount.value():
+                detail_result = sharpen_image(detail_result, self.sharpen_amount.value())
+            self._render_detail_cache = detail_result
+            self._render_detail_cache_key = detail_key
+        self.preview_result = self._render_detail_cache
         self.preset_combo.setEnabled(True)
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
@@ -2290,6 +2387,9 @@ class HumanProWindow(QMainWindow):
             self.temperature_slider.value(),
             self.lut_mode_combo.currentData() or "normal",
             self.tint_slider.value(),
+            self.noise_luminance.value(),
+            self.noise_color.value(),
+            self.sharpen_amount.value(),
         )
         self.export_progress.setValue(0)
         self.export_progress.setFormat("%p% • подготовка")
