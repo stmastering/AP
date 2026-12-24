@@ -12,9 +12,28 @@ Pinned RapidRAW revision: `2f000f91bd634c4483050b3753e064b8b97a4428`.
 
 The source-stage order is geometry warp, working-size downscale, live retouch, depth effects, frame transform, final downscale.
 
-The ABPN RGB result and scalar face alpha must be aligned to the exact `working_size` coordinate space and composited after live retouch, before depth effects and frame transform. Preserve source alpha. Resolve conversion from AP model sRGB output into RapidRAW's working colour space explicitly before writing the blend shader.
+The ABPN RGB result and scalar face alpha must be aligned to the exact `working_size` coordinate space and composited after live retouch, before depth effects and frame transform. Preserve source alpha. The face alpha is a separate scalar channel. When passed through the existing followed-mask route, read the red channel of the RGBA result, not its alpha channel.
 
-The face alpha is a separate scalar channel. When passed through the existing followed-mask route, read the red channel of the RGBA result, not its alpha channel.
+## Verified colour-space facts
+
+In `render/color_space.rs`, RapidRAW declares `WORKING = REC2020` and builds its working ICC profile as **Rec.2020 primaries with an sRGB transfer curve**. Thus working texture RGB is not linear-light RGB, and it is not sRGB primaries. The colour module exposes the relevant linear-primary matrices as `working_to_srgb()` and `srgb_to_working()`, as well as sRGB transfer encode/decode functions.
+
+The AP ABPN implementation accepts 8-bit BGR, converts it to RGB, normalizes to [0,1], and feeds NHWC float32 tensors. Its smoothing equation and final masked blend operate on these gamma-encoded 8-bit-domain values. The current model path is therefore an SDR sRGB-domain operation, not a scene-linear Rec.2020 operation.
+
+For an in-range SDR working pixel, the colour-primary conversion required at the ABPN boundary is:
+
+1. Decode the working RGB values with the sRGB transfer curve to linear-light values.
+2. Apply the linear matrix `WORKING_TO_SRGB` to obtain linear sRGB.
+3. Encode with the sRGB transfer curve before quantization and model input.
+4. For the ABPN result, decode sRGB to linear-light, apply `SRGB_TO_WORKING`, then encode with the working profile's sRGB transfer curve before compositing in RapidRAW's working texture.
+
+The matrices alone are insufficient; applying them directly to gamma-encoded RGB is incorrect. The conversion must use the exact RapidRAW helpers/conventions, including their extended-range handling where applicable.
+
+## Unresolved SDR/HDR boundary
+
+The AP implementation consumes and emits uint8 RGB, clips intermediate results to [0,1], and cannot represent negative values or highlights above SDR white. RapidRAW's working pipeline can carry extended-range values and has separate HDR/output transforms. A direct replacement or blend of the model's SDR output into an HDR working pixel would silently clip or alter highlight energy.
+
+Before implementation, define and test the HDR policy: whether ABPN is restricted to an explicitly SDR-bounded source, or whether the renderer derives an SDR model input and applies the ABPN correction as a controlled delta to the original extended-range working pixel. Do not silently clamp the source or claim HDR-preserving behaviour. The latter policy requires validation against the existing AP equation and preview/export parity.
 
 ## Cache split
 
@@ -24,4 +43,4 @@ The followed alpha additionally depends on live-retouch key/space. Preview and e
 
 ## Implementation gate
 
-Before a renderer patch, resolve the colour-space conversion against RapidRAW's actual shader conventions, specify layer ownership/lifetime across preview and export, and test no-retouch, clone/heal/liquify, crop/rotation, multiple faces, and preview/export parity. No composite code or runtime claim is made by this contract.
+Before a renderer patch, resolve the SDR/HDR policy, specify layer ownership/lifetime across preview and export, and test no-retouch, clone/heal/liquify, crop/rotation, multiple faces, and preview/export parity. No composite code or runtime claim is made by this contract.
