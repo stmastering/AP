@@ -9,6 +9,9 @@ license.workspace = true
 name = "humanpro_desktop"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = "2.13.0"
 tauri-plugin-dialog = "2.9.0"

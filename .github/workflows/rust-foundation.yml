@@ -30,6 +30,17 @@ jobs:
       - name: Build React frontend
         working-directory: frontend
         run: npm run build
+      - name: Verify Tauri production asset paths
+        shell: pwsh
+        run: |
+          $html = Get-Content frontend/dist/index.html -Raw
+          if ($html -match '(src|href)="/assets/') {
+            throw "Frontend build contains root-relative asset paths that fail under Tauri's app protocol: $html"
+          }
+          if ($html -notmatch '(src|href)="\./assets/') {
+            throw "Frontend build did not emit relative asset paths for the Tauri app protocol: $html"
+          }
+          Write-Host "Tauri frontend asset paths are relative and ready for the bundled app protocol."
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -179,7 +190,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-          cargo build --release -p humanpro-app --target x86_64-pc-windows-msvc
+          cargo build --release -p humanpro-app --features custom-protocol --target x86_64-pc-windows-msvc
       - name: Install WebView2 Evergreen Runtime when missing
         shell: pwsh
         run: |
