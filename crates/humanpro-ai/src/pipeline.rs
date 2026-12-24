@@ -36,13 +36,32 @@ impl PortraitAiPipeline {
         Self::load_from_bundle(bundle, &runtimes.mediapipe, &runtimes.onnx_runtime)
     }
 
+    /// Standalone loader. Initializes ONNX Runtime from the supplied DLL.
+    /// An integrated host should call `load_from_bundle_with_environment`
+    /// and pass its already initialized process-wide environment instead.
     pub fn load_from_bundle(
         bundle: &ModelBundle,
         mediapipe_library: impl AsRef<Path>,
         onnx_runtime_library: impl AsRef<Path>,
     ) -> Result<Self, AiError> {
-        let parser = crate::onnx_adapter::OnnxBiSeNetParser::load_with_runtime(
-            bundle.path(ModelAssetId::FaceParsing), onnx_runtime_library,
+        let environment = ort::init_from(onnx_runtime_library)
+            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime DLL: {e}")))?
+            .with_name("HumanPro")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| AiError::ModelUnavailable(format!("ONNX Runtime environment: {e}")))?;
+        Self::load_from_bundle_with_environment(bundle, mediapipe_library, &environment)
+    }
+
+    /// Integrated loader for a host such as RapidRAW that owns the single
+    /// ONNX Runtime environment for the entire process.
+    pub fn load_from_bundle_with_environment(
+        bundle: &ModelBundle,
+        mediapipe_library: impl AsRef<Path>,
+        environment: &ort::environment::Environment,
+    ) -> Result<Self, AiError> {
+        let parser = crate::onnx_adapter::OnnxBiSeNetParser::load_with_environment(
+            bundle.path(ModelAssetId::FaceParsing), environment,
         )?;
         let landmarker = crate::mediapipe_adapter::MediaPipeFaceLandmarker::load_with_runtime(
             bundle.path(ModelAssetId::FaceLandmarker), mediapipe_library,
