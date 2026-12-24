@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from typing import Any
+
+
+RECIPE_VERSION = 1
+LUT_MODES = frozenset({"normal", "multiply", "screen", "overlay", "soft_light"})
+
+
+@dataclass(frozen=True, slots=True)
+class EditRecipe:
+    """Versioned, non-destructive edit settings independent of source pixels.
+
+    The recipe stores user intent only. Rendering engines remain responsible for
+    applying these values to the immutable source image at preview/export quality.
+    """
+
+    retouch_enabled: bool = False
+    retouch_strength: int = 50
+    lut_id: str | None = None
+    lut_strength: int = 100
+    lut_mode: str = "normal"
+    temperature: int = 0
+    tint: int = 0
+    version: int = RECIPE_VERSION
+
+    def __post_init__(self) -> None:
+        if self.version != RECIPE_VERSION:
+            raise ValueError(f"Unsupported edit recipe version: {self.version}")
+        _bounded_int("retouch_strength", self.retouch_strength, 0, 100)
+        _bounded_int("lut_strength", self.lut_strength, 0, 100)
+        _bounded_int("temperature", self.temperature, -100, 100)
+        _bounded_int("tint", self.tint, -100, 100)
+        if self.lut_mode not in LUT_MODES:
+            raise ValueError(f"Unsupported LUT blend mode: {self.lut_mode}")
+        if self.lut_id is not None and (
+            not isinstance(self.lut_id, str) or not self.lut_id.strip()
+        ):
+            raise ValueError("lut_id must be a non-empty string or None")
+        if not isinstance(self.retouch_enabled, bool):
+            raise ValueError("retouch_enabled must be a boolean")
+
+    def to_json(self) -> str:
+        """Serialize deterministically for sidecars, history and cache keys."""
+        return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    @classmethod
+    def from_json(cls, payload: str) -> EditRecipe:
+        try:
+            data: Any = json.loads(payload)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid edit recipe JSON") from exc
+        if not isinstance(data, dict):
+            raise ValueError("Edit recipe must be a JSON object")
+        expected = {
+            "version", "retouch_enabled", "retouch_strength", "lut_id",
+            "lut_strength", "lut_mode", "temperature", "tint",
+        }
+        unknown = set(data) - expected
+        if unknown:
+            raise ValueError(f"Unknown edit recipe fields: {', '.join(sorted(unknown))}")
+        try:
+            return cls(**data)
+        except TypeError as exc:
+            raise ValueError("Edit recipe is missing required or contains invalid fields") from exc
+
+
+def _bounded_int(name: str, value: int, minimum: int, maximum: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer")
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
