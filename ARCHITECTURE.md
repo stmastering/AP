@@ -37,8 +37,8 @@ AP and RapidRAW now target the same ONNX Runtime ABI and runtime version. The Wi
 ## Migration phases
 
 1. Build the pinned RapidRAW submodule as a standalone Windows application and keep that build in CI.
-2. Restore exact AP portrait-mask behavior in `humanpro-ai`, with tests for semantic exclusions and landmark-protected regions.
+2. <badge>Complete</badge> Restore AP portrait-mask behavior in `humanpro-ai`, with tests for semantic exclusions and landmark-protected regions.
 3. Integrate the AP pipeline as a native RapidRAW extension, using RapidRAW's loaded image and background-job lifecycle.
 4. Port the AP portrait controls and mask overlay into the RapidRAW React workspace.
 5. Verify RAW decode → preview → edits → AP mask/retouch → full-resolution export on Windows.
-6. Package the RapidRAW-based AP application with checksum-verified models and isolated native runtimes.
+6. Package the RapidRAW-based AP application with checksum-verified models, one shared ONNX Runtime DLL, and AP-specific MediaPipe/LiteRT runtimes.
