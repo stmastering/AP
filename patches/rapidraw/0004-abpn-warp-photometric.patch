@@ -24,10 +24,9 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +    } else {
 +        None
 +    };
-+    let (gain_size, gain_camera, gain_inverse) =
-+        (if photometric {
-+            model.gain_map.as_ref()
-+        } else {
-+            None
-+        })
-+    .map_or(Default::default(), |map| {
++    let (gain_size, gain_camera, gain_inverse) = (if photometric {
++        model.gain_map.as_ref()
++    } else {
++        None
++    })
+     .map_or(Default::default(), |map| {
