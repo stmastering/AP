@@ -15,7 +15,7 @@ pub mod scrfd_adapter;
 #[cfg(feature = "litert-runtime")]
 pub mod litert_adapter;
 pub use face::{deduplicate_faces, detection_plan, map_tile_landmarks, segmentation_crop, tile_starts, DetectionPass, FaceBox, FaceCropRect, FaceLandmarks, NormalizedPoint, TileTransform, FACE_DEDUP_IOU, FACE_TILE_OVERLAP, FACE_TILE_SIZE, MAX_DETECTION_FRAME_DIMENSION, MAX_FACE_COUNT, SMALL_FACE_UPSCALE};
-pub use mask::{build_skin_mask, resize_label_map_nearest, LabelMap, MaskError, BISENET_EAR_CLASSES, BISENET_SKIN_CLASSES};
+pub use mask::{build_skin_mask, build_skin_mask_with_protection, resize_label_map_nearest, LabelMap, MaskError, BISENET_EAR_CLASSES, BISENET_SKIN_CLASSES};
 pub use retouch::{AbpnModelContract, RetouchError, RetouchEngine, RetouchRequest, BLEMISH_INPUT_SIZE, SMOOTH_INPUT_SIZE};
 use std::path::Path;
 use thiserror::Error;
@@ -45,14 +45,14 @@ pub struct FaceMaskContext {
 pub fn build_face_skin_mask(
     parser: &dyn FaceParser,
     crop_rgb: &[u8],
-    _landmarks: &FaceLandmarks,
+    landmarks: &FaceLandmarks,
     context: FaceMaskContext,
 ) -> Result<Vec<u8>, AiError> {
     let crop_width = (context.crop.x1 - context.crop.x0) as u32;
     let crop_height = (context.crop.y1 - context.crop.y0) as u32;
     let labels_512 = parser.parse(crop_rgb, crop_width, crop_height)?;
     let labels = resize_label_map_nearest(&labels_512, crop_width, crop_height)?;
-    Ok(build_skin_mask(&labels, 2.2)?)
+    Ok(build_skin_mask_with_protection(\n        &labels, landmarks, context.image_width, context.image_height,\n        context.crop.x0, context.crop.y0, 2.2,\n    )?)
 }
 
 pub fn composite_face_mask(
