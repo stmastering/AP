@@ -197,7 +197,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              });
          }
          if transform.effects {
-@@ -669,1 +757,45 @@
+@@ -669,1 +757,47 @@
  }
 +
 +#[cfg(test)]
@@ -238,9 +238,11 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        assert_ne!(first.key(), second.key());
 +
 +        let wrong_size = Arc::new(AbpnLayer::new((1, 2), 3, vec![0; 16]).unwrap());
-+        assert!(RenderSource::plain(&image)
-+            .with_abpn_layer(wrong_size)
-+            .is_err());
++        assert!(
++            RenderSource::plain(&image)
++                .with_abpn_layer(wrong_size)
++                .is_err()
++        );
 +    }
 +}
 diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_estimate.rs
