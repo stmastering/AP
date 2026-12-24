@@ -61,7 +61,15 @@ jobs:
           HUMANPRO_ABPN_SELF_TEST_REPORT: artifacts/abpn-runtime-selftest.json
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          python -m humanpro.app --self-test-abpn-runtime
+          humanpro --self-test-abpn-runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path $env:HUMANPRO_ABPN_SELF_TEST_REPORT)) {
+            throw "ABPN self-test did not create its JSON report"
+          }
+          $report = Get-Content $env:HUMANPRO_ABPN_SELF_TEST_REPORT -Raw | ConvertFrom-Json
+          if ($report.status -ne "OK") {
+            throw "ABPN self-test reported status: $($report.status)"
+          }
       - name: Upload ABPN ABI report
         if: always()
         uses: actions/upload-artifact@v4
