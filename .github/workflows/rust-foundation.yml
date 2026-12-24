@@ -22,6 +22,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Apply AP portrait bridge to the pinned RapidRAW host
+        shell: pwsh
+        run: ./integration/rapidraw/apply-ap-bridge.ps1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -34,6 +37,25 @@ jobs:
       - name: Build React frontend
         working-directory: frontend
         run: npm run build
+      - name: Install RapidRAW host frontend dependencies
+        working-directory: vendor/rapidraw
+        run: npm install --no-audit --no-fund
+      - name: Typecheck integrated RapidRAW host frontend
+        working-directory: vendor/rapidraw
+        run: npm run typecheck
+      - name: Build integrated RapidRAW host frontend
+        working-directory: vendor/rapidraw
+        run: npm run build
+      - name: Verify RapidRAW Tauri production asset paths
+        shell: pwsh
+        run: |
+          $html = Get-Content vendor/rapidraw/dist/index.html -Raw
+          if ($html -match '(src|href)="/assets/') {
+            throw "RapidRAW frontend build contains root-relative asset paths: $html"
+          }
+          if ($html -notmatch '(src|href)="./assets/') {
+            throw "RapidRAW frontend build did not emit relative asset paths: $html"
+          }
       - name: Verify Tauri production asset paths
         shell: pwsh
         run: |
@@ -154,6 +176,13 @@ jobs:
           @("LIBRARY libLiteRt.dll", "EXPORTS") + $symbols | Set-Content -Encoding ascii $def
           & $lib /nologo "/def:$def" /machine:x64 "/out:$importLib"
           if ($LASTEXITCODE -ne 0 -or !(Test-Path $importLib)) { throw "Failed to generate LiteRt.lib import library" }
+      - name: Check integrated RapidRAW + AP Rust host
+        shell: pwsh
+        run: |
+          $env:HUMANPRO_RUNTIME_DIR = $env:HUMANPRO_RUNTIME_STAGING
+          $env:HUMANPRO_MODEL_DIR = $env:HUMANPRO_MODEL_STAGING
+          $env:PATH = "$env:HUMANPRO_RUNTIME_STAGING;$env:PATH"
+          cargo check --manifest-path vendor/rapidraw/src-tauri/Cargo.toml
       - name: Download RAW decoder smoke fixture
         shell: pwsh
         run: |
