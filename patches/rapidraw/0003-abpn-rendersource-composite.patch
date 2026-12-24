@@ -1,6 +1,15 @@
 diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
 --- a/src-tauri/src/render/gpu/compute.rs
 +++ b/src-tauri/src/render/gpu/compute.rs
+@@ -68,7 +68,7 @@
+ }
+ 
+ impl Group {
+-    const ALL: [Group; 14] = [
++    const ALL: [Group; 15] = [
+diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
+--- a/src-tauri/src/render/gpu/compute.rs
++++ b/src-tauri/src/render/gpu/compute.rs
 @@ -62,6 +62,7 @@ pub enum Group {
      Live,
      Denoise,
