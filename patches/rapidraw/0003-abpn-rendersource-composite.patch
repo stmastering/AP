@@ -1,7 +1,7 @@
 diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
 --- a/src-tauri/src/render/gpu/compute.rs
 +++ b/src-tauri/src/render/gpu/compute.rs
-@@ -100,7 +100,7 @@ impl Group {
+@@ -100,5 +100,5 @@ impl Group {
              ),
              Group::Transform => (
                  include_str!("../../shaders/transform.wgsl"),
@@ -17,12 +17,12 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
  impl Group {
 -    const ALL: [Group; 14] = [
 +    const ALL: [Group; 15] = [
-@@ -98,6 +99,7 @@ impl Group {
+@@ -98,3 +99,4 @@ impl Group {
          Group::Denoise,
          Group::Viewpoint,
 +        Group::Abpn,
      ];
-@@ -271,6 +273,10 @@ impl Group {
+@@ -271,7 +273,11 @@ impl Group {
              Group::Viewpoint => (
                  include_str!("../../shaders/viewpoint.wgsl"),
                  &["vp_splat", "vp_resolve"],
@@ -37,7 +37,7 @@ diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/comp
 diff --git a/src-tauri/src/shaders/transform.wgsl b/src-tauri/src/shaders/transform.wgsl
 --- a/src-tauri/src/shaders/transform.wgsl
 +++ b/src-tauri/src/shaders/transform.wgsl
-@@ -207,6 +207,31 @@ fn tf_downscale(@builtin(global_invocation_id) id: vec3<u32>) {
+@@ -207,4 +207,38 @@ fn tf_downscale(@builtin(global_invocation_id) id: vec3<u32>) {
      textureStore(out_f16, id.xy, vec4<f32>(acc, 1.0));
  }
  
@@ -80,7 +80,7 @@ diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
 new file mode 100644
 --- /dev/null
 +++ b/src-tauri/src/shaders/abpn.wgsl
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +@compute @workgroup_size(8, 8, 1)
 +fn abpn_composite(@builtin(global_invocation_id) id: vec3<u32>) {
 +    if (outside(id)) { return; }
@@ -96,7 +96,7 @@ new file mode 100644
 diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 --- a/src-tauri/src/render/source.rs
 +++ b/src-tauri/src/render/source.rs
-@@ -257,6 +257,47 @@ impl SourcePixels<'_> {
+@@ -257,4 +257,38 @@ impl SourcePixels<'_> {
      }
  }
  
@@ -135,22 +135,22 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +}
 +
  pub struct RenderSource<'a> {
-@@ -274,6 +315,7 @@ pub struct RenderSource<'a> {
+@@ -274,3 +315,4 @@ pub struct RenderSource<'a> {
      pub footage: bool,
      pub noise_key: u64,
 +    pub abpn: Option<Arc<AbpnLayer>>,
  }
-@@ -292,6 +334,7 @@ impl<'a> RenderSource<'a> {
+@@ -292,3 +334,4 @@ impl<'a> RenderSource<'a> {
              footage: false,
              noise_key: 0,
 +            abpn: None,
          }
-@@ -310,6 +353,7 @@ impl<'a> RenderSource<'a> {
+@@ -310,3 +353,4 @@ impl<'a> RenderSource<'a> {
              footage: false,
              noise_key: 0,
 +            abpn: None,
          }
-@@ -341,6 +385,14 @@ impl<'a> RenderSource<'a> {
+@@ -341,3 +385,12 @@ impl<'a> RenderSource<'a> {
          }
      }
  
@@ -163,7 +163,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        Ok(self)
 +    }
 +
-@@ -413,6 +465,9 @@ impl<'a> RenderSource<'a> {
+@@ -413,4 +465,7 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              retouch.key().hash(&mut hasher);
          }
@@ -171,7 +171,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            (layer.revision, layer.size).hash(&mut hasher);
 +        }
          hasher.finish()
-@@ -428,6 +483,12 @@ impl<'a> RenderSource<'a> {
+@@ -428,2 +483,7 @@ impl<'a> RenderSource<'a> {
      ) -> Result<Slot, String> {
 +        if let Some(layer) = &self.abpn {
 +            if !layer.matches(source.size) {
@@ -179,7 +179,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            }
 +        }
          let output = crate::render::gpu::compute::encode(context, |enc| {
-@@ -457,6 +518,32 @@ impl<'a> RenderSource<'a> {
+@@ -457,6 +518,37 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              stage(enc, &mut current, working_size, &|enc, src, dst| {
                  retouch.encode(enc, src, dst)
@@ -217,7 +217,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +            current = Some(output);
 +        }
          if transform.effects {
-@@ -642,6 +729,22 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
+@@ -642,3 +729,19 @@ pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
          Bind::default(),
      );
  }
@@ -240,7 +240,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_estimate.rs
 --- a/src-tauri/src/export/size_estimate.rs
 +++ b/src-tauri/src/export/size_estimate.rs
-@@ -53,6 +53,7 @@
+@@ -53,4 +53,5 @@
                  patches: source.patches,
                  footage: source.footage,
                  noise_key: source.noise_key,
