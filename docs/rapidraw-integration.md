@@ -203,6 +203,8 @@ The selected first implementation contract is now **ABPN before manual live reto
 
 The canonical full-resolution ABPN inference cache must distinguish source identity, geometry hash, face-analysis identity, both model SHA-256 digests, preprocessing version, and ABPN parameters. The preview and export layers are resampled views of that canonical result; neither is baked into `base_image`, the geometry-analysis cache, or the user's original file. This is the chosen product behavior, not an assertion that ABPN sees post-retouch pixels. A post-retouch AI finish would require a separate, deliberately designed GPU readback or GPU-native inference route.
 
+The concrete producer input seam is `compose_face_retouch_input(image, analysis)` from patch 0001. It returns `path_hash`, `source_size`, the composed `FaceSkin` grayscale mask, and per-face `FaceCropRegion` entries (`x`, `y`, `width`, `height`, `face_index`). The ABPN producer converts each region to the engine's face-box convention, runs the two pinned models on the same geometry-corrected analysis image, and uses the returned grayscale mask as the single blend alpha. It must reject a source-size/path-hash mismatch rather than reuse a mask from a different geometry or image.
+
 The renderer consumer patch has been updated to this working-size, pre-live-retouch contract. It still does not create the layer: native LiteRT inference, model download/verification, colour conversion, canonical result caching, preview/export producer wiring, and native GPU validation remain outstanding.
 
 
