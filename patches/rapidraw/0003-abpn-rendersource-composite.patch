@@ -148,7 +148,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
      pub noise_key: u64,
 +    pub abpn: Option<Arc<AbpnLayer>>,
  }
-@@ -279,15 +311,16 @@ impl<'a> RenderSource<'a> {
+@@ -279,70 +311,81 @@ impl<'a> RenderSource<'a> {
          image: &'a DynamicImage,
          id: u64,
          adjustments: &'a Value,
@@ -165,7 +165,8 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -296,16 +329,17 @@ impl<'a> RenderSource<'a> {
+     }
+ 
      pub fn gpu(
          slot: &'a Slot,
          id: u64,
@@ -183,7 +184,35 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
              noise_key: 0,
 +            abpn: None,
          }
-@@ -341,7 +375,16 @@ impl<'a> RenderSource<'a> {
+     }
+ 
+     pub fn image(&self) -> Option<&'a DynamicImage> {
+         match self.pixels {
+             SourcePixels::Cpu(image) => Some(image),
+             SourcePixels::Gpu(_) => None,
+         }
+     }
+ 
+     pub fn plain(image: &'a DynamicImage) -> Self {
+         let mut hasher = DefaultHasher::new();
+         image.as_bytes().hash(&mut hasher);
+         Self::new(
+             image,
+             hasher.finish(),
+             &NO_ADJUSTMENTS,
+             SourceTransform::default(),
+         )
+     }
+ 
+     pub fn edited(image: &'a DynamicImage, id: u64, path: &str, adjustments: &'a Value) -> Self {
+         Self::new(
+             image,
+             id,
+             adjustments,
+             SourceTransform::from_adjustments(path, adjustments),
+         )
+     }
+ 
      pub fn with_retouch(self, patches: &'a [Value], space: &LiveSpace) -> Self {
          Self {
              retouch: live_retouch(patches, space),
@@ -200,6 +229,7 @@ diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
 +        self.abpn = Some(layer);
 +        Ok(self)
 +    }
+ 
 @@ -413,4 +456,7 @@ impl<'a> RenderSource<'a> {
          if let Some(retouch) = &self.retouch {
              retouch.key().hash(&mut hasher);
