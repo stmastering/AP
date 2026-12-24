@@ -1,7 +1,7 @@
 diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
 --- a/src-tauri/src/masks/face.rs
 +++ b/src-tauri/src/masks/face.rs
-@@ -145,1 +145,45 @@
+@@ -144,1 +144,46 @@
 -fn inside(x: f32, y: f32, width: usize, height: usize) -> bool {
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub struct FaceCropRegion {
@@ -47,4 +47,5 @@ diff --git a/src-tauri/src/masks/face.rs b/src-tauri/src/masks/face.rs
 +        face_regions,
 +    }
 +}
++
 +fn inside(x: f32, y: f32, width: usize, height: usize) -> bool {
