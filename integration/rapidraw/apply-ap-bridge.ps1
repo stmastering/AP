@@ -31,3 +31,59 @@ if ($content.Contains($privateCall)) {
 
 Set-Content -LiteralPath $modelsPath -Value $content -NoNewline -Encoding utf8
 Write-Host 'AP bridge applied: RapidRAW exposes its process-wide ONNX Environment as ai::models::shared_environment().'
+
+# Install the AP Rust bridge into the pinned RapidRAW host. The host remains
+# the single Tauri application; AP is added as a native portrait-processing module.
+$manifestPath = Join-Path $rapidrawRoot 'src-tauri/Cargo.toml'
+$manifest = Get-Content -LiteralPath $manifestPath -Raw
+$aiDependency = 'humanpro-ai = { path = "../../../crates/humanpro-ai", features = ["full-ai-runtime"] }'
+$modelDependency = 'humanpro-models = { path = "../../../crates/humanpro-models" }'
+if (-not $manifest.Contains($aiDependency)) {
+    $anchor = 'image = "0.25.10"'
+    if (-not $manifest.Contains($anchor)) { throw 'RapidRAW Cargo dependency anchor changed; cannot add AP crates safely.' }
+    $manifest = $manifest.Replace($anchor, $anchor + [Environment]::NewLine + $aiDependency + [Environment]::NewLine + $modelDependency)
+}
+Set-Content -LiteralPath $manifestPath -Value $manifest -NoNewline -Encoding utf8
+
+$aiModPath = Join-Path $rapidrawRoot 'src-tauri/src/ai/mod.rs'
+$aiMod = Get-Content -LiteralPath $aiModPath -Raw
+if ($aiMod -notmatch '(?m)^pub mod humanpro;$') {
+    $aiMod = $aiMod.Replace("pub mod jobs;", "pub mod jobs;" + [Environment]::NewLine + "pub mod humanpro;")
+}
+Set-Content -LiteralPath $aiModPath -Value $aiMod -NoNewline -Encoding utf8
+
+$libPath = Join-Path $rapidrawRoot 'src-tauri/src/lib.rs'
+$lib = Get-Content -LiteralPath $libPath -Raw
+$handlerAnchor = '            ai::commands::cancel_ai_task,'
+$handlerEntry = '            ai::humanpro::humanpro_retouch_preview,'
+if (-not $lib.Contains($handlerEntry)) {
+    if (-not $lib.Contains($handlerAnchor)) { throw 'RapidRAW Tauri invoke-handler anchor changed.' }
+    $lib = $lib.Replace($handlerAnchor, $handlerAnchor + [Environment]::NewLine + $handlerEntry)
+}
+Set-Content -LiteralPath $libPath -Value $lib -NoNewline -Encoding utf8
+
+$humanProRust = Join-Path $PSScriptRoot 'humanpro.rs'
+if (!(Test-Path $humanProRust)) { throw "AP Rust bridge source is missing: $humanProRust" }
+Copy-Item -LiteralPath $humanProRust -Destination (Join-Path $rapidrawRoot 'src-tauri/src/ai/humanpro.rs') -Force
+
+$panelSource = Join-Path $PSScriptRoot 'HumanProPanel.tsx'
+if (!(Test-Path $panelSource)) { throw "AP React panel source is missing: $panelSource" }
+Copy-Item -LiteralPath $panelSource -Destination (Join-Path $rapidrawRoot 'src/components/panel/right/HumanProPanel.tsx') -Force
+
+$appPath = Join-Path $rapidrawRoot 'src/App.tsx'
+$app = Get-Content -LiteralPath $appPath -Raw
+$panelImport = "import HumanProPanel from './components/panel/right/HumanProPanel';"
+if (-not $app.Contains($panelImport)) {
+    $anchor = "import AIPanel from './components/panel/right/AIPanel';"
+    if (-not $app.Contains($anchor)) { throw 'RapidRAW React AI panel import anchor changed.' }
+    $app = $app.Replace($anchor, $anchor + [Environment]::NewLine + $panelImport)
+}
+$panelRender = '<><HumanProPanel /><AIPanel /></>'
+if (-not $app.Contains($panelRender)) {
+    $anchor = '<AIPanel />'
+    if (-not $app.Contains($anchor)) { throw 'RapidRAW React AI panel render anchor changed.' }
+    $app = $app.Replace($anchor, $panelRender)
+}
+Set-Content -LiteralPath $appPath -Value $app -NoNewline -Encoding utf8
+
+Write-Host 'AP portrait bridge registered: Tauri command + HumanPro panel + shared RapidRAW ONNX environment.'
