@@ -79,6 +79,7 @@ diff --git a/src-tauri/src/shaders/transform.wgsl b/src-tauri/src/shaders/transf
 diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
 new file mode 100644
 --- /dev/null
++++ b/src-tauri/src/shaders/abpn.wgsl
 @@ -0,0 +1,12 @@
 +@compute @workgroup_size(8, 8, 1)
 +fn abpn_composite(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -263,4 +264,3 @@ diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_e
                  noise_key: source.noise_key,
 +                abpn: source.abpn.clone(),
              })
-
