@@ -1,23 +1,8 @@
 name: RapidRAW base Windows
 
+# Deliberately manual-only: AP builds the integrated host through rust-foundation.
+# Never start a standalone RapidRAW build from branch pushes or pull requests.
 on:
-  push:
-    branches: [feature/rust-ai-ui-integration]
-    paths:
-      - 'vendor/rapidraw'
-      - 'Cargo.toml'
-      - '.github/workflows/rapidraw-base-windows.yml'
-      - 'ARCHITECTURE.md'
-      - 'docs/rapidraw-ap-integration.md'
-      - 'integration/rapidraw/**'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'vendor/rapidraw'
-      - '.github/workflows/rapidraw-base-windows.yml'
-      - 'ARCHITECTURE.md'
-      - 'docs/rapidraw-ap-integration.md'
-      - 'integration/rapidraw/**'
   workflow_dispatch:
 
 concurrency:
