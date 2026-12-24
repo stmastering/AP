@@ -39,3 +39,5 @@ jobs:
             libssl-dev librsvg2-dev libwebkit2gtk-4.1-dev patchelf
       - name: Check Rust compilation
         run: cargo check --manifest-path rapidraw/src-tauri/Cargo.toml --lib
+      - name: Run ABPN layer validation tests
+        run: cargo test --manifest-path rapidraw/src-tauri/Cargo.toml --lib render::source::abpn_layer_tests
