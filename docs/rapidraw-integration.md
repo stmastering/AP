@@ -250,9 +250,9 @@ The minimal host API should therefore live beside `compose_face_mask` and operat
 - Include the analysis `path_hash` and source dimensions in the result so callers can reject stale or mismatched crops.
 - Validate non-empty, in-bounds rectangles and preserve face ordering. ABPN must still apply its own square crop/preprocessing geometry inside each returned bound; the broad rectangle is not itself the model crop.
 
-The existing `generate_face_mask` path already has the right cached `Arc<FaceAnalysis>` in scope. A small internal helper there can return this bridge result without adding another detector, another segmentation pass, or another global cache. The API should be added as a narrow host patch against the pinned submodule; until that patch is actually applied and compiled, this remains a source-verified implementation contract, not a delivered runtime feature.
+The existing `generate_face_mask` path already has the right cached `Arc<FaceAnalysis>` in scope. Patch 0001 adds the narrow helper there without another detector, segmentation pass, or global cache. It remains an AP-owned patch artifact applied to the pinned submodule by CI; it is not an upstream RapidRAW change.
 
-The render-side seam is also now source-confirmed: `RenderSource::encode` is private and owns the ordered GPU source stages; `LiveRetouch::encode` is called inside it, while `RenderSource::follow` derives the matching following map. An ABPN layer cannot be attached from the existing public Tauri face-mask command alone. It must be added to the host's source-stage data contract and composited within this renderer path, with the face alpha transformed through the existing follow mapping. This is a coordinated host-source change, not a standalone AP Cargo dependency.
+The render-side seam is now represented by patch 0003: an optional working-size ABPN layer is attached to `RenderSource` and composited inside `RenderSource::encode` after geometry warp/downscale, immediately before `LiveRetouch::encode`. The existing Tauri face-mask command does not yet attach this layer; preview/export producer wiring remains outstanding. The separate `RenderSource::follow` mask path is not part of this chosen ABPN ordering.
 
 
 
@@ -274,13 +274,13 @@ git -C rapidraw apply ../patches/rapidraw/0001-face-analysis-retouch-input.patch
 The face-analysis input patch has been reviewed against the pinned source context. The renderer consumer is now separately implemented in `0003-abpn-rendersource-composite.patch`: it adds a non-destructive optional layer to `RenderSource`, validates its working dimensions and pixel values, includes its revision in the render key, and composites it before live retouch. These patches remain AP-owned artifacts applied by CI to the pinned RapidRAW checkout; they do not modify the upstream RapidRAW repository. The producer, cache, preview/export attachment, and native LiteRT runtime remain outstanding.
 
 
-### Followed face-alpha implementation detail (2026-12-24)
+### Investigated alternative: followed face-alpha (2026-12-24)
 
-A second source inspection confirms the mask-follow route at shader level, not just at the Rust call site:
+The source inspection below records a viable alternative mask-follow mechanism. It was superseded by the selected premultiplied-RGBA layer composited before live retouch, and is retained only as implementation reference:
 
-- `RenderSource::follow()` calls `LiveRetouch::following(self.patches)`; `LiveRetouch::following` rebuilds the same visible patch operations in `self.space.following()`, whose pixel mode is `Mask`.
+- `RenderSource::follow()` calls `LiveRetouch::following(self.patches)`; `LiveRetouch::following` rebuilds the same visible patch operations in `self.space.following()`, whose pixel mode is `Mask`. This is not used by the current ABPN consumer patch.
 - `LiveRetouch::encode` copies its input texture with `lv_copy` and applies the operation list in order. In mask mode, the existing operation construction suppresses the tonal `Retouch` operation; mask-specific fill/removal handling remains in the existing code.
-- The `lv_copy` shader copies the sampled RGBA value unchanged. Clone/Liquify and the other image operations preserve the channels while applying their spatial mapping. Therefore a single-channel face alpha can be uploaded as an R32Float texture, passed through the followed retouch path, and read back from the red channel of the RGBA16F result. This red-channel convention must be made explicit in the host helper and covered by tests; do not treat the output alpha channel as the face mask.
-- `ComputeEncoder::map` already uploads an `&[f32]` into a caller-selected texture format, `texture` allocates pooled GPU targets, and `run` dispatches the existing compute pipelines. No new GPU abstraction is required merely to transport a face mask through the existing follow path.
+- The `lv_copy` shader copies the sampled RGBA value unchanged. Clone/Liquify and the other image operations preserve the channels while applying their spatial mapping. A separate followed-mask implementation could therefore use an R32Float texture and read the red channel of its RGBA16F result; this convention would require explicit tests if that alternative were ever selected.
+- `ComputeEncoder::map` already uploads an `&[f32]` into a caller-selected texture format, `texture` allocates pooled GPU targets, and `run` dispatches existing compute pipelines. These APIs are background for the alternative route, not dependencies of patch 0003's RGBA layer upload.
 
 This confirms a possible mask-follow mechanism, but it is not used by the selected ABPN-before-live-retouch design. The renderer layer representation and GPU composite kernel are present in patch 0003. Still outstanding are the native LiteRT producer, canonical result cache, preview/export attachment, and validation for no-face, multiple faces, geometry changes, manual retouch, and preview/export parity. Do not describe the end-to-end feature as integrated until those parts and native builds pass.
