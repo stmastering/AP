@@ -1,0 +1,181 @@
+diff --git a/src-tauri/src/render/gpu/compute.rs b/src-tauri/src/render/gpu/compute.rs
+--- a/src-tauri/src/render/gpu/compute.rs
++++ b/src-tauri/src/render/gpu/compute.rs
+@@ -62,6 +62,7 @@ pub enum Group {
+     Live,
+     Denoise,
+     Viewpoint,
++    Abpn,
+ }
+ 
+ impl Group {
+-    const ALL: [Group; 14] = [
++    const ALL: [Group; 15] = [
+@@ -78,6 +79,7 @@ impl Group {
+         Group::Live,
+         Group::Denoise,
+         Group::Viewpoint,
++        Group::Abpn,
+     ];
+ 
+     fn source(self) -> (&'static str, &'static [&'static str]) {
+@@ -183,6 +185,10 @@ impl Group {
+             Group::Viewpoint => (
+                 include_str!("../../shaders/viewpoint.wgsl"),
+                 &["vp_splat", "vp_resolve"],
+             ),
++            Group::Abpn => (
++                include_str!("../../shaders/abpn.wgsl"),
++                &["abpn_composite"],
++            ),
+         }
+     }
+ }
+diff --git a/src-tauri/src/shaders/abpn.wgsl b/src-tauri/src/shaders/abpn.wgsl
+new file mode 100644
+--- /dev/null
++++ b/src-tauri/src/shaders/abpn.wgsl
+@@ -0,0 +1,16 @@
++@compute @workgroup_size(8, 8, 1)
++fn abpn_composite(@builtin(global_invocation_id) id: vec3<u32>) {
++    if (outside(id)) { return; }
++    let p = vec2<i32>(id.xy);
++    let source = textureLoad(t0, p, 0);
++    let retouched = textureLoad(t1, p, 0);
++    let alpha = clamp(textureLoad(t2, p, 0).x, 0.0, 1.0);
++    textureStore(out_f16, id.xy, vec4<f32>(
++        mix(source.rgb, retouched.rgb, alpha),
++        source.a
++    ));
++}
+diff --git a/src-tauri/src/render/source.rs b/src-tauri/src/render/source.rs
+--- a/src-tauri/src/render/source.rs
++++ b/src-tauri/src/render/source.rs
+@@ -181,6 +181,48 @@ impl SourcePixels<'_> {
+     }
+ }
+ 
++/// Immutable, already-resampled ABPN result in RapidRAW working RGB.
++/// RGB bytes are tightly packed RGBA16Float texels; alpha is one f32 per pixel.
++#[derive(Clone)]
++pub struct AbpnLayer {
++    size: (u32, u32),
++    revision: u64,
++    rgba16: Arc<[u8]>,
++    face_alpha: Arc<[f32]>,
++}
++
++impl AbpnLayer {
++    pub fn new(
++        size: (u32, u32),
++        revision: u64,
++        rgba16: Vec<u8>,
++        face_alpha: Vec<f32>,
++    ) -> Result<Self, String> {
++        let pixels = (size.0 as usize)
++            .checked_mul(size.1 as usize)
++            .filter(|_| size.0 > 0 && size.1 > 0)
++            .ok_or("ABPN layer dimensions are invalid")?;
++        let rgb_bytes = pixels.checked_mul(8).ok_or("ABPN layer byte size overflow")?;
++        if rgba16.len() != rgb_bytes || face_alpha.len() != pixels {
++            return Err("ABPN layer buffers do not match their dimensions".into());
++        }
++        if face_alpha.iter().any(|value| !value.is_finite()) {
++            return Err("ABPN face alpha contains non-finite values".into());
++        }
++        Ok(Self {
++            size,
++            revision,
++            rgba16: rgba16.into(),
++            face_alpha: face_alpha.into(),
++        })
++    }
++
++    fn matches(&self, size: (u32, u32)) -> bool {
++        self.size == size
++    }
++}
++
+ pub struct RenderSource<'a> {
+@@ -190,6 +232,7 @@ pub struct RenderSource<'a> {
+     pub footage: bool,
+     pub noise_key: u64,
++    pub abpn: Option<Arc<AbpnLayer>>,
+ }
+@@ -209,6 +252,7 @@ impl<'a> RenderSource<'a> {
+             footage: false,
+             noise_key: 0,
++            abpn: None,
+         }
+@@ -228,6 +272,7 @@ impl<'a> RenderSource<'a> {
+             footage: false,
+             noise_key: 0,
++            abpn: None,
+         }
+@@ -249,6 +294,14 @@ impl<'a> RenderSource<'a> {
+         }
+     }
+ 
++    pub fn with_abpn_layer(mut self, layer: Arc<AbpnLayer>) -> Result<Self, String> {
++        let expected = self.transform.working_size(self.pixels.dimensions());
++        if !layer.matches(expected) {
++            return Err(format!("ABPN layer size {:?} does not match working size {:?}", layer.size, expected));
++        }
++        self.abpn = Some(layer);
++        Ok(self)
++    }
++
+@@ -322,6 +375,9 @@ impl<'a> RenderSource<'a> {
+         if let Some(retouch) = &self.retouch {
+             retouch.key().hash(&mut hasher);
+         }
++        if let Some(layer) = &self.abpn {
++            (layer.revision, layer.size).hash(&mut hasher);
++        }
+         hasher.finish()
+     }
+@@ -332,6 +388,12 @@ impl<'a> RenderSource<'a> {
+         source: &Slot,
+         lens_blur: bool,
+     ) -> Result<Slot, String> {
++        if let Some(layer) = &self.abpn {
++            let expected = self.transform.working_size(source.size);
++            if !layer.matches(expected) {
++                return Err(format!("ABPN layer size {:?} does not match working size {:?}", layer.size, expected));
++            }
++        }
+         let output = crate::render::gpu::compute::encode(context, |enc| {
+             self.encode(enc, source, lens_blur)
+         })?;
+@@ -365,6 +427,17 @@ impl<'a> RenderSource<'a> {
+                 retouch.encode(enc, src, dst)
+             });
+         }
++        if let Some(layer) = &self.abpn {
++            let rgb = enc.map_bytes("ABPN RGB Layer", working_size, wgpu::TextureFormat::Rgba16Float, &layer.rgba16);
++            let alpha = enc.map("ABPN Face Alpha", working_size, wgpu::TextureFormat::R32Float, &layer.face_alpha);
++            let output = enc.texture("ABPN Composite", working_size, IMAGE_FORMAT);
++            let input = current.as_deref().unwrap_or(source);
++            enc.run(
++                Group::Abpn,
++                "abpn_composite",
++                &Grid::new(working_size),
++                working_size,
++                &[&input.view, &rgb.view, &alpha.view],
++                Out::F16(&output.view),
++                Bind::default(),
++            );
++            current = Some(output);
++        }
+         if transform.effects {
+             let adjustments = self.adjustments;
+             let follow = crate::effects::maps::uses_maps(adjustments)
+diff --git a/src-tauri/src/export/size_estimate.rs b/src-tauri/src/export/size_estimate.rs
+--- a/src-tauri/src/export/size_estimate.rs
++++ b/src-tauri/src/export/size_estimate.rs
+@@ -34,6 +34,7 @@
+                 patches: source.patches,
+                 footage: source.footage,
+                 noise_key: source.noise_key,
++                abpn: source.abpn.clone(),
+             })
