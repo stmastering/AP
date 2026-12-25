@@ -99,6 +99,8 @@ jobs:
         run: python3 scripts/download_abpn_smoke_models.py artifacts/abpn-models
       - name: Build native LiteRT Rust smoke runner
         run: cargo build --release --manifest-path integration/litert-rust-smoke/Cargo.toml
+      - name: Run AP ABPN Rust runtime unit tests
+        run: cargo test --manifest-path integration/litert-rust-smoke/Cargo.toml --lib
       - name: Install Python LiteRT parity reference
         run: |
           python3 -m pip install --user --break-system-packages "ai-edge-litert>=2.4.1,<3" numpy
