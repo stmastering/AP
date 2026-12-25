@@ -102,3 +102,14 @@ The `stmastering/2` branch `work/stable-0.8.0` uses a materially better semantic
 - OpenCV's standard PyPI wheel is not a CUDA build. CUDA acceleration requires a separately built and packaged OpenCV distribution with matching CUDA runtime and driver.
 - Face Landmarker and LiteRT inference use their own runtime/device capabilities; the image-processing backend does not falsely imply that neural inference has moved to GPU.
 - Full-resolution skin retouch uses a fused tiled filter/blend path to reduce peak temporary memory. The original, final output and face mask still occupy memory; disk-backed streaming codecs remain a future optimization.
+
+
+## RapidRAW architectural reference — current product decision
+
+AP is a standalone application. RapidRAW is the reference for editor interaction patterns and image-processing architecture only; AP is not hosted by RapidRAW and does not depend on the RapidRAW runtime. The earlier experimental RapidRAW patch integration is not the production architecture for AP.
+
+The authoritative module-by-module mapping, AP target layers, render-order contract, implementation phases and code-reuse boundary are documented in [RapidRAW architecture adaptation](rapidraw-architecture-adaptation.md).
+
+AP remains PySide6/Python for the current implementation. RapidRAW's React/Tauri/Rust/WGPU stack is not being transplanted wholesale. Its principles—central editor state, immutable render source, explicit transforms, asynchronous generation-aware preview, GPU/CPU capability boundaries, mask-aware compositing, deterministic cache invalidation and preview/export consistency—are to be implemented with AP-owned modules and interfaces.
+
+Any direct source-code reuse from RapidRAW requires a separate AGPL-3.0 compatibility and distribution review. The RapidRAW submodule and patch files are research artifacts, not runtime dependencies.
