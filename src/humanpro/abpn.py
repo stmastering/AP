@@ -110,7 +110,12 @@ class ABPNRetouchEngine:
 
     @staticmethod
     def _square_box(box, width: int, height: int):
-        left, top, right, bottom = box
+        coordinates = np.asarray(box, dtype=np.float64)
+        if coordinates.shape != (4,) or not np.isfinite(coordinates).all():
+            raise ValueError("ABPN: координаты лица должны содержать четыре конечных числа")
+        left, top, right, bottom = (float(value) for value in coordinates)
+        if right <= left or bottom <= top:
+            raise ValueError("ABPN: некорректная геометрия рамки лица")
         face_w, face_h = max(2.0, right-left), max(2.0, bottom-top)
         side = max(8, round(max(face_w * 1.55, face_h * 1.72)))
         cx, cy = (left+right)*0.5, (top+bottom)*0.5 + face_h*0.12
