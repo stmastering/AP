@@ -88,13 +88,14 @@ def test_new_edit_clears_redo_branch() -> None:
 def test_redo_history_obeys_limit() -> None:
     history: EditHistory[int] = EditHistory(limit=2)
     history.push("first", [1])
-    history.pop_undo([10])
     history.push("second", [2])
-    history.pop_undo([20])
     history.push("third", [3])
+
     history.pop_undo([30])
+    history.pop_undo([20])
+    history.pop_undo([10])
 
     assert history.can_redo
-    assert history.pop_redo([0]).snapshots == (30,)
+    assert history.pop_redo([0]).snapshots == (10,)
     assert history.pop_redo([0]).snapshots == (20,)
     assert history.pop_redo([0]) is None
