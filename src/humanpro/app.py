@@ -2184,9 +2184,7 @@ class HumanProWindow(QMainWindow):
                 if self.detail_worker_key != detail_key:
                     self.pending_detail_request = request
             else:
-                cache_hit = self._start_detail_preview(request)
-                if cache_hit:
-                    self.preview_result = self._render_detail_cache
+                self._start_detail_preview(request)
             # Keep interaction responsive with the last completed stage while
             # the full detail pass runs off the GUI thread.
             if not (self._render_detail_cache is not None
