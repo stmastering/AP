@@ -7,6 +7,8 @@ is supplied by the caller.
 from __future__ import annotations
 
 import ctypes
+import os
+import sys
 from pathlib import Path
 from threading import Lock
 from typing import ClassVar, Self
@@ -41,7 +43,17 @@ class NativeABPNBackend:
         if not path.is_file():
             raise FileNotFoundError(f"AP native ABPN library not found: {path}")
         self._lock = Lock()
-        self._library = ctypes.CDLL(str(path))
+        self._dll_directory = (
+            os.add_dll_directory(str(path.resolve().parent))
+            if sys.platform == "win32" else None
+        )
+        try:
+            self._library = ctypes.CDLL(str(path.resolve()))
+        except OSError:
+            if self._dll_directory is not None:
+                self._dll_directory.close()
+                self._dll_directory = None
+            raise
         self._configure_abi()
         self._handle = ctypes.c_void_p()
         error = ctypes.create_string_buffer(2048)
@@ -53,6 +65,9 @@ class NativeABPNBackend:
             len(error),
         )
         if status != 0:
+            if self._dll_directory is not None:
+                self._dll_directory.close()
+                self._dll_directory = None
             raise RuntimeError(
                 f"AP native ABPN initialization failed ({status}): "
                 f"{error.value.decode('utf-8', errors='replace')}"
@@ -145,6 +160,9 @@ class NativeABPNBackend:
             if self._handle:
                 self._library.ap_abpn_destroy(self._handle)
                 self._handle = ctypes.c_void_p()
+            if self._dll_directory is not None:
+                self._dll_directory.close()
+                self._dll_directory = None
 
     def __enter__(self) -> Self:
         return self
