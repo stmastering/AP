@@ -79,8 +79,11 @@ class RenderCoordinator:
             if image.nbytes <= self.max_cache_bytes:
                 # The cache owns an immutable snapshot. Workers and UI consumers
                 # may still hold the original array, so never retain that buffer.
-                snapshot = np.array(image, copy=True, order="C")
-                snapshot.setflags(write=False)
+                # A read-only flag on an owning ndarray can be reversed by
+                # callers with setflags(write=True). Back the cached view with
+                # immutable bytes so even that escape hatch cannot mutate it.
+                buffer = image.tobytes(order="C")
+                snapshot = np.frombuffer(buffer, dtype=image.dtype).reshape(image.shape)
                 self._cache[key] = CachedRender(snapshot, int(snapshot.nbytes))
                 self._cache_bytes += int(snapshot.nbytes)
                 while self._cache_bytes > self.max_cache_bytes and self._cache:
