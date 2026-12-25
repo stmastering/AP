@@ -78,6 +78,52 @@ jobs:
           path: artifacts/abpn-runtime-selftest.json
           if-no-files-found: warn
 
+
+  native-windows-build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native build tools
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+          }
+          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake --no-progress -y
+          }
+          clang --version
+          cmake --version
+      - name: Build AP native ABPN library
+        run: cargo build --release --lib --manifest-path integration/litert-rust-smoke/Cargo.toml
+      - name: Stage native library and LiteRT runtime
+        shell: pwsh
+        run: |
+          $stage = "artifacts/ap-native-windows"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          $adapter = "target/release/ap_litert_smoke.dll"
+          if (-not (Test-Path $adapter)) {
+            throw "AP native ABPN DLL was not produced: $adapter"
+          }
+          Copy-Item $adapter $stage
+          $runtime = Get-ChildItem target -Recurse -Filter "LiteRt.dll" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($null -eq $runtime) {
+            throw "LiteRT runtime DLL was not found in Cargo build output"
+          }
+          Copy-Item $runtime.FullName $stage
+          Get-ChildItem $stage | Select-Object Name,Length
+      - name: Upload Windows native ABPN runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: ap-native-abpn-windows
+          path: artifacts/ap-native-windows/*
+          if-no-files-found: error
+
   litert-rust-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 40
