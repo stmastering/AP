@@ -61,6 +61,26 @@ def test_recipe_from_settings_uses_legacy_photo_defaults() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"retouch_enabled": "false"},
+        {"retouch_enabled": 1},
+        {"retouch_strength": "75"},
+        {"retouch_strength": 75.5},
+        {"lut_strength": True},
+        {"temperature": "10"},
+        {"lut_id": 42},
+        {"lut_id": "   "},
+        {"lut_mode": []},
+        {"version": "1"},
+    ],
+)
+def test_recipe_from_settings_rejects_malformed_persisted_values(settings: dict) -> None:
+    with pytest.raises(ValueError):
+        EditRecipe.from_settings(settings)
+
+
 def test_recipe_defaults_are_safe_and_non_destructive() -> None:
     recipe = EditRecipe()
     assert recipe.retouch_enabled is False
