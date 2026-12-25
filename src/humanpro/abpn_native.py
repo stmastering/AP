@@ -153,5 +153,7 @@ class NativeABPNBackend:
         self.close()
 
     def __del__(self) -> None:
-        if hasattr(self, "_lock"):
+        # __init__ may fail after creating the lock but before the native
+        # handle exists (for example, when the shared library cannot load).
+        if hasattr(self, "_lock") and hasattr(self, "_handle"):
             self.close()
