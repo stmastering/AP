@@ -62,6 +62,13 @@ class RenderCoordinator:
             raise ValueError("rendered image must be a 2D or 3D numpy array")
         if image.size == 0:
             raise ValueError("rendered image must not be empty")
+        expected_shape = (request.output_size[1], request.output_size[0])
+        if image.shape[:2] != expected_shape:
+            raise ValueError(
+                "rendered image dimensions must match request output_size "
+                f"(expected {expected_shape[1]}x{expected_shape[0]}, "
+                f"got {image.shape[1]}x{image.shape[0]})"
+            )
         with self._lock:
             if self._generations.get(request.document_id) != request.generation:
                 return False

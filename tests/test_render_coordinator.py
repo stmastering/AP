@@ -71,3 +71,17 @@ def test_invalidate_rejects_inflight_work() -> None:
     assert next_generation == 5
     assert not coordinator.is_current(pending)
     assert not coordinator.publish(pending, np.zeros((48, 64, 3), dtype=np.uint8))
+
+
+def test_publish_rejects_dimensions_that_do_not_match_request() -> None:
+    coordinator = RenderCoordinator()
+    current = request(1)
+    assert coordinator.begin(current)
+
+    wrong_size = np.zeros((47, 64, 3), dtype=np.uint8)
+    import pytest
+
+    with pytest.raises(ValueError, match="dimensions must match"):
+        coordinator.publish(current, wrong_size)
+    assert coordinator.cache_bytes == 0
+
