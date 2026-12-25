@@ -1,5 +1,23 @@
 # HumanPro / RapidRAW integration — implementation log
 
+## Authoritative product and reuse decision (2026-12-25)
+
+AP is the product. AP owns its product identity, UX, visual design, interaction model, document/session model and application roadmap. We are building a distinct portrait-editing product with its own interface; RapidRAW is not the application shell that AP must become.
+
+The AP owner explicitly approves selective reuse and adaptation of RapidRAW's proven source code, algorithms and modules where they materially improve AP. RapidRAW may also be used as a behavioral/visual reference for selected interaction patterns, but its interface is not the AP interface and must not be copied wholesale.
+
+Implementation policy:
+
+1. **Keep AP's product and interface independent.** Build AP's own PySide6/native UI and AP-specific portrait workflow. Reuse ideas and selectively adapt useful controls/patterns, but design the AP workspace around AP requirements and branding.
+2. **Reuse working engineering, not duplicate it blindly.** Audit RapidRAW for mature RAW decode/develop, color management, GPU compute, masks, geometry, cache, preview/export, denoise/sharpen and retouch modules. For each candidate, identify exact files/APIs, dependencies, license, platform support and tests before porting or integrating it.
+3. **ABPN remains AP-specific.** Integrate the existing AP models and retouch logic as an additive stage, using reusable RapidRAW face analysis/masks and render interfaces where they are proven to fit. Preserve model hashes, preprocessing and output semantics.
+4. **Use adapters at boundaries.** AP document/recipe/session and UI must not depend directly on RapidRAW's private application state. Introduce narrow AP-owned interfaces around selected modules; keep the option to replace a module without rewriting the UI.
+5. **One final pixel pipeline.** AP preview and export must use the same ordered operations and parameter semantics. A RapidRAW-derived module is accepted only after AP fixture tests demonstrate correct pixels, masks, geometry behavior and preview/export parity.
+6. **No wholesale application migration.** Do not replace AP's product shell with RapidRAW's Tauri/React interface or turn AP into a branded RapidRAW fork. A native Rust component or selected Rust module may be integrated behind AP-owned interfaces when justified.
+7. **License compliance is mandatory.** RapidRAW is AGPL-3.0. Preserve provenance and notices for reused code, track all modifications, review dependencies and satisfy applicable source-disclosure/distribution obligations before shipping. The owner's reuse approval does not override the upstream license or third-party rights.
+
+This section supersedes any older wording in this log that describes RapidRAW as AP's application shell, the sole product UI, or an implementation that AP must wholesale adopt. Historical audits and test results below remain useful evidence, but architecture decisions must follow this section.
+
 ## Protected refs
 
 - Never commit, push, merge, or rewrite `main` or `Stebel`.
@@ -40,7 +58,7 @@ Requested ABPN retouch now fails the affected export item if face analysis or mo
 - Preview and export consume the same versioned edit recipe.
 - CI tests pass on the isolated integration branch before any merge is proposed.
 
-## Architecture decision — RapidRAW is the rendering source of truth
+## Historical source-reuse audit — superseded by authoritative product decision above
 
 The integration target is the existing RapidRAW implementation, not a second renderer inspired by it. Reuse its Rust/Tauri/wgpu architecture and algorithms wherever they already exist; do not create parallel OpenCV/Python implementations for capabilities already provided by RapidRAW.
 
@@ -83,14 +101,14 @@ The AP ABPN stage is distinct: `abpn.py` runs two LiteRT/TFLite models (512×512
 
 The AP model manifest identifies both TFLite assets as Apache-2.0. RapidRAW currently uses ONNX Runtime for its face landmark and segmentation models. Do not silently substitute different weights or rewrite the ABPN network. The next implementation gate is to select a native Rust-compatible LiteRT/TFLite inference route (or a validated model conversion) and prove tensor-shape, output-range and image-parity equivalence against AP fixtures. Only after that gate should the ABPN stage be connected to RapidRAW's face-mask and render pipeline.
 
-### Repository integration constraint
+### Repository integration constraint — revised
 
-RapidRAW is an application crate, not a clean standalone rendering library: its rendering modules are private to the Tauri binary/library and depend on its own `AppState`, GPU context, caches, and render request types. Adding it as a normal Cargo dependency will not expose `GpuProcessor` or the internal face-mask APIs. Therefore the correct long-term integration is to make the HumanPro product run on RapidRAW's application source tree (a maintained fork/vendor integration), then port AP-only ABPN behavior into RapidRAW's existing AI/retouch/render flow. A thin dependency or a second Python renderer is not a valid substitute.
+RapidRAW is an application crate, not a clean standalone rendering library: its rendering modules are private and coupled to its own app state, GPU context, caches and request types. Therefore AP must not assume that adding RapidRAW as a Cargo dependency exposes those internals. For each selected capability, either extract/port the required implementation with its dependencies into an AP-owned module, or maintain a narrow audited adapter/fork boundary where that is technically cleaner. The integration choice is made per module, not by migrating AP's product shell onto RapidRAW. AP owns the UI and product workflow; RapidRAW is a selective implementation source.
 
 
-## Milestone 2 — pin the real RapidRAW application source
+## Milestone 2 — pin RapidRAW as a selective source reference
 
-The integration branch now carries RapidRAW as a Git submodule at repository path `rapidraw/`, pinned to upstream commit `2f000f91bd634c4483050b3753e064b8b97a4428`. This is a source dependency, not a claim that the HumanPro UI or runtime has already been migrated. It makes the audited upstream implementation reproducibly available in a checkout and provides the exact source tree against which native adapter work can be developed.
+The integration branch carries RapidRAW at `rapidraw/`, pinned to upstream commit `2f000f91bd634c4483050b3753e064b8b97a4428`. The submodule is a reproducible source reference for audits and selective module reuse; it does not define AP's application shell or require AP to adopt RapidRAW's UI/runtime wholesale.
 
 Checkout with:
 
@@ -100,7 +118,7 @@ git clone --recurse-submodules https://github.com/stmastering/AP.git
 git submodule update --init --recursive
 ```
 
-Advance this submodule only through an explicit upstream audit and parity review. Do not fork RapidRAW algorithms into `src/humanpro/effects_engine.py`. The next code milestone is a native HumanPro product shell on the RapidRAW Tauri application tree, followed by the ABPN inference adapter. Until that shell and adapter are wired into the native preview/export lifecycle, the existing PySide6 application remains the current runnable application and its Python effects must not be advertised as RapidRAW GPU processing.
+Advance the reference only through an explicit upstream audit. For each selected module, document its source path/commit, license, copied or adapted files, dependencies, AP adapter, platform support and parity tests. AP may keep its own implementation where it is already better suited to the portrait workflow; do not duplicate a RapidRAW capability without a measured reason. The next milestone is to select and integrate the highest-value reusable modules behind AP-owned interfaces while continuing to build AP's own UI and product experience.
 
 
 ### ABPN runtime investigation — native Rust path identified
