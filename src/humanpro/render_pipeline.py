@@ -112,7 +112,15 @@ class RecipeRenderer:
         if recipe.sharpen_amount:
             self._report(progress, 94, "Резкость")
             result = sharpen_image(result, recipe.sharpen_amount)
-        return result
+        if (
+            not isinstance(result, np.ndarray)
+            or result.dtype != np.uint8
+            or result.shape != image.shape
+        ):
+            raise ValueError(
+                "Rendered image must preserve the source uint8 BGR dimensions"
+            )
+        return np.ascontiguousarray(result)
 
     def close(self) -> None:
         if self._masker is not None:
