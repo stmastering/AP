@@ -117,5 +117,12 @@ jobs:
               artifacts/abpn-models/skin-smooth-512-gpu.tflite \
               artifacts/abpn-models/skin-blemish-768-gpu.tflite \
               artifacts/abpn-rust-output
+      - name: Exercise AP ctypes adapter against native LiteRT cdylib
+        run: |
+          python3 scripts/test_native_abpn_ctypes.py \
+            target/litert-rust-smoke/release/libap_litert_smoke.so \
+            artifacts/abpn-models artifacts/ap-native-ctypes-output
       - name: Compare native Rust outputs with Python LiteRT
-        run: python3 scripts/compare_litert_outputs.py artifacts/abpn-models artifacts/abpn-rust-output
+        run: |
+          python3 scripts/compare_litert_outputs.py artifacts/abpn-models artifacts/abpn-rust-output
+          python3 scripts/compare_litert_outputs.py artifacts/abpn-models artifacts/ap-native-ctypes-output
