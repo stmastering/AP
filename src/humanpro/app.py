@@ -1903,7 +1903,8 @@ class HumanProWindow(QMainWindow):
 
     def _get_photo_settings(self, path: Path) -> dict[str, object]:
         value = self.settings.value(self._photo_settings_key(path), {})
-        return dict(value) if isinstance(value, dict) else {}
+        saved = value if isinstance(value, dict) else {}
+        return EditRecipe.from_settings_sanitized(saved).to_dict()
 
     def _capture_edit_recipe(self) -> EditRecipe:
         """Capture the current UI intent as one immutable document snapshot."""
