@@ -175,3 +175,45 @@ def test_abpn_serializes_concurrent_calls_on_shared_interpreters():
     assert len(results) == 2
     assert all(result.shape == image.shape for result in results)
     assert all(result.dtype == np.uint8 for result in results)
+
+
+
+def test_abpn_accepts_ap_owned_inference_backend_without_changing_pixel_pipeline():
+    class FakeBackend:
+        def __init__(self):
+            self.calls = []
+
+        def infer(self, model, input_tensor):
+            self.calls.append((model, input_tensor.shape, input_tensor.dtype))
+            if model == "smoothing":
+                return np.full((512, 512, 3), 0.8, dtype=np.float32)
+            if model == "blemish":
+                return np.zeros((768, 768, 1), dtype=np.float32)
+            raise AssertionError(f"unexpected model: {model}")
+
+        def model_abi(self):
+            return {"backend": "test-double"}
+
+    backend = FakeBackend()
+    engine = ABPNRetouchEngine(inference_backend=backend)
+    image = np.full((160, 160, 3), 100, dtype=np.uint8)
+    mask = np.full(image.shape[:2], 255, dtype=np.uint8)
+
+    result = engine.retouch(image, mask, [(20, 20, 140, 140)], strength=0.7)
+
+    assert result.shape == image.shape
+    assert result.dtype == np.uint8
+    assert backend.calls == [
+        ("smoothing", (512, 512, 3), np.dtype(np.float32)),
+        ("blemish", (768, 768, 3), np.dtype(np.float32)),
+    ]
+    assert engine.model_abi() == {"backend": "test-double"}
+
+
+def test_abpn_rejects_mixing_backend_and_interpreters():
+    with pytest.raises(ValueError, match="backend нельзя совмещать"):
+        ABPNRetouchEngine(
+            smooth_interpreter=_FakeInterpreter((1,512,512,3),(1,512,512,3),0.8),
+            blemish_interpreter=_FakeInterpreter((1,768,768,3),(1,768,768,1),0.0),
+            inference_backend=object(),
+        )
