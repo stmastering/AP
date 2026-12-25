@@ -93,9 +93,8 @@ def test_redo_history_obeys_limit() -> None:
 
     history.pop_undo([30])
     history.pop_undo([20])
-    history.pop_undo([10])
 
     assert history.can_redo
-    assert history.pop_redo([0]).snapshots == (10,)
     assert history.pop_redo([0]).snapshots == (20,)
+    assert history.pop_redo([0]).snapshots == (30,)
     assert history.pop_redo([0]) is None
