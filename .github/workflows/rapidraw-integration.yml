@@ -1,43 +1,19 @@
-name: RapidRAW integration patch
+name: RapidRAW reference pin check
 
 on:
-  push:
-    branches:
-      - work/humanpro-rapidraw-integration
-  pull_request:
+  workflow_dispatch:
 
 jobs:
-  apply-and-format:
+  verify-reference:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - name: Verify pinned RapidRAW revision
+      - name: Verify pinned RapidRAW reference revision
         run: |
           test "$(git -C rapidraw rev-parse HEAD)" = "2f000f91bd634c4483050b3753e064b8b97a4428"
-      - name: Apply integration patches in order
+      - name: Confirm no production patch application
         run: |
-          for patch in \
-            patches/rapidraw/0001-face-analysis-retouch-input.patch \
-            patches/rapidraw/0002-abpn-sdr-colour-boundary.patch \
-            patches/rapidraw/0003-abpn-rendersource-composite.patch
-          do
-            git -C rapidraw apply --verbose --check "$GITHUB_WORKSPACE/$patch"
-            git -C rapidraw apply --verbose "$GITHUB_WORKSPACE/$patch"
-          done
-      - name: Check Rust formatting
-        run: cargo fmt --manifest-path rapidraw/src-tauri/Cargo.toml --all -- --check
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential curl file libayatana-appindicator3-dev libgtk-3-dev \
-            libssl-dev librsvg2-dev libwebkit2gtk-4.1-dev patchelf
-      - name: Check Rust compilation
-        run: cargo check --manifest-path rapidraw/src-tauri/Cargo.toml --lib
-      - name: Run ABPN layer validation tests
-        run: cargo test --manifest-path rapidraw/src-tauri/Cargo.toml --lib render::source::abpn_layer_tests
+          echo "RapidRAW is a read-only architecture reference for AP."
+          echo "AP production code is maintained in the AP repository.";
