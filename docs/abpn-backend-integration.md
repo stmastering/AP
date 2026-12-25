@@ -1,6 +1,6 @@
 # AP ABPN inference backend boundary
 
-Status: adapter seam introduced; the Rust implementation is **not yet connected**.
+Status: AP backend seam, Rust LiteRT runtime, C ABI, and opt-in Python `ctypes` adapter are implemented and exercised in Linux CI. The normal AP application path still uses Python LiteRT; the native backend is not yet selected by the application.
 
 ## Ownership
 
@@ -26,7 +26,7 @@ The engine serializes backend calls under its existing inference lock. A native 
 
 ## Rust adapter requirements
 
-The existing Rust `AbpnRuntime` is a persistent-session library, not a Python extension or C ABI. A future adapter must provide a stable native boundary with:
+The Rust `AbpnRuntime` now has a C ABI in `integration/litert-rust-smoke/src/lib.rs`, consumed by the opt-in `NativeABPNBackend` in `humanpro.abpn_native`. The current boundary provides:
 
 - explicit create/load and destroy operations;
 - model-specific inference calls with exact element counts;
@@ -36,15 +36,16 @@ The existing Rust `AbpnRuntime` is a persistent-session library, not a Python ex
 - error codes plus retrievable diagnostic text;
 - model identity/version information suitable for render-cache keys.
 
-Windows packaging and native dependency loading must be validated in CI before enabling this backend in normal AP installations.
+Current CI builds and exercises the shared library on Linux and compares both ctypes outputs with Python LiteRT. Windows application tests pass, but Windows Rust cdylib compilation, LiteRT DLL discovery, and packaged installation are not yet validated. These remain mandatory before enabling this backend in normal AP installations.
 
 ## Acceptance gates before use by AP users
 
-1. Native adapter builds and loads on supported Windows environments.
-2. Both model outputs match the pinned Python LiteRT reference on a varied corpus, not only one synthetic tensor.
-3. End-to-end retouch parity is measured on real portrait crops, including faces near image edges and multiple faces.
-4. Preview and export use the same selected backend and pixel semantics.
-5. Failure is explicit and visible; no silent quality downgrade.
-6. Python LiteRT remains the default until parity, packaging, and performance are demonstrated.
+1. **Done (Linux CI):** native adapter builds and loads; both model calls work through Rust and Python `ctypes`; outputs are compared with the pinned Python LiteRT reference on the current deterministic smoke input. This is not yet a varied image corpus.
+2. **Pending:** compare both model outputs across a varied corpus and quantify tolerances.
+3. **Pending:** measure end-to-end retouch parity on real portrait crops, including faces near image edges and multiple faces.
+4. **Pending:** prove preview and export use the same selected backend and pixel semantics.
+5. **Pending:** validate explicit, visible failure behavior in the application.
+6. **Pending:** build and load the native adapter on supported Windows environments, verify LiteRT DLL discovery, and test packaged installation.
+7. Python LiteRT remains the default until parity, packaging, and performance are demonstrated.
 
 RapidRAW remains a selective reference only. This backend boundary does not import its UI, document model, or rendering pipeline.
