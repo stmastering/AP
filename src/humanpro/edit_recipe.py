@@ -73,16 +73,19 @@ class EditRecipe:
         """
         retouch_enabled = settings.get("retouch_enabled", False)
         if not isinstance(retouch_enabled, bool):
-            raise ValueError("retouch_enabled must be a boolean")
+            raise TypeError("retouch_enabled must be a boolean")
 
         lut_id = settings.get("lut_id")
-        if lut_id is not None and (
-            not isinstance(lut_id, str) or not lut_id.strip()
-        ):
-            raise ValueError("lut_id must be a non-empty string or None")
+        if lut_id is not None:
+            if not isinstance(lut_id, str):
+                raise TypeError("lut_id must be a string or None")
+            if not lut_id.strip():
+                raise ValueError("lut_id must be a non-empty string or None")
 
         lut_mode = settings.get("lut_mode", "normal")
-        if not isinstance(lut_mode, str) or lut_mode not in LUT_MODES:
+        if not isinstance(lut_mode, str):
+            raise TypeError("lut_mode must be a string")
+        if lut_mode not in LUT_MODES:
             raise ValueError(f"Unsupported LUT blend mode: {lut_mode}")
 
         return cls(
