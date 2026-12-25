@@ -10,6 +10,7 @@ google-ai-edge-litert = "=0.2.2"
 
 [lib]
 name = "ap_litert_smoke"
+crate-type = ["rlib", "cdylib"]
 path = "src/lib.rs"
 
 [[bin]]
