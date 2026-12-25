@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from humanpro.abpn import get_abpn_engine
+from humanpro.abpn import close_abpn_engine, get_abpn_engine
 from humanpro.batch_grid import (
     CELL_SIZE,
     ACTIVE_PHOTO_ROLE,
@@ -2504,6 +2504,7 @@ class HumanProWindow(QMainWindow):
         if model_worker is not None and model_worker.isRunning():
             model_worker.wait()
         self.session_cache.close()
+        close_abpn_engine()
         event.accept()
 
 
