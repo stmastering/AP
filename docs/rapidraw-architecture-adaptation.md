@@ -41,6 +41,31 @@ These are design references, not a requirement to copy the Rust/React/Tauri stac
 - `BatchWorker` performs sequential export in a worker, which is a useful memory-bounded baseline.
 - Existing preview workers use generation identifiers in several workflows; this should become a single documented render-coordination contract.
 
+## First selective-reuse audit (2026-12-25)
+
+The first comparison of AP's current code with the pinned RapidRAW source identifies these candidates:
+
+| Priority | Candidate | AP baseline | RapidRAW reference | Decision |
+|---|---|---|---|---|
+| 1 | RAW decode/develop | `image_io.py` currently returns 8-bit BGR; NEF/NRW/RAF prefer embedded JPEG previews, and other supported RAW formats use rawpy/LibRaw. This preserves camera rendering in some cases but does not give AP a unified high-bit-depth develop pipeline. | `src-tauri/src/decode/raw_processing.rs`, `decode/develop.rs`, `decode/demosaic.rs`, metadata and color-space modules. The implementation uses rawler plus substantial in-project processing. | Highest-value investigation. Audit rawler license/API and the exact module dependency closure. Prototype full-resolution linear/high-bit-depth decode behind an AP `RawDevelopBackend`; keep existing decoder as fallback until camera fixtures and color parity pass. |
+| 2 | Color management / working space | `tone_engine.py` and `lut_engine.py` operate on 8-bit BGR/sRGB data. The recipe has no explicit input/output profile or working-space contract. | `render/color_space.rs`, `render/agx.rs`, HDR and output conversion paths; the renderer works in a wider Rec.2020-based space. | High value, but not a drop-in port. First define AP's float/linear pixel contract and profile metadata; then port/test transfer curves, gamut handling and tone mapping independently. |
+| 3 | GPU image pipeline | `compute_backend.py` only detects OpenCV CUDA and accelerates a limited set of OpenCV operations. AP's renderer is currently a Python/NumPy/OpenCV sequence. | `render/gpu/processor.rs`, `render/gpu/pipelines.rs`, `render/gpu/compute.rs` and WGSL shaders. | Strategic candidate. Keep it behind an AP-owned native render service; do not make the PySide6 UI depend on RapidRAW's private Tauri `AppState`. Establish CPU reference fixtures before moving operations to wgpu. |
+| 4 | Preview scheduling/cache | AP now has `RenderRequest`, `RenderCoordinator` and generation-safe bounded cache. | `render/preview.rs`, preview workers and render-stage cache. | Reuse patterns selectively; AP already has a working foundation. Compare cancellation, cache keys and stage invalidation before replacing anything. |
+| 5 | Masks and face analysis | AP has its own MediaPipe/ABPN path and soft masks. | `masks/face.rs`, `masks/ai.rs`, cached face analysis and mask composition. | Reuse proven mask semantics only after AP fixture comparisons. ABPN remains an AP-specific additive retouch stage; do not create duplicate face detection without evidence it is needed. |
+
+### RAW module extraction gate
+
+The RapidRAW RAW implementation is not a single standalone file: `raw_processing.rs` imports the decoder, demosaic, develop, white-balance, camera-match, hot-pixel, metadata, color-space, geometry and image modules. Do not copy this file alone or assume that `rawler` by itself reproduces RapidRAW's output. Before implementation:
+
+1. Build the transitive dependency map and review each crate/file license.
+2. Identify the smallest reusable decode/develop boundary and expose an AP-owned interface.
+3. Preserve RAW source metadata, camera white balance, orientation, highlight headroom and embedded preview as separate concepts.
+4. Add a camera fixture matrix (Canon CR2/CR3, Nikon NEF/NRW, Fujifilm RAF, DNG where available) with documented decode outputs.
+5. Compare against trusted reference renders and test clipping, color, detail, orientation and memory on 24–45 MP files.
+6. Keep the existing decoder path available until the new backend passes the acceptance gate.
+
+**Current recommendation:** investigate RAW decode/develop first because AP currently falls back to embedded JPEG for several camera families and collapses the image into 8-bit BGR before editing. This is a technical priority for an audit/prototype, not permission to replace the current path before quality and licensing gates pass.
+
 ## Target AP layers
 
 1. **Presentation** — PySide6 widgets only: workspace, canvas, tool panels, filmstrip, dialogs and job/status UI.
