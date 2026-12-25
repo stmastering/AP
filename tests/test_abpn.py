@@ -112,6 +112,29 @@ def test_abpn_rejects_invalid_face_boxes(box):
         engine.retouch(image, mask, [box])
 
 
+@pytest.mark.parametrize(
+    "image, mask",
+    [
+        (np.zeros((20, 20, 3), dtype=np.float32), np.zeros((20, 20), dtype=np.uint8)),
+        (np.zeros((20, 20, 3), dtype=np.uint8), np.zeros((20, 20), dtype=np.float32)),
+        (np.zeros((20, 20), dtype=np.uint8), np.zeros((20, 20), dtype=np.uint8)),
+        (np.zeros((0, 20, 3), dtype=np.uint8), np.zeros((0, 20), dtype=np.uint8)),
+    ],
+)
+def test_abpn_rejects_invalid_image_or_mask_contract(image, mask):
+    engine = _engine()
+    with pytest.raises(ValueError):
+        engine.retouch(image, mask, [(1, 1, 10, 10)])
+
+
+def test_abpn_rejects_non_finite_strength():
+    engine = _engine()
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    mask = np.full((20, 20), 255, dtype=np.uint8)
+    with pytest.raises(ValueError, match="конечным числом"):
+        engine.retouch(image, mask, [(1, 1, 10, 10)], strength=float("nan"))
+
+
 def test_abpn_strength_zero_is_noop_without_model_invocation():
     engine = _engine()
     image = np.full((90,100,3), 93, dtype=np.uint8)
