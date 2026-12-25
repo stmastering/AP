@@ -118,10 +118,17 @@ jobs:
               artifacts/abpn-models/skin-blemish-768-gpu.tflite \
               artifacts/abpn-rust-output
       - name: Exercise AP ctypes adapter against native LiteRT cdylib
+        shell: bash
         run: |
-          python3 scripts/test_native_abpn_ctypes.py \
-            target/litert-rust-smoke/release/libap_litert_smoke.so \
-            artifacts/abpn-models artifacts/ap-native-ctypes-output
+          runtime_dir="$(find target/litert-rust-smoke/release/build -name libLiteRt.so -printf '%h\\n' -quit)"
+          if [ -z "$runtime_dir" ]; then
+            echo "LiteRT shared runtime was not found in Cargo build output" >&2
+            exit 1
+          fi
+          LD_LIBRARY_PATH="$runtime_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            python3 scripts/test_native_abpn_ctypes.py \
+              target/litert-rust-smoke/release/libap_litert_smoke.so \
+              artifacts/abpn-models artifacts/ap-native-ctypes-output
       - name: Compare native Rust outputs with Python LiteRT
         run: |
           python3 scripts/compare_litert_outputs.py artifacts/abpn-models artifacts/abpn-rust-output
