@@ -9,10 +9,11 @@ from humanpro.abpn import ABPNRetouchEngine
 
 
 class _FakeInterpreter:
-    def __init__(self, input_shape, output_shape, value):
+    def __init__(self, input_shape, output_shape, value, output_dtype=np.float32):
         self.input_shape = np.array(input_shape, dtype=np.int32)
         self.output_shape = np.array(output_shape, dtype=np.int32)
         self.value = value
+        self.output_dtype = output_dtype
         self.input = None
 
     def allocate_tensors(self):
@@ -22,7 +23,7 @@ class _FakeInterpreter:
         return [{"shape": self.input_shape, "dtype": np.float32, "index": 0}]
 
     def get_output_details(self):
-        return [{"shape": self.output_shape, "dtype": np.float32, "index": 1}]
+        return [{"shape": self.output_shape, "dtype": self.output_dtype, "index": 1}]
 
     def set_tensor(self, _index, value):
         self.input = value
@@ -67,6 +68,20 @@ def test_abpn_reports_runtime_tensor_abi_without_assuming_signatures():
     assert abi["blemish"]["outputs"][0]["shape"] == [1, 768, 768, 1]
     assert abi["smoothing"]["signatures"] is None
     assert abi["blemish"]["signatures"] is None
+
+
+def test_abpn_rejects_non_float32_output_tensors():
+    bad_smooth = _FakeInterpreter(
+        (1,512,512,3), (1,512,512,3), 0.5, output_dtype=np.uint8
+    )
+    good_blemish = _FakeInterpreter(
+        (1,768,768,3), (1,768,768,1), 0.0
+    )
+    with pytest.raises(RuntimeError, match="несовместимый выход"):
+        ABPNRetouchEngine(
+            smooth_interpreter=bad_smooth,
+            blemish_interpreter=good_blemish,
+        )
 
 
 def test_abpn_preserves_pixels_outside_existing_skin_mask():
