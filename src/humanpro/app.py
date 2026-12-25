@@ -51,7 +51,7 @@ from humanpro.render_pipeline import RecipeRenderer
 from humanpro.editor_session import EditorSession
 from humanpro.effects_engine import denoise_image, sharpen_image
 from humanpro.image_io import decode_image
-from humanpro.image_ops import blend_masked_preview, blend_masked_tiled
+from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
 from humanpro.lut_engine import import_lut, list_lut_groups
 from humanpro.model_manager import download_asset, ensure_required_models
