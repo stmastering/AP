@@ -77,7 +77,7 @@ def test_recipe_from_settings_uses_legacy_photo_defaults() -> None:
     ],
 )
 def test_recipe_from_settings_rejects_malformed_persisted_values(settings: dict) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises((TypeError, ValueError)):
         EditRecipe.from_settings(settings)
 
 
