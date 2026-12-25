@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from threading import Lock
+from typing import Protocol
 
 import cv2
 import numpy as np
@@ -14,12 +15,31 @@ _ENGINE_INIT_LOCK = Lock()
 _ENGINE_INSTANCE: ABPNRetouchEngine | None = None
 
 
+class ABPNInferenceBackend(Protocol):
+    """Backend boundary for normalized ABPN tensors; pixel processing stays AP-owned."""
+
+    def infer(self, model: str, input_tensor: np.ndarray) -> np.ndarray:
+        """Run 'smoothing' or 'blemish' on one normalized HWC float32 tensor."""
+
+    def model_abi(self) -> dict[str, object]:
+        """Describe the runtime-observed model tensor ABI."""
+
+
 class ABPNRetouchEngine:
     """Alibaba DAMO ABPN smoothing + neural blemish detection, LiteRT runtime."""
 
     def __init__(self, device: str | None = None, smooth_interpreter=None,
-                 blemish_interpreter=None) -> None:
+                 blemish_interpreter=None,
+                 inference_backend: ABPNInferenceBackend | None = None) -> None:
         self._inference_lock = Lock()
+        self._backend = inference_backend
+        if inference_backend is not None:
+            if smooth_interpreter is not None or blemish_interpreter is not None:
+                raise ValueError("ABPN: backend нельзя совмещать с injected interpreters")
+            self.smooth = self.blemish = None
+            self.smooth_input = self.blemish_input = None
+            self.smooth_output = self.blemish_output = None
+            return
         if smooth_interpreter is None or blemish_interpreter is None:
             try:
                 from ai_edge_litert.interpreter import Interpreter
@@ -103,6 +123,8 @@ class ABPNRetouchEngine:
 
     def model_abi(self) -> dict[str, object]:
         """Return runtime-observed tensor ABI; do not infer signatures from shapes."""
+        if self._backend is not None:
+            return self._backend.model_abi()
         return {
             "smoothing": self._tensor_metadata(self.smooth),
             "blemish": self._tensor_metadata(self.blemish),
@@ -122,16 +144,28 @@ class ABPNRetouchEngine:
         x0, y0 = round(cx-side/2), round(cy-side/2)
         return x0, y0, x0+side, y0+side
 
-    @staticmethod
-    def _invoke(interpreter, input_detail, output_detail, rgb: np.ndarray) -> np.ndarray:
-        tensor = cv2.resize(rgb, (int(input_detail["shape"][2]), int(input_detail["shape"][1])),
-                             interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-        interpreter.set_tensor(input_detail["index"], tensor[None, ...])
-        interpreter.invoke()
-        output = np.asarray(interpreter.get_tensor(output_detail["index"]), dtype=np.float32)
+    def _invoke(self, model: str, interpreter, input_detail, output_detail,
+                rgb: np.ndarray) -> np.ndarray:
+        if model == "smoothing":
+            size = SMOOTH_SIZE
+        elif model == "blemish":
+            size = BLEMISH_SIZE
+        else:
+            raise ValueError(f"ABPN: неизвестная модель {model}")
+        tensor = cv2.resize(
+            rgb, (size, size), interpolation=cv2.INTER_AREA
+        ).astype(np.float32) / 255.0
+        if self._backend is not None:
+            output = np.asarray(self._backend.infer(model, tensor), dtype=np.float32)
+        else:
+            interpreter.set_tensor(input_detail["index"], tensor[None, ...])
+            interpreter.invoke()
+            output = np.asarray(
+                interpreter.get_tensor(output_detail["index"]), dtype=np.float32
+            )[0]
         if not np.isfinite(output).all():
             raise RuntimeError("ABPN вернула NaN/Inf")
-        return output[0]
+        return output
 
     def retouch(self, bgr: np.ndarray, face_mask: np.ndarray,
                 face_boxes: list[tuple[float, float, float, float]],
@@ -189,7 +223,9 @@ class ABPNRetouchEngine:
                 crop = cv2.copyMakeBorder(crop, pt,pb,pl,pr,cv2.BORDER_REPLICATE)
             rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
 
-            smooth_layer = self._invoke(self.smooth, self.smooth_input, self.smooth_output, rgb)
+            smooth_layer = self._invoke(
+                "smoothing", self.smooth, self.smooth_input, self.smooth_output, rgb
+            )
             if smooth_layer.shape != (SMOOTH_SIZE, SMOOTH_SIZE, 3):
                 raise RuntimeError(f"ABPN smoothing output shape: {smooth_layer.shape}")
             source512 = cv2.resize(rgb, (SMOOTH_SIZE, SMOOTH_SIZE),
@@ -201,7 +237,9 @@ class ABPNRetouchEngine:
                                   (crop.shape[1], crop.shape[0]), interpolation=cv2.INTER_CUBIC)
             smoothed = cv2.cvtColor(smoothed, cv2.COLOR_RGB2BGR)
 
-            blemish_map = self._invoke(self.blemish, self.blemish_input, self.blemish_output, rgb)
+            blemish_map = self._invoke(
+                "blemish", self.blemish, self.blemish_input, self.blemish_output, rgb
+            )
             if blemish_map.shape != (BLEMISH_SIZE, BLEMISH_SIZE, 1):
                 raise RuntimeError(f"ABPN blemish output shape: {blemish_map.shape}")
             probability = cv2.resize(blemish_map[..., 0], (crop.shape[1], crop.shape[0]),
