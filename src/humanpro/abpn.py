@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from threading import Lock
 from typing import Protocol
@@ -129,6 +130,13 @@ class ABPNRetouchEngine:
             "smoothing": self._tensor_metadata(self.smooth),
             "blemish": self._tensor_metadata(self.blemish),
         }
+
+    def close(self) -> None:
+        """Release an optional native runtime after all worker threads stop."""
+        with self._inference_lock:
+            close_backend = getattr(self._backend, "close", None)
+            if callable(close_backend):
+                close_backend()
 
     @staticmethod
     def _square_box(box, width: int, height: int):
@@ -275,9 +283,46 @@ class ABPNRetouchEngine:
         return result
 
 
+def _create_abpn_engine() -> ABPNRetouchEngine:
+    backend_name = os.environ.get("AP_ABPN_BACKEND", "python").strip().lower()
+    if backend_name == "python":
+        return ABPNRetouchEngine()
+    if backend_name != "native":
+        raise RuntimeError(
+            f"Неизвестный AP_ABPN_BACKEND={backend_name!r}; используйте python или native"
+        )
+
+    library_path = os.environ.get("AP_ABPN_NATIVE_LIBRARY", "").strip()
+    if not library_path:
+        raise RuntimeError(
+            "Для AP_ABPN_BACKEND=native задайте AP_ABPN_NATIVE_LIBRARY "
+            "с путём к libap_litert_smoke (DLL/SO/DYLIB)"
+        )
+
+    # Import ctypes adapter only when explicitly selected. Python LiteRT remains
+    # the zero-configuration production default on machines without the cdylib.
+    from humanpro.abpn_native import NativeABPNBackend
+
+    backend = NativeABPNBackend(
+        library_path,
+        download_asset("abpn_smooth"),
+        download_asset("abpn_blemish"),
+    )
+    return ABPNRetouchEngine(inference_backend=backend)
+
+
 def get_abpn_engine() -> ABPNRetouchEngine:
     global _ENGINE_INSTANCE
     with _ENGINE_INIT_LOCK:
         if _ENGINE_INSTANCE is None:
-            _ENGINE_INSTANCE = ABPNRetouchEngine()
+            _ENGINE_INSTANCE = _create_abpn_engine()
         return _ENGINE_INSTANCE
+
+
+def close_abpn_engine() -> None:
+    """Release the process-wide ABPN runtime during orderly application exit."""
+    global _ENGINE_INSTANCE
+    with _ENGINE_INIT_LOCK:
+        engine, _ENGINE_INSTANCE = _ENGINE_INSTANCE, None
+        if engine is not None:
+            engine.close()
