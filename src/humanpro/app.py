@@ -443,21 +443,35 @@ class ExportWorker(QThread):
         noise_color: int = 0,
         sharpen_amount: int = 0,
         face_temperature: int = 0,
+        recipe: EditRecipe | None = None,
     ) -> None:
         super().__init__()
         self.image = image
         self.destination = destination
-        self.strength = strength
-        self.preset_id = preset_id
-        self.retouch_enabled = retouch_enabled
-        self.lut_strength = lut_strength
-        self.tone_settings = tone_settings
-        self.tint_settings = tint_settings
-        self.noise_luminance = noise_luminance
-        self.noise_color = noise_color
-        self.sharpen_amount = sharpen_amount
-        self.face_temperature = face_temperature
-        self.lut_mode = lut_mode
+        self.recipe = recipe or EditRecipe(
+            retouch_enabled=retouch_enabled,
+            retouch_strength=strength,
+            lut_id=preset_id,
+            lut_strength=lut_strength,
+            lut_mode=lut_mode,
+            temperature=tone_settings,
+            tint=tint_settings,
+            face_temperature=face_temperature,
+            noise_luminance=noise_luminance,
+            noise_color=noise_color,
+            sharpen_amount=sharpen_amount,
+        )
+        self.strength = self.recipe.retouch_strength
+        self.preset_id = self.recipe.lut_id
+        self.retouch_enabled = self.recipe.retouch_enabled
+        self.lut_strength = self.recipe.lut_strength
+        self.tone_settings = self.recipe.temperature
+        self.tint_settings = self.recipe.tint
+        self.noise_luminance = self.recipe.noise_luminance
+        self.noise_color = self.recipe.noise_color
+        self.sharpen_amount = self.recipe.sharpen_amount
+        self.face_temperature = self.recipe.face_temperature
+        self.lut_mode = self.recipe.lut_mode
 
     def run(self) -> None:
         masker = None
@@ -2009,9 +2023,8 @@ class HumanProWindow(QMainWindow):
         value = self.settings.value(self._photo_settings_key(path), {})
         return dict(value) if isinstance(value, dict) else {}
 
-    def _settings_from_controls(self) -> dict[str, object]:
-        # Persist a validated, versioned edit recipe rather than an ad-hoc set
-        # of widget values. The renderer still consumes the same parameters.
+    def _capture_edit_recipe(self) -> EditRecipe:
+        """Capture the current UI intent as one immutable document snapshot."""
         recipe = EditRecipe(
             retouch_enabled=(
                 self.image_path is not None
@@ -2030,7 +2043,11 @@ class HumanProWindow(QMainWindow):
         )
         if self.image_path is not None and self.edit_document.belongs_to(self.image_path):
             self.edit_document.set_recipe(recipe)
-        return recipe.to_dict()
+            return self.edit_document.recipe
+        return recipe
+
+    def _settings_from_controls(self) -> dict[str, object]:
+        return self._capture_edit_recipe().to_dict()
 
     def _push_undo(self, label: str, snapshots: list[tuple[Path, dict[str, object]]]) -> None:
         if snapshots and not self._restoring_undo:
@@ -2208,16 +2225,17 @@ class HumanProWindow(QMainWindow):
     def render(self, *_: object) -> None:
         if self.preview_original is None:
             return
+        recipe = self._capture_edit_recipe()
         # Stage 1: expensive AI compositing. Color controls never invalidate it.
         base_key = (
             id(self.preview_original), id(self.preview_ai),
-            id(self.preview_mask), self.strength.value(),
+            id(self.preview_mask), recipe.retouch_strength,
         )
         if self._render_base_cache is None or self._render_base_cache_key != base_key:
             if self.preview_mask is not None and self.preview_ai is not None:
                 base = blend_masked_preview(
                     self.preview_original, self.preview_ai, self.preview_mask,
-                    self.strength.value(),
+                    recipe.retouch_strength,
                 )
             else:
                 base = self.preview_original
@@ -2228,14 +2246,14 @@ class HumanProWindow(QMainWindow):
             self._render_face_wb_cache_key = None
 
         # Stage 2: LUT. Temperature and face-temperature changes reuse this.
-        preset_id = self.preset_combo.currentData()
-        lut_mode = self.lut_mode_combo.currentData() or "normal"
-        lut_key = (base_key, preset_id, self.lut_strength.value(), lut_mode)
+        preset_id = recipe.lut_id
+        lut_mode = recipe.lut_mode
+        lut_key = (base_key, preset_id, recipe.lut_strength, lut_mode)
         if self._render_lut_cache is None or self._render_lut_cache_key != lut_key:
             try:
                 self._render_lut_cache = (
                     apply_color_lut(
-                        self._render_base_cache, preset_id, self.lut_strength.value(), lut_mode
+                        self._render_base_cache, preset_id, recipe.lut_strength, lut_mode
                     ) if preset_id else self._render_base_cache
                 )
                 self._render_lut_cache_key = lut_key
@@ -2247,20 +2265,20 @@ class HumanProWindow(QMainWindow):
                 self._render_lut_cache_key = lut_key
 
         # Stage 3: global white balance. Face white balance is independent.
-        wb_key = (lut_key, self.temperature_slider.value(), self.tint_slider.value())
+        wb_key = (lut_key, recipe.temperature, recipe.tint)
         if self._render_wb_cache is None or self._render_wb_cache_key != wb_key:
             self._render_wb_cache = apply_white_balance(
-                self._render_lut_cache, self.temperature_slider.value(), self.tint_slider.value()
+                self._render_lut_cache, recipe.temperature, recipe.tint
             )
             self._render_wb_cache_key = wb_key
             self._render_face_wb_cache_key = None
 
         # Stage 4: optional face-only white balance.
-        face_key = (wb_key, id(self.preview_mask), self.face_wb_temperature.value())
+        face_key = (wb_key, id(self.preview_mask), recipe.face_temperature)
         if self._render_face_wb_cache is None or self._render_face_wb_cache_key != face_key:
             if self.preview_mask is not None and np.any(self.preview_mask):
                 self._render_face_wb_cache = apply_face_white_balance(
-                    self._render_wb_cache, self.face_wb_temperature.value(),
+                    self._render_wb_cache, recipe.face_temperature,
                     self.preview_mask, 100,
                 )
             else:
@@ -2268,13 +2286,13 @@ class HumanProWindow(QMainWindow):
             self._render_face_wb_cache_key = face_key
 
         detail_key = (
-            face_key, self.noise_luminance.value(), self.noise_color.value(),
-            self.sharpen_amount.value(),
+            face_key, recipe.noise_luminance, recipe.noise_color,
+            recipe.sharpen_amount,
         )
         self._current_detail_key = detail_key
         if self._render_detail_cache is not None and self._render_detail_cache_key == detail_key:
             self.preview_result = self._render_detail_cache
-        elif not (self.noise_luminance.value() or self.noise_color.value() or self.sharpen_amount.value()):
+        elif not (recipe.noise_luminance or recipe.noise_color or recipe.sharpen_amount):
             self.detail_generation += 1
             self.pending_detail_request = None
             self.preview_result = self._render_face_wb_cache
@@ -2282,8 +2300,8 @@ class HumanProWindow(QMainWindow):
             self._render_detail_cache_key = detail_key
         else:
             request = (
-                self._render_face_wb_cache.copy(), self.noise_luminance.value(),
-                self.noise_color.value(), self.sharpen_amount.value(), detail_key,
+                self._render_face_wb_cache.copy(), recipe.noise_luminance,
+                recipe.noise_color, recipe.sharpen_amount, detail_key,
             )
             if self.detail_worker is not None and self.detail_worker.isRunning():
                 if self.detail_worker_key != detail_key:
@@ -2454,6 +2472,7 @@ class HumanProWindow(QMainWindow):
         elif Path(filename).suffix.lower() not in {".jpg", ".jpeg", ".tif", ".tiff"}:
             filename = str(Path(filename).with_suffix(".jpg" if "JPEG" in selected_filter else ".tif"))
 
+        recipe = self._capture_edit_recipe()
         self._quiesce_preview_workers()
         self.open_button.setEnabled(False)
         self.queue.setEnabled(False)
@@ -2477,6 +2496,7 @@ class HumanProWindow(QMainWindow):
             self.noise_color.value(),
             self.sharpen_amount.value(),
             self.face_wb_temperature.value(),
+            recipe=recipe,
         )
         self.export_progress.setValue(0)
         self.export_progress.setFormat("%p% • подготовка")
