@@ -44,6 +44,7 @@ from humanpro.batch_grid import (
     collect_image_paths,
     thumbnail_tile_size,
 )
+from humanpro.edit_document import EditDocument
 from humanpro.edit_history import EditHistory
 from humanpro.edit_recipe import EditRecipe
 from humanpro.editor_session import EditorSession
@@ -555,6 +556,7 @@ class HumanProWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.document_session = EditorSession()
+        self.edit_document = EditDocument()
         self.setWindowTitle("Auto-Portraits")
         self.session_cache = SessionPreviewCache()
         self.setWindowIcon(_application_icon())
@@ -1126,6 +1128,7 @@ class HumanProWindow(QMainWindow):
 
     def _clear_active_photo(self) -> None:
         self.document_session.clear_source()
+        self.edit_document.clear()
         for worker in self.preview_workers:
             worker.cancel()
         self.original = None
@@ -1489,6 +1492,7 @@ class HumanProWindow(QMainWindow):
         self.preview.processed_border = False
         self.original = np.ascontiguousarray(image)
         self.image_path = path
+        self.edit_document.activate(path)
         self.show_original = False
         height, width = image.shape[:2]
         self.preview_original = preview if preview is not None else self.original
@@ -2024,6 +2028,8 @@ class HumanProWindow(QMainWindow):
             noise_color=self.noise_color.value(),
             sharpen_amount=self.sharpen_amount.value(),
         )
+        if self.image_path is not None and self.edit_document.belongs_to(self.image_path):
+            self.edit_document.set_recipe(recipe)
         return recipe.to_dict()
 
     def _push_undo(self, label: str, snapshots: list[tuple[Path, dict[str, object]]]) -> None:
@@ -2084,6 +2090,7 @@ class HumanProWindow(QMainWindow):
         self.noise_luminance_percent.setText(f"{self.noise_luminance.value()}%")
         self.noise_color_percent.setText(f"{self.noise_color.value()}%")
         self.sharpen_percent.setText(f"{self.sharpen_amount.value()}%")
+        self._settings_from_controls()
 
     def _paste_settings(self) -> None:
         if self._copied_settings is None:
