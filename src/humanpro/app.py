@@ -48,6 +48,8 @@ from humanpro.edit_document import EditDocument
 from humanpro.edit_history import EditHistory
 from humanpro.edit_recipe import EditRecipe
 from humanpro.render_pipeline import RecipeRenderer
+from humanpro.render_contract import RenderRequest
+from humanpro.render_coordinator import RenderCoordinator
 from humanpro.editor_session import EditorSession
 from humanpro.effects_engine import denoise_image, sharpen_image
 from humanpro.image_io import decode_image
@@ -467,6 +469,8 @@ class HumanProWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.document_session = EditorSession()
+        self.render_coordinator = RenderCoordinator(max_cache_bytes=PREVIEW_CACHE_MAX_BYTES)
+        self.detail_render_request: RenderRequest | None = None
         self.edit_document = EditDocument()
         self.setWindowTitle("Auto-Portraits")
         self.session_cache = SessionPreviewCache()
@@ -2196,6 +2200,19 @@ class HumanProWindow(QMainWindow):
         self.detail_generation += 1
         generation = self.detail_generation
         worker = DetailPreviewWorker(image, luminance, color, sharpen, generation)
+        source_key = self.current_preview_cache_key or str(self.image_path.resolve())
+        request = RenderRequest(
+            document_id=str(self.image_path.resolve()),
+            generation=generation,
+            source_key=source_key,
+            recipe_json=self._capture_edit_recipe().to_json(),
+            output_size=(int(image.shape[1]), int(image.shape[0])),
+            purpose="preview",
+            quality="interactive",
+        )
+        if not self.render_coordinator.begin(request):
+            return
+        self.detail_render_request = request
         self.detail_worker = worker
         self.detail_worker_key = key
         worker.completed.connect(self._detail_preview_completed)
@@ -2206,7 +2223,14 @@ class HumanProWindow(QMainWindow):
     def _detail_preview_completed(
         self, generation: int, result: np.ndarray, _unused: object
     ) -> None:
-        if generation != self.detail_generation or self.detail_worker_key != self._current_detail_key:
+        request = self.detail_render_request
+        if (
+            generation != self.detail_generation
+            or self.detail_worker_key != self._current_detail_key
+            or request is None
+            or request.generation != generation
+            or not self.render_coordinator.publish(request, result)
+        ):
             return
         self._render_detail_cache = result
         self._render_detail_cache_key = self.detail_worker_key
@@ -2222,6 +2246,7 @@ class HumanProWindow(QMainWindow):
         if self.detail_worker is worker:
             self.detail_worker = None
             self.detail_worker_key = None
+            self.detail_render_request = None
         worker.deleteLater()
         pending = self.pending_detail_request
         self.pending_detail_request = None
