@@ -2184,10 +2184,14 @@ class HumanProWindow(QMainWindow):
                 if self.detail_worker_key != detail_key:
                     self.pending_detail_request = request
             else:
-                self._start_detail_preview(request)
+                cache_hit = self._start_detail_preview(request)
+                if cache_hit:
+                    self.preview_result = self._render_detail_cache
             # Keep interaction responsive with the last completed stage while
             # the full detail pass runs off the GUI thread.
-            self.preview_result = self._render_face_wb_cache
+            if not (self._render_detail_cache is not None
+                    and self._render_detail_cache_key == detail_key):
+                self.preview_result = self._render_face_wb_cache
         self.preset_combo.setEnabled(True)
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
@@ -2195,30 +2199,39 @@ class HumanProWindow(QMainWindow):
 
     def _start_detail_preview(
         self, request: tuple[np.ndarray, int, int, int, tuple[object, ...]]
-    ) -> None:
+    ) -> bool:
         image, luminance, color, sharpen, key = request
         self.detail_generation += 1
         generation = self.detail_generation
-        worker = DetailPreviewWorker(image, luminance, color, sharpen, generation)
-        source_key = self.current_preview_cache_key or str(self.image_path.resolve())
-        request = RenderRequest(
+        render_request = RenderRequest(
             document_id=str(self.image_path.resolve()),
             generation=generation,
-            source_key=source_key,
+            source_key=self.current_preview_cache_key or str(self.image_path.resolve()),
             recipe_json=self._capture_edit_recipe().to_json(),
             output_size=(int(image.shape[1]), int(image.shape[0])),
             purpose="preview",
             quality="interactive",
         )
-        if not self.render_coordinator.begin(request):
-            return
-        self.detail_render_request = request
+        if not self.render_coordinator.begin(render_request):
+            return False
+        cached = self.render_coordinator.cached(render_request)
+        if cached is not None:
+            self._render_detail_cache = cached
+            self._render_detail_cache_key = key
+            self.preview_result = cached
+            if not self.show_original:
+                self._show(cached)
+            return True
+
+        worker = DetailPreviewWorker(image, luminance, color, sharpen, generation)
+        self.detail_render_request = render_request
         self.detail_worker = worker
         self.detail_worker_key = key
         worker.completed.connect(self._detail_preview_completed)
         worker.failed.connect(self._detail_preview_failed)
         worker.finished.connect(lambda worker=worker: self._detail_preview_finished(worker))
         worker.start()
+        return False
 
     def _detail_preview_completed(
         self, generation: int, result: np.ndarray, _unused: object
