@@ -95,4 +95,8 @@ The exact ordering of color transforms, portrait AI and geometry-dependent effec
 
 ## Licensing and reuse
 
-RapidRAW is AGPL-3.0. This document adopts architectural ideas and describes AP-owned interfaces; it does not authorize copying RapidRAW source code, shaders, assets, UI artwork or other protected implementation. Any direct code reuse or derivative implementation requires a separate license and distribution review before it is introduced into AP. Keep the pinned RapidRAW checkout as a research/reference artifact only, not a runtime dependency.
+Project direction approved by the AP owner: AP may selectively reuse and adapt proven RapidRAW source modules, algorithms and implementation techniques to improve AP. This approval does not mean importing the RapidRAW application wholesale, replacing AP's product identity, or adopting its UI as AP's interface.
+
+RapidRAW is licensed under AGPL-3.0. Every reused file/module must be reviewed for its exact license and provenance; preserve copyright headers and notices, record source commit and modified files, and assess AGPL obligations for the resulting combined/distributed product before shipping. The project owner's approval does not waive third-party license terms. Do not copy assets, icons, artwork, translations or UI components unless their individual rights and intended use are also checked.
+
+Keep RapidRAW pinned as a reproducible source/reference for audits and selective extraction. A selected module may become an AP-owned adapted module or a maintained integration layer after its dependencies, build impact, API boundary and license obligations are documented. Do not add a wholesale RapidRAW application/runtime dependency merely for convenience.
