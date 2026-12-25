@@ -2259,11 +2259,14 @@ class HumanProWindow(QMainWindow):
             self.status.setText(f"Ошибка детализации: {message}")
 
     def _detail_preview_finished(self, worker: DetailPreviewWorker) -> None:
-        if self.detail_worker is worker:
+        is_current_worker = self.detail_worker is worker
+        if is_current_worker:
             self.detail_worker = None
             self.detail_worker_key = None
             self.detail_render_request = None
         worker.deleteLater()
+        if not is_current_worker:
+            return
         pending = self.pending_detail_request
         self.pending_detail_request = None
         if pending is not None and pending[4] == self._current_detail_key:
