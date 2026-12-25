@@ -8,7 +8,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from humanpro.abpn_native import NativeABPNBackend  # noqa: E402
+from humanpro.abpn_native import NativeABPNBackend
 
 
 def patterned_input(size: int) -> np.ndarray:
