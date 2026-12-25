@@ -333,4 +333,11 @@ The isolated `integration/litert-rust-smoke` crate is pinned to the published `g
 
 This proves the published Rust crate can load and execute both exact model files on the CI Linux x86_64 CPU target. The test deliberately runs CPU only; LiteRT's optional GPU delegate libraries were not present in the hosted runner, and no GPU inference claim is made.
 
-A follow-up CI gate now saves the Rust float outputs and runs the same constant input through the Python LiteRT interpreter, comparing tensors with `rtol=1e-4` and `atol=1e-5`. This is a deterministic runtime parity fixture, not a representative photographic-quality test. It checks backend numerical consistency for a fixed input but does not validate preprocessing, BGR/RGB conversion, image resizing, face crops, masks, compositing, or final retouch pixels. The parity gate is pending its first CI result.
+A follow-up CI gate saves the Rust float outputs and runs the same deterministic patterned input through the Python LiteRT interpreter, comparing tensors with `rtol=1e-4` and `atol=1e-5`. It passed in CI run `51800009381` on commit `ed75b2286315f20a8666dfcfb6fefc26efda3328`: both models reported `max_abs_error=0` and `mean_abs_error=0` against Python LiteRT 2.5.0. This validates exact CPU backend output parity for that synthetic fixture, not representative photographic quality. It does not validate AP preprocessing, BGR/RGB conversion, image resizing, face crops, masks, compositing, or final retouch pixels.
+
+
+### Native LiteRT CPU parity gate passed (2026-12-25)
+
+CI run [51800009381](https://github.com/stmastering/AP/actions/runs/51800009381) completed successfully for commit `ed75b2286315f20a8666dfcfb6fefc26efda3328`. The native Rust runner built against the pinned `google-ai-edge-litert` 0.2.2 crate and LiteRT 2.5.0 SDK, loaded both checksum-verified ABPN models, and executed them with the CPU/XNNPACK accelerator. The Python LiteRT 2.5.0 comparison reported `max_abs_error=0` and `mean_abs_error=0` for both smoothing and blemish outputs on the deterministic patterned input. Windows lint/tests and the Python ABPN runtime job also passed in the same run.
+
+This closes the native runtime loading and synthetic CPU backend parity gates. It does not establish image-quality parity or GPU inference. The next required gate remains the host-side RapidRAW producer/cache integration and full preview/export validation using fixed portrait fixtures, masks, geometry changes, and ABPN compositing.
