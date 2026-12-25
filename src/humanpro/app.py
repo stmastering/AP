@@ -1512,10 +1512,14 @@ class HumanProWindow(QMainWindow):
         self.preset_combo.setEnabled(True)
         self.lut_strength.setEnabled(True)
         self.lut_mode_combo.setEnabled(True)
-        self.render()
         self.current_preview_cache_key = self._preview_cache_key(path)
         self.queue.set_photo_progress(str(path), -1)
         photo_settings = self._get_photo_settings(path)
+        path_key = str(path.resolve())
+        if bool(photo_settings.get("retouch_enabled", False)):
+            self.ai_enabled_paths.add(path_key)
+        else:
+            self.ai_enabled_paths.discard(path_key)
         self.strength.blockSignals(True)
         self.strength.setValue(int(photo_settings.get("retouch_strength", 65)))
         self.strength.blockSignals(False)
