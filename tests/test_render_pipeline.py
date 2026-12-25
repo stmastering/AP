@@ -140,3 +140,16 @@ def test_renderer_fails_closed_when_ai_masking_fails(monkeypatch) -> None:
         RecipeRenderer().render(
             image, EditRecipe(retouch_enabled=True)
         )
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        np.zeros((8, 8, 3), dtype=np.float32),
+        np.zeros((8, 8), dtype=np.uint8),
+        np.zeros((0, 8, 3), dtype=np.uint8),
+    ],
+)
+def test_renderer_rejects_invalid_source_image_contract(image: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="non-empty uint8 BGR"):
+        RecipeRenderer().render(image, EditRecipe())
