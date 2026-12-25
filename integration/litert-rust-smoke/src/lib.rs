@@ -146,3 +146,164 @@ mod tests {
         assert!(validate_tensor("smoothing", "input", &[0.0, 0.5, 1.0], 3).is_ok());
     }
 }
+
+
+use std::ffi::{CStr, c_char};
+use std::os::raw::c_int;
+use std::sync::Mutex;
+
+/// Opaque, thread-safe handle for the C ABI. The mutex serializes LiteRT's
+/// mutable signature runners when called from Python worker threads.
+pub struct ApAbpnHandle {
+    runtime: Mutex<AbpnRuntime>,
+}
+
+/// Owned inference output. Release exactly once with ap_abpn_buffer_free.
+#[repr(C)]
+pub struct ApAbpnBuffer {
+    pub data: *mut f32,
+    pub len: usize,
+}
+
+impl ApAbpnBuffer {
+    fn empty() -> Self {
+        Self { data: std::ptr::null_mut(), len: 0 }
+    }
+}
+
+unsafe fn write_error(buffer: *mut c_char, capacity: usize, message: &str) {
+    if buffer.is_null() || capacity == 0 {
+        return;
+    }
+    let bytes = message.as_bytes();
+    let count = bytes.len().min(capacity - 1);
+    // SAFETY: caller provides a writable buffer of at least capacity bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.cast::<u8>(), count);
+        *buffer.add(count) = 0;
+    }
+}
+
+/// Create both persistent CPU model sessions.
+///
+/// # Safety
+/// All pointers must be valid for their documented lengths. out_handle must
+/// point to writable storage. Paths must be NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn ap_abpn_create(
+    smoothing_path: *const c_char,
+    blemish_path: *const c_char,
+    out_handle: *mut *mut ApAbpnHandle,
+    error_buffer: *mut c_char,
+    error_capacity: usize,
+) -> c_int {
+    if out_handle.is_null() || smoothing_path.is_null() || blemish_path.is_null() {
+        unsafe { write_error(error_buffer, error_capacity, "null argument") };
+        return 1;
+    }
+    // SAFETY: caller guarantees valid NUL-terminated strings.
+    let paths = unsafe {
+        (CStr::from_ptr(smoothing_path).to_str(),
+         CStr::from_ptr(blemish_path).to_str())
+    };
+    let (smooth, blemish) = match paths {
+        (Ok(smooth), Ok(blemish)) => (smooth, blemish),
+        _ => {
+            unsafe { write_error(error_buffer, error_capacity, "model paths must be UTF-8") };
+            return 2;
+        }
+    };
+    match AbpnRuntime::load(smooth, blemish) {
+        Ok(runtime) => {
+            let handle = Box::new(ApAbpnHandle { runtime: Mutex::new(runtime) });
+            unsafe { *out_handle = Box::into_raw(handle) };
+            0
+        }
+        Err(error) => {
+            unsafe { write_error(error_buffer, error_capacity, &error.to_string()) };
+            3
+        }
+    }
+}
+
+/// Run one model: model_id 0 = smoothing, 1 = blemish.
+///
+/// # Safety
+/// handle must be live; input must contain input_len readable floats; output
+/// pointers must be writable. Release successful output exactly once using
+/// ap_abpn_buffer_free.
+#[no_mangle]
+pub unsafe extern "C" fn ap_abpn_infer(
+    handle: *mut ApAbpnHandle,
+    model_id: u32,
+    input: *const f32,
+    input_len: usize,
+    output: *mut ApAbpnBuffer,
+    error_buffer: *mut c_char,
+    error_capacity: usize,
+) -> c_int {
+    if handle.is_null() || input.is_null() || output.is_null() {
+        unsafe { write_error(error_buffer, error_capacity, "null argument") };
+        return 1;
+    }
+    unsafe { *output = ApAbpnBuffer::empty() };
+    // SAFETY: caller guarantees input points to input_len readable floats.
+    let input = unsafe { std::slice::from_raw_parts(input, input_len) };
+    // SAFETY: handle must remain live for the duration of this call.
+    let handle = unsafe { &*handle };
+    let mut runtime = match handle.runtime.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            unsafe { write_error(error_buffer, error_capacity, "runtime mutex poisoned") };
+            return 2;
+        }
+    };
+    let result = match model_id {
+        0 => runtime.run_smoothing(input),
+        1 => runtime.run_blemish(input),
+        _ => {
+            unsafe { write_error(error_buffer, error_capacity, "unknown model id") };
+            return 3;
+        }
+    };
+    match result {
+        Ok(values) => {
+            let boxed = values.into_boxed_slice();
+            let len = boxed.len();
+            let data = Box::into_raw(boxed).cast::<f32>();
+            unsafe { *output = ApAbpnBuffer { data, len } };
+            0
+        }
+        Err(error) => {
+            unsafe { write_error(error_buffer, error_capacity, &error.to_string()) };
+            4
+        }
+    }
+}
+
+/// Release an output buffer returned by ap_abpn_infer.
+///
+/// # Safety
+/// buffer must be an unfreed buffer returned by this library, not modified
+/// by the caller. Passing it more than once is undefined behavior.
+#[no_mangle]
+pub unsafe extern "C" fn ap_abpn_buffer_free(buffer: ApAbpnBuffer) {
+    if buffer.data.is_null() {
+        return;
+    }
+    // SAFETY: pointer and length originate from Box<[f32]> in ap_abpn_infer.
+    let slice = std::ptr::slice_from_raw_parts_mut(buffer.data, buffer.len);
+    unsafe { drop(Box::from_raw(slice)) };
+}
+
+/// Destroy a handle created by ap_abpn_create.
+///
+/// # Safety
+/// handle must be live and must not be used concurrently or after this call.
+#[no_mangle]
+pub unsafe extern "C" fn ap_abpn_destroy(handle: *mut ApAbpnHandle) {
+    if !handle.is_null() {
+        // SAFETY: ownership was transferred by Box::into_raw in ap_abpn_create.
+        unsafe { drop(Box::from_raw(handle)) };
+    }
+}
