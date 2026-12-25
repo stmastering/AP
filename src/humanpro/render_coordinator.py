@@ -77,8 +77,12 @@ class RenderCoordinator:
             if previous is not None:
                 self._cache_bytes -= previous.size_bytes
             if image.nbytes <= self.max_cache_bytes:
-                self._cache[key] = CachedRender(image, int(image.nbytes))
-                self._cache_bytes += int(image.nbytes)
+                # The cache owns an immutable snapshot. Workers and UI consumers
+                # may still hold the original array, so never retain that buffer.
+                snapshot = np.array(image, copy=True, order="C")
+                snapshot.setflags(write=False)
+                self._cache[key] = CachedRender(snapshot, int(snapshot.nbytes))
+                self._cache_bytes += int(snapshot.nbytes)
                 while self._cache_bytes > self.max_cache_bytes and self._cache:
                     _, evicted = self._cache.popitem(last=False)
                     self._cache_bytes -= evicted.size_bytes

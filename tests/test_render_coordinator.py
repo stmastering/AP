@@ -39,7 +39,11 @@ def test_identical_render_is_reused_across_generations() -> None:
     assert coordinator.begin(first)
     assert coordinator.publish(first, image)
     assert coordinator.begin(second)
-    assert coordinator.cached(second) is image
+    cached = coordinator.cached(second)
+    assert cached is not None
+    np.testing.assert_array_equal(cached, image)
+    assert not np.shares_memory(cached, image)
+    assert not cached.flags.writeable
 
 
 def test_cache_is_bounded_and_evicts_least_recently_used() -> None:
@@ -53,12 +57,16 @@ def test_cache_is_bounded_and_evicts_least_recently_used() -> None:
     assert coordinator.publish(first, image)
     assert coordinator.begin(second)
     assert coordinator.publish(second, image)
-    assert coordinator.cached(first) is image
+    cached_first = coordinator.cached(first)
+    assert cached_first is not None
+    np.testing.assert_array_equal(cached_first, image)
     assert coordinator.begin(third)
     assert coordinator.publish(third, image)
 
     assert coordinator.cached(second) is None
-    assert coordinator.cached(first) is image
+    cached_first = coordinator.cached(first)
+    assert cached_first is not None
+    np.testing.assert_array_equal(cached_first, image)
     assert coordinator.cache_bytes == image.nbytes * 2
 
 
@@ -84,3 +92,20 @@ def test_publish_rejects_dimensions_that_do_not_match_request() -> None:
         coordinator.publish(current, wrong_size)
     assert coordinator.cache_bytes == 0
 
+
+
+
+def test_cache_snapshot_isolated_from_source_and_read_only() -> None:
+    coordinator = RenderCoordinator()
+    current = request(1)
+    source = np.full((48, 64, 3), 32, dtype=np.uint8)
+    assert coordinator.begin(current)
+    assert coordinator.publish(current, source)
+
+    source[:] = 255
+    cached = coordinator.cached(current)
+    assert cached is not None
+    assert np.all(cached == 32)
+    assert not cached.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        cached[0, 0, 0] = 0
