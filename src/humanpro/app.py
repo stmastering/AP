@@ -1400,6 +1400,11 @@ class HumanProWindow(QMainWindow):
     def _load_image_array(
         self, path: Path, image: np.ndarray, preview: np.ndarray | None = None,
     ) -> None:
+        # A previous photo's detail worker may still be finishing. Advance its
+        # token before changing the active image so it cannot publish into this view.
+        self.detail_generation += 1
+        self.pending_detail_request = None
+        self._current_detail_key = None
         if self.image_path is not None and self.image_path != path:
             self._save_current_photo_settings()
         self.preview.zoom = 1.0
