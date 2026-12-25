@@ -53,7 +53,7 @@ impl ModelSession {
 ///
 /// A runtime instance is intentionally mutated through the Rust mutable
 /// reference API: callers serialize access to each stateful SignatureRunner.
-/// The later AP FFI boundary can place this value behind a Mutex for worker-thread access.
+/// The AP C ABI wraps this runtime in a Mutex for worker-thread access.
 pub struct AbpnRuntime {
     smoothing: ModelSession,
     blemish: ModelSession,
@@ -197,8 +197,14 @@ pub unsafe extern "C" fn ap_abpn_create(
     error_buffer: *mut c_char,
     error_capacity: usize,
 ) -> c_int {
-    if out_handle.is_null() || smoothing_path.is_null() || blemish_path.is_null() {
-        unsafe { write_error(error_buffer, error_capacity, "null argument") };
+    if out_handle.is_null() {
+        unsafe { write_error(error_buffer, error_capacity, "null out_handle") };
+        return 1;
+    }
+    // Ensure callers never observe an uninitialized handle after any failure.
+    unsafe { *out_handle = std::ptr::null_mut() };
+    if smoothing_path.is_null() || blemish_path.is_null() {
+        unsafe { write_error(error_buffer, error_capacity, "null model path") };
         return 1;
     }
     // SAFETY: caller guarantees valid NUL-terminated strings.
