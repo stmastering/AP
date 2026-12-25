@@ -45,6 +45,7 @@ from humanpro.batch_grid import (
     thumbnail_tile_size,
 )
 from humanpro.edit_recipe import EditRecipe
+from humanpro.editor_session import EditorSession
 from humanpro.effects_engine import denoise_image, sharpen_image
 from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview, blend_masked_tiled
@@ -545,8 +546,14 @@ class ClickableLabel(QLabel):
 
 
 class HumanProWindow(QMainWindow):
+    @property
+    def preview_generation(self) -> int:
+        """Compatibility view of the active document session generation."""
+        return self.document_session.generation
+
     def __init__(self) -> None:
         super().__init__()
+        self.document_session = EditorSession()
         self.setWindowTitle("Auto-Portraits")
         self.session_cache = SessionPreviewCache()
         self.setWindowIcon(_application_icon())
@@ -598,7 +605,6 @@ class HumanProWindow(QMainWindow):
         self.worker: BatchWorker | None = None
         self.preview_workers: list[PreviewWorker] = []
         self.pending_preview: tuple[np.ndarray, int] | None = None
-        self.preview_generation = 0
         self.export_worker: ExportWorker | None = None
         self.thumbnail_workers: list[ThumbnailWorker] = []
         self.image_load_workers: list[ImageLoadWorker] = []
@@ -1118,7 +1124,7 @@ class HumanProWindow(QMainWindow):
         self._update_photo_count()
 
     def _clear_active_photo(self) -> None:
-        self.preview_generation += 1
+        self.document_session.clear_source()
         for worker in self.preview_workers:
             worker.cancel()
         self.original = None
@@ -1347,8 +1353,7 @@ class HumanProWindow(QMainWindow):
             cached_preview = None
         if cached_preview is not None:
             self._show(cached_preview)
-        self.preview_generation += 1
-        generation = self.preview_generation
+        generation = self.document_session.activate_source(path)
         self.status.setText(f"Загрузка фото… {path.name}")
         self.pending_image_load = (path, generation)
         self._cleanup_image_load_workers()
@@ -1565,8 +1570,7 @@ class HumanProWindow(QMainWindow):
         self.reset_button.setEnabled(False)
         for worker in self.preview_workers:
             worker.cancel()
-        self.preview_generation += 1
-        generation = self.preview_generation
+        generation = self.document_session.advance_generation()
 
         cached = self.preview_cache.get(self.current_preview_cache_key)
         if cached is not None:
