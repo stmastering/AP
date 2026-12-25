@@ -104,6 +104,26 @@ class EditRecipe:
         )
 
     @classmethod
+    def from_settings_sanitized(cls, settings: Mapping[str, object]) -> EditRecipe:
+        """Recover persisted settings field by field without losing valid edits.
+
+        The strict from_settings() API remains useful at trust boundaries such as
+        batch snapshot creation. UI restoration instead uses this recovery path:
+        malformed legacy or externally modified values fall back independently
+        to the established per-photo defaults.
+        """
+        defaults = cls.from_settings({}).to_dict()
+        sanitized: dict[str, object] = {}
+        for name, default in defaults.items():
+            value = settings.get(name, default)
+            try:
+                cls.from_settings({**defaults, name: value})
+            except (TypeError, ValueError):
+                value = default
+            sanitized[name] = value
+        return cls.from_settings(sanitized)
+
+    @classmethod
     def from_json(cls, payload: str) -> EditRecipe:
         try:
             data: Any = json.loads(payload)
