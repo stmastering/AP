@@ -651,7 +651,7 @@ class HumanProWindow(QMainWindow):
         self.copy_settings_button.clicked.connect(self._copy_settings)
         self.paste_settings_button.clicked.connect(self._paste_settings)
         self.paste_settings_button.setEnabled(False)
-        for shortcut, callback in (("Ctrl+C", self._copy_settings), ("Ctrl+V", self._paste_settings), ("Ctrl+Z", self._undo_last_action)):
+        for shortcut, callback in (("Ctrl+C", self._copy_settings), ("Ctrl+V", self._paste_settings), ("Ctrl+Z", self._undo_last_action), ("Ctrl+Y", self._redo_last_action), ("Ctrl+Shift+Z", self._redo_last_action)):
             action = QAction(self)
             action.setShortcut(shortcut)
             action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
@@ -2099,10 +2099,7 @@ class HumanProWindow(QMainWindow):
             self._last_saved_settings = dict(self._copied_settings)
             self._schedule_render()
 
-    def _undo_last_action(self) -> None:
-        entry = self._edit_history.pop_undo()
-        if entry is None:
-            return
+    def _restore_history_entry(self, entry) -> None:
         snapshots = list(entry.snapshots)
         self._restoring_undo = True
         try:
@@ -2110,13 +2107,37 @@ class HumanProWindow(QMainWindow):
                 self.settings.setValue(self._photo_settings_key(path), saved)
             self.settings.sync()
             if self.image_path is not None:
-                current = next((saved for path, saved in snapshots if path.resolve() == self.image_path.resolve()), None)
+                current = next(
+                    (saved for path, saved in snapshots if path.resolve() == self.image_path.resolve()),
+                    None,
+                )
                 if current is not None:
                     self._apply_settings_to_controls(current)
                     self._last_saved_settings = dict(current)
                     self._schedule_render()
         finally:
             self._restoring_undo = False
+
+    def _history_current_snapshots(self, entry) -> list[tuple[Path, dict[str, object]]]:
+        return [(path, self._get_photo_settings(path)) for path, _ in entry.snapshots]
+
+    def _undo_last_action(self) -> None:
+        pending = self._edit_history.peek_undo()
+        if pending is None:
+            return
+        current = self._history_current_snapshots(pending)
+        entry = self._edit_history.pop_undo(current)
+        if entry is not None:
+            self._restore_history_entry(entry)
+
+    def _redo_last_action(self) -> None:
+        pending = self._edit_history.peek_redo()
+        if pending is None:
+            return
+        current = self._history_current_snapshots(pending)
+        entry = self._edit_history.pop_redo(current)
+        if entry is not None:
+            self._restore_history_entry(entry)
 
 
     def _strength_changed(self, value: int) -> None:
