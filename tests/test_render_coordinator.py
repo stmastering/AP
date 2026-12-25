@@ -109,3 +109,5 @@ def test_cache_snapshot_isolated_from_source_and_read_only() -> None:
     assert not cached.flags.writeable
     with pytest.raises(ValueError, match="read-only"):
         cached[0, 0, 0] = 0
+    with pytest.raises(ValueError):
+        cached.setflags(write=True)
