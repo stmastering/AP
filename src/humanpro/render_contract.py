@@ -49,7 +49,7 @@ class RenderRequest:
         except json.JSONDecodeError as exc:
             raise ValueError("recipe_json must contain valid JSON") from exc
         if not isinstance(recipe, dict):
-            raise ValueError("recipe_json must contain a JSON object")
+            raise ValueError("recipe_json must contain a JSON object")  # noqa: TRY004 - malformed recipe structure is a validation error
 
         if (
             not isinstance(self.output_size, tuple)
