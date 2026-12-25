@@ -125,3 +125,29 @@ def test_recipe_rejects_non_string_lut_mode() -> None:
 def test_recipe_rejects_non_object_json() -> None:
     with pytest.raises(ValueError, match="JSON object"):
         EditRecipe.from_json("[]")
+
+
+
+def test_sanitized_settings_recover_each_invalid_field_independently() -> None:
+    recipe = EditRecipe.from_settings_sanitized({
+        "retouch_enabled": "yes",
+        "retouch_strength": 82,
+        "lut_id": "   ",
+        "temperature": "warm",
+        "lut_mode": "unknown",
+        "noise_color": 24,
+    })
+
+    assert recipe.retouch_enabled is False
+    assert recipe.retouch_strength == 82
+    assert recipe.lut_id is None
+    assert recipe.temperature == 0
+    assert recipe.lut_mode == "normal"
+    assert recipe.noise_color == 24
+
+
+def test_sanitized_settings_preserve_legacy_defaults() -> None:
+    assert EditRecipe.from_settings_sanitized({}) == EditRecipe(
+        retouch_strength=65,
+        lut_strength=0,
+    )
