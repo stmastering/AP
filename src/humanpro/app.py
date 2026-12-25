@@ -44,6 +44,7 @@ from humanpro.batch_grid import (
     collect_image_paths,
     thumbnail_tile_size,
 )
+from humanpro.edit_history import EditHistory
 from humanpro.edit_recipe import EditRecipe
 from humanpro.editor_session import EditorSession
 from humanpro.effects_engine import denoise_image, sharpen_image
@@ -594,7 +595,7 @@ class HumanProWindow(QMainWindow):
         self.preview_cache_limit = 3
         self.current_preview_cache_key: str | None = None
         self.image_path: Path | None = None
-        self._undo_stack: list[tuple[str, list[tuple[Path, dict[str, object]]]]] = []
+        self._edit_history: EditHistory[tuple[Path, dict[str, object]]] = EditHistory(limit=50)
         self._last_saved_settings: dict[str, object] | None = None
         self._restoring_undo = False
         self._copied_settings: dict[str, object] | None = None
@@ -2023,8 +2024,7 @@ class HumanProWindow(QMainWindow):
 
     def _push_undo(self, label: str, snapshots: list[tuple[Path, dict[str, object]]]) -> None:
         if snapshots and not self._restoring_undo:
-            self._undo_stack.append((label, snapshots))
-            del self._undo_stack[:-50]
+            self._edit_history.push(label, snapshots)
 
     def _save_current_photo_settings(self) -> None:
         if self.image_path is None:
@@ -2100,9 +2100,10 @@ class HumanProWindow(QMainWindow):
             self._schedule_render()
 
     def _undo_last_action(self) -> None:
-        if not self._undo_stack:
+        entry = self._edit_history.pop_undo()
+        if entry is None:
             return
-        _label, snapshots = self._undo_stack.pop()
+        snapshots = list(entry.snapshots)
         self._restoring_undo = True
         try:
             for path, saved in snapshots:
