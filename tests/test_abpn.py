@@ -217,3 +217,20 @@ def test_abpn_rejects_mixing_backend_and_interpreters():
             blemish_interpreter=_FakeInterpreter((1,768,768,3),(1,768,768,1),0.0),
             inference_backend=object(),
         )
+
+
+
+def test_abpn_backend_output_shape_is_checked_by_ap_pipeline():
+    class WrongShapeBackend:
+        def infer(self, model, input_tensor):
+            return np.zeros((1, 1, 1), dtype=np.float32)
+
+        def model_abi(self):
+            return {}
+
+    engine = ABPNRetouchEngine(inference_backend=WrongShapeBackend())
+    image = np.full((100, 100, 3), 100, dtype=np.uint8)
+    mask = np.full(image.shape[:2], 255, dtype=np.uint8)
+
+    with pytest.raises(RuntimeError, match="ABPN smoothing output shape"):
+        engine.retouch(image, mask, [(15, 15, 85, 85)])
