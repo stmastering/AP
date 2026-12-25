@@ -35,10 +35,10 @@ class RenderCoordinator:
         self._lock = RLock()
 
     def begin(self, request: RenderRequest) -> bool:
-        """Register a request unless its generation is older than the current one."""
+        """Register only a strictly newer generation for this document."""
         with self._lock:
             current = self._generations.get(request.document_id, -1)
-            if request.generation < current:
+            if request.generation <= current:
                 return False
             self._generations[request.document_id] = request.generation
             return True

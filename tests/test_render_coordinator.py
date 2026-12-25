@@ -23,6 +23,7 @@ def test_stale_generation_cannot_publish_or_replace_current() -> None:
 
     assert coordinator.begin(current)
     assert not coordinator.begin(old)
+    assert not coordinator.begin(current)  # generations are single-use tokens
     assert not coordinator.publish(old, np.zeros((48, 64, 3), dtype=np.uint8))
     assert coordinator.is_current(current)
     assert coordinator.cached(old) is None
