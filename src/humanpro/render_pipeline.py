@@ -45,8 +45,15 @@ class RecipeRenderer:
         recipe: EditRecipe,
         progress: ProgressCallback | None = None,
     ) -> np.ndarray:
-        if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3:
-            raise ValueError("Source image must be a three-channel BGR array")
+        if (
+            not isinstance(image, np.ndarray)
+            or image.dtype != np.uint8
+            or image.ndim != 3
+            or image.shape[2] != 3
+            or image.shape[0] == 0
+            or image.shape[1] == 0
+        ):
+            raise ValueError("Source image must be a non-empty uint8 BGR array")
 
         result = image.copy()
         face_mask = None
