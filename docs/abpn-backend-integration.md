@@ -1,6 +1,6 @@
 # AP ABPN inference backend boundary
 
-Status: AP backend seam, Rust LiteRT runtime, C ABI, and opt-in Python `ctypes` adapter are implemented and exercised in Linux CI. The normal AP application path still uses Python LiteRT; the native backend is not yet selected by the application.
+Status: AP backend seam, Rust LiteRT runtime, C ABI, and Python `ctypes` adapter are connected to the application engine factory. Python LiteRT remains the default; native LiteRT is explicitly selectable at process startup.
 
 ## Ownership
 
@@ -26,7 +26,7 @@ The engine serializes backend calls under its existing inference lock. A native 
 
 ## Rust adapter requirements
 
-The Rust `AbpnRuntime` now has a C ABI in `integration/litert-rust-smoke/src/lib.rs`, consumed by the opt-in `NativeABPNBackend` in `humanpro.abpn_native`. The current boundary provides:
+The Rust `AbpnRuntime` now has a C ABI in `integration/litert-rust-smoke/src/lib.rs`, consumed by `NativeABPNBackend` in `humanpro.abpn_native`. Set `AP_ABPN_BACKEND=native` and `AP_ABPN_NATIVE_LIBRARY` to the built `libap_litert_smoke` shared library before starting AP to select it. The model files are resolved through AP's existing model manager. Omit these variables (or set `AP_ABPN_BACKEND=python`) to retain the standard Python LiteRT runtime. A requested native backend fails clearly at startup/use if its library cannot be loaded; AP does not silently change backend during a render. The application closes the shared runtime after its worker threads have stopped. The current boundary provides:
 
 - explicit create/load and destroy operations;
 - model-specific inference calls with exact element counts;
@@ -34,7 +34,7 @@ The Rust `AbpnRuntime` now has a C ABI in `integration/litert-rust-smoke/src/lib
 - owned output buffers with an explicit release operation (no borrowed Rust Vec pointers);
 - serialized access to the mutable LiteRT runners;
 - error codes plus retrievable diagnostic text;
-- model identity/version information suitable for render-cache keys.
+- backend/model ABI information for runtime diagnostics. The AP render contract already supports explicit model fingerprints when model-aware caching is introduced.
 
 Current CI builds and exercises the shared library on Linux and compares both ctypes outputs with Python LiteRT. Windows application tests pass, but Windows Rust cdylib compilation, LiteRT DLL discovery, and packaged installation are not yet validated. These remain mandatory before enabling this backend in normal AP installations.
 
@@ -46,6 +46,6 @@ Current CI builds and exercises the shared library on Linux and compares both ct
 4. **Pending:** prove preview and export use the same selected backend and pixel semantics.
 5. **Pending:** validate explicit, visible failure behavior in the application.
 6. **Pending:** build and load the native adapter on supported Windows environments, verify LiteRT DLL discovery, and test packaged installation.
-7. Python LiteRT remains the default until parity, packaging, and performance are demonstrated.
+7. Python LiteRT remains the default installation setting; native selection is currently an explicit deployment opt-in until Windows packaging and real-photo quality are confirmed.
 
 RapidRAW remains a selective reference only. This backend boundary does not import its UI, document model, or rendering pipeline.
