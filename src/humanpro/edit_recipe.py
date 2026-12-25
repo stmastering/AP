@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -59,6 +60,27 @@ class EditRecipe:
     def to_json(self) -> str:
         """Serialize deterministically for sidecars, history and cache keys."""
         return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    @classmethod
+    def from_settings(cls, settings: Mapping[str, object]) -> EditRecipe:
+        """Build a validated immutable snapshot from persisted per-photo settings.
+
+        Defaults intentionally match the editor controls for older photos that
+        predate a particular adjustment.
+        """
+        return cls(
+            retouch_enabled=bool(settings.get("retouch_enabled", False)),
+            retouch_strength=int(settings.get("retouch_strength", 65)),
+            lut_id=settings.get("lut_id"),
+            lut_strength=int(settings.get("lut_strength", 0)),
+            lut_mode=str(settings.get("lut_mode", "normal")),
+            temperature=int(settings.get("temperature", 0)),
+            tint=int(settings.get("tint", 0)),
+            face_temperature=int(settings.get("face_temperature", 0)),
+            noise_luminance=int(settings.get("noise_luminance", 0)),
+            noise_color=int(settings.get("noise_color", 0)),
+            sharpen_amount=int(settings.get("sharpen_amount", 0)),
+        )
 
     @classmethod
     def from_json(cls, payload: str) -> EditRecipe:

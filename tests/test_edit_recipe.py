@@ -24,6 +24,43 @@ def test_recipe_round_trip_is_deterministic() -> None:
     assert EditRecipe.from_json(payload).to_json() == payload
 
 
+def test_recipe_from_settings_captures_complete_batch_snapshot() -> None:
+    recipe = EditRecipe.from_settings({
+        "retouch_enabled": True,
+        "retouch_strength": 73,
+        "lut_id": "portrait.cube",
+        "lut_strength": 42,
+        "lut_mode": "soft_light",
+        "temperature": -8,
+        "tint": 11,
+        "face_temperature": 17,
+        "noise_luminance": 24,
+        "noise_color": 19,
+        "sharpen_amount": 31,
+    })
+
+    assert recipe == EditRecipe(
+        retouch_enabled=True,
+        retouch_strength=73,
+        lut_id="portrait.cube",
+        lut_strength=42,
+        lut_mode="soft_light",
+        temperature=-8,
+        tint=11,
+        face_temperature=17,
+        noise_luminance=24,
+        noise_color=19,
+        sharpen_amount=31,
+    )
+
+
+def test_recipe_from_settings_uses_legacy_photo_defaults() -> None:
+    assert EditRecipe.from_settings({}) == EditRecipe(
+        retouch_strength=65,
+        lut_strength=0,
+    )
+
+
 def test_recipe_defaults_are_safe_and_non_destructive() -> None:
     recipe = EditRecipe()
     assert recipe.retouch_enabled is False

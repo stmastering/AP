@@ -268,25 +268,14 @@ class BatchWorker(QThread):
     finished_ok = Signal(int, int, str)
 
     def __init__(
-        self, files: list[Path], output_dir: Path, strengths: dict[str, int],
-        ai_enabled_paths: set[str], preset_id: str | None = None,
-        lut_strength: int = 100,
-        lut_mode: str = "normal",
-        photo_lut_settings: dict[str, tuple[str | None, int, str]] | None = None,
-        photo_tone_settings: dict[str, tuple[int, int]] | None = None,
-        photo_detail_settings: dict[str, tuple[int, int, int, int]] | None = None,
+        self, files: list[Path], output_dir: Path,
+        photo_recipes: dict[str, EditRecipe],
     ) -> None:
         super().__init__()
-        self.files = files
+        self.files = list(files)
         self.output_dir = output_dir
-        self.strengths = strengths
-        self.ai_enabled_paths = ai_enabled_paths
-        self.preset_id = preset_id
-        self.lut_strength = lut_strength
-        self.lut_mode = lut_mode
-        self.photo_lut_settings = photo_lut_settings or {}
-        self.photo_tone_settings = photo_tone_settings or {}
-        self.photo_detail_settings = photo_detail_settings or {}
+        # The GUI captures these immutable values before the worker starts.
+        self.photo_recipes = dict(photo_recipes)
         self._cancel_requested = False
 
     def cancel(self) -> None:
@@ -310,10 +299,12 @@ class BatchWorker(QThread):
                         raise ValueError("Unsupported or unreadable image")
                     result = image
                     photo_key = str(source_path.resolve())
-                    retouch_enabled = photo_key in self.ai_enabled_paths
-                    noise_luma, noise_color, sharpen, face_temperature = self.photo_detail_settings.get(
-                        photo_key, (0, 0, 0, 0)
-                    )
+                    recipe = self.photo_recipes[photo_key]
+                    retouch_enabled = recipe.retouch_enabled
+                    noise_luma = recipe.noise_luminance
+                    noise_color = recipe.noise_color
+                    sharpen = recipe.sharpen_amount
+                    face_temperature = recipe.face_temperature
                     face_mask = None
                     if retouch_enabled or face_temperature:
                         self.photo_progress.emit(str(source_path), 8, "Анализ лица")
@@ -345,19 +336,17 @@ class BatchWorker(QThread):
                             )
                             result = blend_masked_tiled(
                                 image, result, face_mask,
-                                self.strengths.get(photo_key, 50),
+                                recipe.retouch_strength,
                             )
                         elif retouch_enabled:
                             self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • ретушь пропущена")
-                    lut_id, lut_amount, photo_mode = self.photo_lut_settings.get(
-                        str(source_path.resolve()), (self.preset_id, self.lut_strength, self.lut_mode)
-                    )
+                    lut_id = recipe.lut_id
+                    lut_amount = recipe.lut_strength
+                    photo_mode = recipe.lut_mode
                     if lut_id:
                         self.photo_progress.emit(str(source_path), 92, "Применение LUT")
                         result = apply_color_lut(result, lut_id, lut_amount, photo_mode)
-                    temperature, tint = self.photo_tone_settings.get(
-                        str(source_path.resolve()), (0, 0)
-                    )
+                    temperature, tint = recipe.temperature, recipe.tint
                     result = apply_white_balance(result, temperature, tint)
                     if face_temperature and face_mask is not None:
                         result = apply_face_white_balance(
@@ -1779,37 +1768,13 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self._quiesce_preview_workers()
         self._set_busy(True)
-        photo_lut_settings = {}
-        photo_tone_settings = {}
-        photo_detail_settings = {}
-        batch_photo_strengths = dict(self.photo_strengths)
-        batch_ai_enabled_paths = set(self.ai_enabled_paths) | (ai_for_files or set())
-        for path in selected_files:
-            saved = self._get_photo_settings(path)
-            if bool(saved.get("retouch_enabled", False)):
-                batch_ai_enabled_paths.add(str(path.resolve()))
-            else:
-                batch_ai_enabled_paths.discard(str(path.resolve()))
-            photo_lut_settings[str(path.resolve())] = (
-                saved.get("lut_id"), int(saved.get("lut_strength", 0)),
-                str(saved.get("lut_mode", "normal")),
-            )
-            photo_tone_settings[str(path.resolve())] = (
-                int(saved.get("temperature", 0)), int(saved.get("tint", 0))
-            )
-            photo_detail_settings[str(path.resolve())] = (
-                int(saved.get("noise_luminance", 0)), int(saved.get("noise_color", 0)),
-                int(saved.get("sharpen_amount", 0)), int(saved.get("face_temperature", 0)),
-            )
-            batch_photo_strengths.setdefault(
-                str(path.resolve()), int(saved.get("retouch_strength", 65))
-            )
-        self.worker = BatchWorker(
-            selected_files, self.output_dir, batch_photo_strengths,
-            batch_ai_enabled_paths, self.preset_combo.currentData(),
-            self.lut_strength.value(), self.lut_mode_combo.currentData() or "normal",
-            photo_lut_settings, photo_tone_settings, photo_detail_settings,
-        )
+        # Capture every selected photo's recipe in the GUI thread. The worker
+        # receives no QSettings or widget references and cannot observe later UI edits.
+        photo_recipes = {
+            str(path.resolve()): EditRecipe.from_settings(self._get_photo_settings(path))
+            for path in selected_files
+        }
+        self.worker = BatchWorker(selected_files, self.output_dir, photo_recipes)
         self.export_progress.setRange(0, 1000)
         self.export_progress.setValue(0)
         self.export_progress.setFormat("Экспорт всех фото • %v/%m")
