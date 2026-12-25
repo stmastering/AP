@@ -151,11 +151,28 @@ class ABPNRetouchEngine:
                         strength: float = 1.0,
                         progress: Callable[[int, int], None] | None = None,
                         apply_mask: bool = True) -> np.ndarray:
-        if bgr.ndim != 3 or bgr.shape[2] != 3:
-            raise ValueError("ABPN ожидает BGR изображение")
-        if face_mask.shape != bgr.shape[:2]:
-            raise ValueError("Размер маски лица не совпадает с изображением")
-        amount = float(np.clip(strength, 0.0, 1.0))
+        if (
+            not isinstance(bgr, np.ndarray)
+            or bgr.dtype != np.uint8
+            or bgr.ndim != 3
+            or bgr.shape[2] != 3
+            or bgr.shape[0] == 0
+            or bgr.shape[1] == 0
+        ):
+            raise ValueError("ABPN ожидает непустое uint8 BGR изображение")
+        if (
+            not isinstance(face_mask, np.ndarray)
+            or face_mask.dtype != np.uint8
+            or face_mask.shape != bgr.shape[:2]
+        ):
+            raise ValueError("ABPN ожидает маску uint8 того же размера, что изображение")
+        try:
+            requested_strength = float(strength)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("ABPN: сила ретуши должна быть конечным числом") from exc
+        if not np.isfinite(requested_strength):
+            raise ValueError("ABPN: сила ретуши должна быть конечным числом")
+        amount = float(np.clip(requested_strength, 0.0, 1.0))
         if amount <= 0 or not face_boxes:
             return bgr.copy()
 
