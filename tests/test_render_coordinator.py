@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from humanpro.render_contract import RenderRequest
 from humanpro.render_coordinator import RenderCoordinator
@@ -79,8 +80,6 @@ def test_publish_rejects_dimensions_that_do_not_match_request() -> None:
     assert coordinator.begin(current)
 
     wrong_size = np.zeros((47, 64, 3), dtype=np.uint8)
-    import pytest
-
     with pytest.raises(ValueError, match="dimensions must match"):
         coordinator.publish(current, wrong_size)
     assert coordinator.cache_bytes == 0
