@@ -153,3 +153,32 @@ def test_renderer_fails_closed_when_ai_masking_fails(monkeypatch) -> None:
 def test_renderer_rejects_invalid_source_image_contract(image: np.ndarray) -> None:
     with pytest.raises(ValueError, match="non-empty uint8 BGR"):
         RecipeRenderer().render(image, EditRecipe())
+
+
+@pytest.mark.parametrize(
+    "bad_result",
+    [
+        np.zeros((8, 8, 3), dtype=np.float32),
+        np.zeros((7, 8, 3), dtype=np.uint8),
+        np.zeros((8, 8), dtype=np.uint8),
+    ],
+)
+def test_renderer_rejects_invalid_stage_output(monkeypatch, bad_result: np.ndarray) -> None:
+    monkeypatch.setattr(
+        render_pipeline, "sharpen_image", lambda image, amount: bad_result
+    )
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+    with pytest.raises(ValueError, match="preserve the source uint8 BGR dimensions"):
+        RecipeRenderer().render(image, EditRecipe(sharpen_amount=20))
+
+
+def test_renderer_returns_contiguous_source_sized_bgr(monkeypatch) -> None:
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+    non_contiguous = np.zeros((8, 16, 3), dtype=np.uint8)[:, ::2]
+    monkeypatch.setattr(
+        render_pipeline, "sharpen_image", lambda source, amount: non_contiguous
+    )
+    result = RecipeRenderer().render(image, EditRecipe(sharpen_amount=20))
+    assert result.shape == image.shape
+    assert result.dtype == np.uint8
+    assert result.flags.c_contiguous
