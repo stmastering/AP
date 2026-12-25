@@ -36,7 +36,7 @@ The Rust `AbpnRuntime` now has a C ABI in `integration/litert-rust-smoke/src/lib
 - error codes plus retrievable diagnostic text;
 - backend/model ABI information for runtime diagnostics. The AP render contract already supports explicit model fingerprints when model-aware caching is introduced.
 
-Current CI builds and exercises the shared library on Linux and compares both ctypes outputs with Python LiteRT. Windows application tests pass, but Windows Rust cdylib compilation, LiteRT DLL discovery, and packaged installation are not yet validated. These remain mandatory before enabling this backend in normal AP installations.
+CI now builds the Rust cdylib on both Linux and Windows. The Windows job stages the produced AP DLL beside LiteRT.dll and exercises both model calls through the same Python ctypes adapter; the adapter explicitly adds the native library directory to Windows DLL dependency lookup. Linux CI additionally compares both model outputs with Python LiteRT. A complete end-user installer containing the native DLL pair and selecting the native backend by default is still not part of the standard package.
 
 ## Acceptance gates before use by AP users
 
@@ -45,7 +45,7 @@ Current CI builds and exercises the shared library on Linux and compares both ct
 3. **Pending:** measure end-to-end retouch parity on real portrait crops, including faces near image edges and multiple faces.
 4. **Pending:** prove preview and export use the same selected backend and pixel semantics.
 5. **Pending:** validate explicit, visible failure behavior in the application.
-6. **Pending:** build and load the native adapter on supported Windows environments, verify LiteRT DLL discovery, and test packaged installation.
-7. Python LiteRT remains the default installation setting; native selection is currently an explicit deployment opt-in until Windows packaging and real-photo quality are confirmed.
+6. **In progress:** Windows CI now builds, stages, and loads the native adapter with LiteRT.dll; a complete packaged installer and first-run deployment path remain to be integrated.
+7. Python LiteRT remains the default installation setting; native selection is an explicit deployment opt-in until installer integration and real-photo quality are confirmed.
 
 RapidRAW remains a selective reference only. This backend boundary does not import its UI, document model, or rendering pipeline.
