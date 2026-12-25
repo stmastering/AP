@@ -7,6 +7,18 @@ use litert::{
     LiteRTModelExecutor, LiteRtHwAccelerator, Options, SignatureIndex,
 };
 
+fn patterned_input(width: usize, input_len: usize) -> Vec<f32> {
+    (0..input_len)
+        .map(|index| {
+            let channel = index % 3;
+            let pixel = index / 3;
+            let x = pixel % width;
+            let y = pixel / width;
+            ((x * 3 + y * 5 + channel * 47) % 256) as f32 / 255.0
+        })
+        .collect()
+}
+
 fn run_model(
     label: &str,
     path: &Path,
@@ -18,7 +30,8 @@ fn run_model(
     let mut runner = LiteRTModelExecutor::from_file(path, &options)?
         .signature_runner(SignatureIndex::DEFAULT)?;
 
-    let input = vec![0.25_f32; input_len];
+    let width = if label == "smoothing" { 512 } else { 768 };
+    let input = patterned_input(width, input_len);
     runner.set_input("image", &input)?.run()?;
 
     let mut output = vec![0.0_f32; output_len];
