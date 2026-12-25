@@ -26,8 +26,11 @@ def main() -> int:
         if tuple(inputs[0]["shape"]) != shape:
             raise RuntimeError(f"{name}: unexpected Python input shape {inputs[0]['shape']}")
 
-        # Keep the fixture byte-for-byte equivalent to the Rust smoke runner.
-        interpreter.set_tensor(inputs[0]["index"], np.full(shape, 0.25, dtype=np.float32))
+        # Deterministic spatial and channel variation, mirrored by the Rust runner.
+        height, width = shape[1:3]
+        y, x, channel = np.indices((height, width, 3), dtype=np.int32)
+        fixture = ((x * 3 + y * 5 + channel * 47) % 256).astype(np.float32) / 255.0
+        interpreter.set_tensor(inputs[0]["index"], fixture[np.newaxis, ...])
         interpreter.invoke()
         expected = np.asarray(interpreter.get_tensor(outputs[0]["index"]), dtype=np.float32).reshape(-1)
         actual_path = rust_dir / f"{name}.f32le"
