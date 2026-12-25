@@ -46,3 +46,55 @@ def test_history_enforces_limit_and_ignores_empty_snapshots() -> None:
 def test_history_rejects_invalid_limit(limit: object) -> None:
     with pytest.raises(ValueError, match="positive integer"):
         EditHistory(limit=limit)
+
+
+def test_undo_and_redo_exchange_current_snapshots() -> None:
+    history: EditHistory[dict[str, int]] = EditHistory()
+    history.push("Change", [{"strength": 20}])
+
+    undo_entry = history.peek_undo()
+    assert undo_entry is not None
+    current = [{"strength": 80}]
+    restored = history.pop_undo(current)
+
+    assert restored is not None
+    assert restored.snapshots == ({"strength": 20},)
+    assert history.can_redo
+    assert not history.can_undo
+
+    redo_entry = history.peek_redo()
+    assert redo_entry is not None
+    current_after_undo = [{"strength": 20}]
+    reapplied = history.pop_redo(current_after_undo)
+
+    assert reapplied is not None
+    assert reapplied.snapshots == ({"strength": 80},)
+    assert history.can_undo
+    assert not history.can_redo
+
+
+def test_new_edit_clears_redo_branch() -> None:
+    history: EditHistory[int] = EditHistory()
+    history.push("first", [1])
+    history.pop_undo([2])
+
+    assert history.can_redo
+    history.push("new branch", [3])
+
+    assert not history.can_redo
+    assert history.peek_undo().snapshots == (3,)
+
+
+def test_redo_history_obeys_limit() -> None:
+    history: EditHistory[int] = EditHistory(limit=2)
+    history.push("first", [1])
+    history.pop_undo([10])
+    history.push("second", [2])
+    history.pop_undo([20])
+    history.push("third", [3])
+    history.pop_undo([30])
+
+    assert history.can_redo
+    assert history.pop_redo([0]).snapshots == (30,)
+    assert history.pop_redo([0]).snapshots == (20,)
+    assert history.pop_redo([0]) is None
