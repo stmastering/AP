@@ -1895,7 +1895,7 @@ class HumanProWindow(QMainWindow):
             self.ai_enabled_paths.add(str(self.image_path.resolve()))
         self.ai_toggle.setEnabled(False)
         if self.ai_worker is not None and self.ai_worker.isRunning():
-            if self.ai_worker.not self.document_session.accepts(generation):
+            if self.ai_worker.generation != self.preview_generation:
                 self.pending_ai_generation = self.preview_generation
             return
         if self.image_path is not None:
@@ -1921,7 +1921,7 @@ class HumanProWindow(QMainWindow):
         # A queued run exists only when the user explicitly pressed the
         # AI button for the newly selected photo while the previous job ran.
         if (
-            pending_self.document_session.accepts(generation)
+            pending_generation == self.preview_generation
             and self.preview_mask is not None
             and self.preview_ai is None
         ):
