@@ -107,7 +107,7 @@ jobs:
       - name: Run both models with native LiteRT CPU runtime
         shell: bash
         run: |
-          runtime_dir="$(find target/litert-rust-smoke/release/build -name libLiteRt.so -printf '%h\\n' -quit)"
+          runtime_dir="$(find target/litert-rust-smoke/release/build -name libLiteRt.so -printf '%h\n' -quit)"
           if [ -z "$runtime_dir" ]; then
             echo "LiteRT shared runtime was not found in Cargo build output" >&2
             exit 1
@@ -120,7 +120,7 @@ jobs:
       - name: Exercise AP ctypes adapter against native LiteRT cdylib
         shell: bash
         run: |
-          runtime_dir="$(find target/litert-rust-smoke/release/build -name libLiteRt.so -printf '%h\\n' -quit)"
+          runtime_dir="$(find target/litert-rust-smoke/release/build -name libLiteRt.so -printf '%h\n' -quit)"
           if [ -z "$runtime_dir" ]; then
             echo "LiteRT shared runtime was not found in Cargo build output" >&2
             exit 1
