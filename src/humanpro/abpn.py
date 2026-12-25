@@ -42,12 +42,12 @@ class ABPNRetouchEngine:
         self.blemish.allocate_tensors()
         self.smooth_input = self._validate_model(self.smooth, (1, SMOOTH_SIZE, SMOOTH_SIZE, 3))
         self.blemish_input = self._validate_model(self.blemish, (1, BLEMISH_SIZE, BLEMISH_SIZE, 3))
-        self.smooth_output = self.smooth.get_output_details()[0]
-        self.blemish_output = self.blemish.get_output_details()[0]
-        if tuple(int(x) for x in self.smooth_output["shape"]) != (1, SMOOTH_SIZE, SMOOTH_SIZE, 3):
-            raise RuntimeError("ABPN smoothing: неожиданная форма выходного тензора")
-        if tuple(int(x) for x in self.blemish_output["shape"]) != (1, BLEMISH_SIZE, BLEMISH_SIZE, 1):
-            raise RuntimeError("ABPN blemish detector: неожиданная форма выходного тензора")
+        self.smooth_output = self._validate_output(
+            self.smooth, (1, SMOOTH_SIZE, SMOOTH_SIZE, 3), "ABPN smoothing"
+        )
+        self.blemish_output = self._validate_output(
+            self.blemish, (1, BLEMISH_SIZE, BLEMISH_SIZE, 1), "ABPN blemish detector"
+        )
 
     @staticmethod
     def _validate_model(interpreter, expected: tuple[int, ...]):
@@ -58,6 +58,21 @@ class ABPNRetouchEngine:
         shape = tuple(int(x) for x in detail["shape"])
         if shape != expected or detail["dtype"] != np.float32:
             raise RuntimeError(f"ABPN: несовместимый вход {shape}/{detail['dtype']}, ожидался {expected}/float32")
+        return detail
+
+    @staticmethod
+    def _validate_output(interpreter, expected: tuple[int, ...], label: str):
+        outputs = interpreter.get_output_details()
+        if len(outputs) != 1:
+            raise RuntimeError(f"{label}: модель должна иметь один выход")
+        detail = outputs[0]
+        shape = tuple(int(x) for x in detail["shape"])
+        dtype = np.dtype(detail["dtype"])
+        if shape != expected or dtype != np.dtype(np.float32):
+            raise RuntimeError(
+                f"{label}: несовместимый выход {shape}/{dtype}, "
+                f"ожидался {expected}/float32"
+            )
         return detail
 
     @staticmethod
