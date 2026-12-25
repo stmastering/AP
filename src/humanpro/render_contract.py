@@ -49,7 +49,7 @@ class RenderRequest:
         except json.JSONDecodeError as exc:
             raise ValueError("recipe_json must contain valid JSON") from exc
         if not isinstance(recipe, dict):
-            raise TypeError("recipe_json must contain a JSON object")
+            raise ValueError("recipe_json must contain a JSON object")
 
         if (
             not isinstance(self.output_size, tuple)
