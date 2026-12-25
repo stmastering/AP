@@ -54,8 +54,8 @@ class NativeABPNBackend:
                 self._dll_directory.close()
                 self._dll_directory = None
             raise
-        self._configure_abi()
         self._handle = ctypes.c_void_p()
+        self._configure_abi()
         error = ctypes.create_string_buffer(2048)
         status = self._library.ap_abpn_create(
             str(Path(smoothing_model).resolve()).encode("utf-8"),
