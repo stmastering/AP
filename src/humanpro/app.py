@@ -1370,14 +1370,14 @@ class HumanProWindow(QMainWindow):
         self, generation: int, filename: str,
         image: np.ndarray, preview: np.ndarray,
     ) -> None:
-        if generation != self.preview_generation:
-            return
         path = Path(filename)
+        if not self.document_session.accepts(generation, path):
+            return
         self._load_image_array(path, image, preview)
         self._schedule_adjacent_previews(path)
 
     def _image_load_failed(self, generation: int, filename: str, message: str) -> None:
-        if generation == self.preview_generation:
+        if self.document_session.accepts(generation, filename):
             self.status.setText(f"Не удалось открыть {Path(filename).name}: {message}")
 
     def _cleanup_image_load_workers(self) -> None:
@@ -1387,7 +1387,7 @@ class HumanProWindow(QMainWindow):
         if not self.image_load_workers and self.pending_image_load is not None:
             path, generation = self.pending_image_load
             self.pending_image_load = None
-            if generation == self.preview_generation:
+            if self.document_session.accepts(generation, path):
                 self._start_image_load(path, generation)
 
     def _schedule_adjacent_previews(self, current_path: Path) -> None:
@@ -1659,7 +1659,7 @@ class HumanProWindow(QMainWindow):
         self, generation: int, mask: np.ndarray,
         boxes: list[tuple[float, float, float, float]],
     ) -> None:
-        if generation != self.preview_generation:
+        if not self.document_session.accepts(generation):
             return
         self.preview_mask = mask
         self.preview_boxes = boxes
@@ -1681,7 +1681,7 @@ class HumanProWindow(QMainWindow):
             self.status.clear()
 
     def _preview_failed(self, generation: int, message: str) -> None:
-        if generation == self.preview_generation:
+        if self.document_session.accepts(generation):
             # Color grading is independent from face analysis and remains usable.
             self.render()
             self.ai_toggle.setEnabled(False)
@@ -1692,7 +1692,7 @@ class HumanProWindow(QMainWindow):
         if not self.preview_workers and self.pending_preview is not None:
             image, generation = self.pending_preview
             if (
-                generation == self.preview_generation
+                self.document_session.accepts(generation)
                 and self.worker is None
                 and self.export_worker is None
             ):
@@ -1895,7 +1895,7 @@ class HumanProWindow(QMainWindow):
             self.ai_enabled_paths.add(str(self.image_path.resolve()))
         self.ai_toggle.setEnabled(False)
         if self.ai_worker is not None and self.ai_worker.isRunning():
-            if self.ai_worker.generation != self.preview_generation:
+            if self.ai_worker.not self.document_session.accepts(generation):
                 self.pending_ai_generation = self.preview_generation
             return
         if self.image_path is not None:
@@ -1921,14 +1921,14 @@ class HumanProWindow(QMainWindow):
         # A queued run exists only when the user explicitly pressed the
         # AI button for the newly selected photo while the previous job ran.
         if (
-            pending_generation == self.preview_generation
+            pending_self.document_session.accepts(generation)
             and self.preview_mask is not None
             and self.preview_ai is None
         ):
             self._toggle_ai(True)
 
     def _ai_progress_update(self, generation: int, value: int, maximum: int) -> None:
-        if generation != self.preview_generation:
+        if not self.document_session.accepts(generation):
             return
         if self.image_path is not None:
             self.queue.set_photo_progress(
@@ -1937,7 +1937,7 @@ class HumanProWindow(QMainWindow):
             )
 
     def _ai_preview_ready(self, generation: int, result: np.ndarray) -> None:
-        if generation != self.preview_generation:
+        if not self.document_session.accepts(generation):
             return
         self.preview_ai = result
         self.ai_requested = True
@@ -1977,7 +1977,7 @@ class HumanProWindow(QMainWindow):
         )
 
     def _ai_preview_failed(self, generation: int, message: str) -> None:
-        if generation == self.preview_generation:
+        if self.document_session.accepts(generation):
             self.ai_requested = False
             self.ai_toggle.setEnabled(bool(self.preview_boxes))
             self.ai_toggle.setText("Повторить AI-ретушь")
