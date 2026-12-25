@@ -95,6 +95,23 @@ def test_abpn_preserves_pixels_outside_existing_skin_mask():
     assert np.any(result[65:115,65:115] != image[65:115,65:115])
 
 
+@pytest.mark.parametrize(
+    "box",
+    [
+        (10, 10, 10, 80),
+        (10, 80, 80, 10),
+        (10, 10, float("nan"), 80),
+        (10, 10, 80),
+    ],
+)
+def test_abpn_rejects_invalid_face_boxes(box):
+    engine = _engine()
+    image = np.full((90, 100, 3), 93, dtype=np.uint8)
+    mask = np.full(image.shape[:2], 255, dtype=np.uint8)
+    with pytest.raises(ValueError, match="ABPN:"):
+        engine.retouch(image, mask, [box])
+
+
 def test_abpn_strength_zero_is_noop_without_model_invocation():
     engine = _engine()
     image = np.full((90,100,3), 93, dtype=np.uint8)
