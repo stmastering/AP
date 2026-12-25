@@ -17,6 +17,22 @@ fn patterned_input(width: usize, input_len: usize) -> Vec<f32> {
         .collect()
 }
 
+fn verify_session_reuse(label: &str, first: &[f32], second: &[f32]) -> Result<(), Box<dyn Error>> {
+    if first.len() != second.len() {
+        return Err(format!("{label}: repeated inference changed output length").into());
+    }
+    let max_error = first.iter().zip(second).fold(0.0_f32, |max_error, (a, b)| {
+        max_error.max((a - b).abs())
+    });
+    if !max_error.is_finite() || max_error > 1.0e-6 {
+        return Err(format!(
+            "{label}: persistent-session repeat mismatch, max_abs_error={max_error}"
+        ).into());
+    }
+    println!("{label}: persistent session reuse OK; max_abs_error={max_error:.8}");
+    Ok(())
+}
+
 fn write_output(
     label: &str,
     output: &[f32],
@@ -57,10 +73,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut runtime = AbpnRuntime::load(smooth, blemish)?;
     let smooth_input = patterned_input(SMOOTH_SIZE, SMOOTH_SIZE * SMOOTH_SIZE * 3);
     let smooth_output = runtime.run_smoothing(&smooth_input)?;
+    let smooth_repeat = runtime.run_smoothing(&smooth_input)?;
+    verify_session_reuse("smoothing", &smooth_output, &smooth_repeat)?;
     write_output("smoothing", &smooth_output, &output_dir)?;
 
     let blemish_input = patterned_input(BLEMISH_SIZE, BLEMISH_SIZE * BLEMISH_SIZE * 3);
     let blemish_output = runtime.run_blemish(&blemish_input)?;
+    let blemish_repeat = runtime.run_blemish(&blemish_input)?;
+    verify_session_reuse("blemish", &blemish_output, &blemish_repeat)?;
     write_output("blemish", &blemish_output, &output_dir)?;
     Ok(())
 }
