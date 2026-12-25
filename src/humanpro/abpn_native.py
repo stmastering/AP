@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 from pathlib import Path
 from threading import Lock
+from typing import ClassVar, Self
 
 import numpy as np
 
@@ -20,12 +21,12 @@ class _NativeBuffer(ctypes.Structure):
 class NativeABPNBackend:
     """ABPNInferenceBackend implementation backed by the AP Rust cdylib."""
 
-    _MODEL_IDS = {"smoothing": 0, "blemish": 1}
-    _OUTPUT_LENGTHS = {
+    _MODEL_IDS: ClassVar[dict[str, int]] = {"smoothing": 0, "blemish": 1}
+    _OUTPUT_LENGTHS: ClassVar[dict[str, int]] = {
         "smoothing": 512 * 512 * 3,
         "blemish": 768 * 768,
     }
-    _INPUT_LENGTHS = {
+    _INPUT_LENGTHS: ClassVar[dict[str, int]] = {
         "smoothing": 512 * 512 * 3,
         "blemish": 768 * 768 * 3,
     }
@@ -145,14 +146,12 @@ class NativeABPNBackend:
                 self._library.ap_abpn_destroy(self._handle)
                 self._handle = ctypes.c_void_p()
 
-    def __enter__(self) -> NativeABPNBackend:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_exc) -> None:
         self.close()
 
     def __del__(self) -> None:
-        try:
+        if hasattr(self, "_lock"):
             self.close()
-        except Exception:
-            pass
