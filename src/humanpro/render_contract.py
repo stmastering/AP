@@ -38,18 +38,18 @@ class RenderRequest:
                 raise ValueError(f"{name} must be a non-empty string")
 
         if isinstance(self.generation, bool) or not isinstance(self.generation, int):
-            raise ValueError("generation must be an integer")
+            raise TypeError("generation must be an integer")
         if self.generation < 0:
             raise ValueError("generation must not be negative")
 
         if not isinstance(self.recipe_json, str):
-            raise ValueError("recipe_json must be a string")
+            raise TypeError("recipe_json must be a string")
         try:
             recipe = json.loads(self.recipe_json)
         except json.JSONDecodeError as exc:
             raise ValueError("recipe_json must contain valid JSON") from exc
         if not isinstance(recipe, dict):
-            raise ValueError("recipe_json must contain a JSON object")
+            raise TypeError("recipe_json must contain a JSON object")
 
         if (
             not isinstance(self.output_size, tuple)
