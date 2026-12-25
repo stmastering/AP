@@ -65,21 +65,39 @@ class EditRecipe:
     def from_settings(cls, settings: Mapping[str, object]) -> EditRecipe:
         """Build a validated immutable snapshot from persisted per-photo settings.
 
+        QSettings data is external persisted state, not trusted constructor input.
+        Validate values instead of coercing strings, floats, or truthy objects:
+        malformed settings must not silently change the user's edit.
         Defaults intentionally match the editor controls for older photos that
         predate a particular adjustment.
         """
+        retouch_enabled = settings.get("retouch_enabled", False)
+        if not isinstance(retouch_enabled, bool):
+            raise ValueError("retouch_enabled must be a boolean")
+
+        lut_id = settings.get("lut_id")
+        if lut_id is not None and (
+            not isinstance(lut_id, str) or not lut_id.strip()
+        ):
+            raise ValueError("lut_id must be a non-empty string or None")
+
+        lut_mode = settings.get("lut_mode", "normal")
+        if not isinstance(lut_mode, str) or lut_mode not in LUT_MODES:
+            raise ValueError(f"Unsupported LUT blend mode: {lut_mode}")
+
         return cls(
-            retouch_enabled=bool(settings.get("retouch_enabled", False)),
-            retouch_strength=int(settings.get("retouch_strength", 65)),
-            lut_id=settings.get("lut_id"),
-            lut_strength=int(settings.get("lut_strength", 0)),
-            lut_mode=str(settings.get("lut_mode", "normal")),
-            temperature=int(settings.get("temperature", 0)),
-            tint=int(settings.get("tint", 0)),
-            face_temperature=int(settings.get("face_temperature", 0)),
-            noise_luminance=int(settings.get("noise_luminance", 0)),
-            noise_color=int(settings.get("noise_color", 0)),
-            sharpen_amount=int(settings.get("sharpen_amount", 0)),
+            retouch_enabled=retouch_enabled,
+            retouch_strength=settings.get("retouch_strength", 65),
+            lut_id=lut_id,
+            lut_strength=settings.get("lut_strength", 0),
+            lut_mode=lut_mode,
+            temperature=settings.get("temperature", 0),
+            tint=settings.get("tint", 0),
+            face_temperature=settings.get("face_temperature", 0),
+            noise_luminance=settings.get("noise_luminance", 0),
+            noise_color=settings.get("noise_color", 0),
+            sharpen_amount=settings.get("sharpen_amount", 0),
+            version=settings.get("version", RECIPE_VERSION),
         )
 
     @classmethod
