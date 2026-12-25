@@ -47,6 +47,7 @@ from humanpro.batch_grid import (
 from humanpro.edit_document import EditDocument
 from humanpro.edit_history import EditHistory
 from humanpro.edit_recipe import EditRecipe
+from humanpro.render_pipeline import RecipeRenderer
 from humanpro.editor_session import EditorSession
 from humanpro.effects_engine import denoise_image, sharpen_image
 from humanpro.image_io import decode_image
@@ -283,8 +284,7 @@ class BatchWorker(QThread):
 
     def run(self) -> None:
         succeeded = failed = 0
-        masker = None
-        engine = None
+        renderer = RecipeRenderer()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         total = len(self.files)
         try:
@@ -297,65 +297,15 @@ class BatchWorker(QThread):
                     image = decode_image(source_path)
                     if image is None:
                         raise ValueError("Unsupported or unreadable image")
-                    result = image
                     photo_key = str(source_path.resolve())
                     recipe = self.photo_recipes[photo_key]
-                    retouch_enabled = recipe.retouch_enabled
-                    noise_luma = recipe.noise_luminance
-                    noise_color = recipe.noise_color
-                    sharpen = recipe.sharpen_amount
-                    face_temperature = recipe.face_temperature
-                    face_mask = None
-                    if retouch_enabled or face_temperature:
-                        self.photo_progress.emit(str(source_path), 8, "Анализ лица")
-                        try:
-                            if masker is None:
-                                masker = FaceMasker(
-                                    download_asset("face_landmarker"),
-                                    download_asset("face_parsing"),
-                                )
-                            face_mask, boxes = masker.mask_and_boxes(image)
-                        except (RuntimeError, OSError, ValueError, cv2.error) as exc:
-                            face_mask = None
-                            if retouch_enabled:
-                                raise RuntimeError(f"AI-ретушь не выполнена: анализ лица завершился ошибкой: {exc}") from exc
-                            self.photo_progress.emit(str(source_path), 20, f"Анализ лица пропущен • {exc}")
-                            boxes = []
-                        if retouch_enabled and boxes:
-                            if engine is None:
-                                engine = get_abpn_engine()
-                            self.photo_progress.emit(str(source_path), 28, "AI-ретушь")
-                            result = engine.retouch(
-                                image, face_mask, boxes,
-                                strength=1.0,
-                                progress=lambda done, count, source_path=source_path: self.photo_progress.emit(
-                                    str(source_path), 30 + round(60 * done / count),
-                                    f"AI-ретушь {done}/{count}",
-                                ),
-                                apply_mask=False,
-                            )
-                            result = blend_masked_tiled(
-                                image, result, face_mask,
-                                recipe.retouch_strength,
-                            )
-                        elif retouch_enabled:
-                            self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • ретушь пропущена")
-                    lut_id = recipe.lut_id
-                    lut_amount = recipe.lut_strength
-                    photo_mode = recipe.lut_mode
-                    if lut_id:
-                        self.photo_progress.emit(str(source_path), 92, "Применение LUT")
-                        result = apply_color_lut(result, lut_id, lut_amount, photo_mode)
-                    temperature, tint = recipe.temperature, recipe.tint
-                    result = apply_white_balance(result, temperature, tint)
-                    if face_temperature and face_mask is not None:
-                        result = apply_face_white_balance(
-                            result, face_temperature, face_mask, 100
-                        )
-                    if noise_luma or noise_color:
-                        result = denoise_image(result, noise_luma, noise_color)
-                    if sharpen:
-                        result = sharpen_image(result, sharpen)
+                    result = renderer.render(
+                        image,
+                        recipe,
+                        progress=lambda value, message, path=source_path: (
+                            self.photo_progress.emit(str(path), value, message)
+                        ),
+                    )
                     destination = self.output_dir / f"{source_path.stem}_AP.jpg"
                     success, encoded_output = cv2.imencode(
                         ".jpg", result, [cv2.IMWRITE_JPEG_QUALITY, 95]
@@ -370,8 +320,7 @@ class BatchWorker(QThread):
                     self.photo_progress.emit(str(source_path), -1, str(exc))
                 self.progress.emit(index, total, source_path.name)
         finally:
-            if masker is not None:
-                masker.close()
+            renderer.close()
         state = "cancelled" if self._cancel_requested else "completed"
         self.finished_ok.emit(succeeded, failed, state)
 
@@ -463,53 +412,13 @@ class ExportWorker(QThread):
         self.lut_mode = self.recipe.lut_mode
 
     def run(self) -> None:
-        masker = None
+        renderer = RecipeRenderer()
         try:
-            result = self.image.copy()
-            face_mask = None
-            if self.retouch_enabled or self.face_temperature:
-                self.progress.emit(5, "Анализ лица")
-                try:
-                    masker = FaceMasker(
-                        download_asset("face_landmarker"), download_asset("face_parsing")
-                    )
-                    face_mask, boxes = masker.mask_and_boxes(self.image)
-                except (OSError, ValueError, RuntimeError, cv2.error) as exc:
-                    face_mask = None
-                    if self.retouch_enabled:
-                        raise RuntimeError(
-                            f"AI-ретушь не выполнена: анализ лица завершился ошибкой: {exc}"
-                        ) from exc
-                    self.progress.emit(30, f"Анализ лица пропущен • {exc}")
-                    boxes = []
-                if self.retouch_enabled and boxes:
-                    self.progress.emit(30, "AI-ретушь")
-                    result = get_abpn_engine().retouch(
-                        self.image, face_mask, boxes, strength=1.0,
-                        progress=lambda done, count: self.progress.emit(
-                            30 + round(55 * done / count), f"Ретушь лица {done}/{count}"
-                        ),
-                        apply_mask=False,
-                    )
-                    result = blend_masked_tiled(
-                        self.image, result, face_mask, self.strength,
-                    )
-                elif self.retouch_enabled:
-                    self.progress.emit(30, "Лицо не найдено • ретушь пропущена")
-            if self.preset_id:
-                self.progress.emit(90, "Применение LUT")
-                result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
-            result = apply_white_balance(result, self.tone_settings, self.tint_settings)
-            if self.face_temperature and face_mask is not None:
-                result = apply_face_white_balance(
-                    result, self.face_temperature, face_mask, 100
-                )
-            if self.noise_luminance or self.noise_color:
-                self.progress.emit(92, "Шумоподавление")
-                result = denoise_image(result, self.noise_luminance, self.noise_color)
-            if self.sharpen_amount:
-                self.progress.emit(94, "Резкость")
-                result = sharpen_image(result, self.sharpen_amount)
+            result = renderer.render(
+                self.image,
+                self.recipe,
+                progress=lambda value, message: self.progress.emit(value, message),
+            )
             self.progress.emit(95, "Сохранение файла")
             extension = self.destination.suffix.lower() or ".jpg"
             params = [cv2.IMWRITE_JPEG_QUALITY, 95] if extension in (".jpg", ".jpeg") else []
@@ -522,8 +431,7 @@ class ExportWorker(QThread):
         except (OSError, ValueError, RuntimeError, cv2.error) as exc:
             self.failed.emit(str(exc))
         finally:
-            if masker is not None:
-                masker.close()
+            renderer.close()
 
 
 def _application_icon() -> QIcon:
