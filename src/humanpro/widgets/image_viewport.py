@@ -83,24 +83,44 @@ class ZoomableImageLabel(QLabel):
             painter.setPen(QPen(QColor("#39c96b"), 3))
             painter.drawRoundedRect(image_rect.adjusted(1.5, 1.5, -1.5, -1.5), 3, 3)
 
+    def set_zoom(
+        self, zoom: float, anchor: QPointF | None = None, *, smooth: bool = True
+    ) -> None:
+        """Set zoom while keeping the image point under *anchor* stationary."""
+        if self.source_pixmap is None or self.width() <= 0 or self.height() <= 0:
+            self.zoom = min(8.0, max(0.1, float(zoom)))
+            return
+        new_zoom = min(8.0, max(0.1, float(zoom)))
+        if new_zoom == self.zoom:
+            return
+
+        fit = min(
+            self.width() / self.source_pixmap.width(),
+            self.height() / self.source_pixmap.height(),
+        )
+        old_scale, new_scale = fit * self.zoom, fit * new_zoom
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+        anchor = anchor if anchor is not None else center
+        image_point = (anchor - center - self.offset) / old_scale
+        self.offset = anchor - center - image_point * new_scale
+        self.zoom = new_zoom
+        self._refresh_scaled_pixmap(smooth=smooth)
+
+    def zoom_to_fit(self) -> None:
+        """Fit the complete image into the viewport."""
+        self.zoom = 1.0
+        self.offset = QPointF(0.0, 0.0)
+        self._refresh_scaled_pixmap()
+
     def wheelEvent(self, event: object) -> None:
         if self.source_pixmap is None:
             return
-        old_zoom = self.zoom
         factor = 1.15 if event.angleDelta().y() > 0 else 1.0 / 1.15
-        new_zoom = min(8.0, max(0.1, old_zoom * factor))
-        if new_zoom == old_zoom:
-            return
-        fit = min(self.width() / self.source_pixmap.width(), self.height() / self.source_pixmap.height())
-        old_scale, new_scale = fit * old_zoom, fit * new_zoom
-        center = QPointF(self.width() / 2.0, self.height() / 2.0)
-        cursor = QPointF(event.position())
-        image_point = (cursor - center - self.offset) / old_scale
-        self.offset = cursor - center - image_point * new_scale
-        self.zoom = new_zoom
-        # Keep wheel interaction responsive; refine interpolation after the
-        # user pauses zooming.
-        self._refresh_scaled_pixmap(smooth=False)
+        self.set_zoom(
+            self.zoom * factor,
+            QPointF(event.position()),
+            smooth=False,
+        )
         self._smooth_timer.start(140)
         event.accept()
 
