@@ -41,7 +41,7 @@ CI builds the Rust cdylib on both Linux and Windows. The Windows job stages the 
 ## Acceptance gates before use by AP users
 
 1. **Done (CI):** native adapter builds and loads on Linux and Windows; both model calls work through Rust and Python `ctypes`. Linux compares Rust and ctypes outputs with pinned Python LiteRT across five deterministic synthetic fixtures per model at fixed tolerances. This is not a real portrait corpus.
-2. **Pending:** compare both model outputs across an authorized varied real-image/crop corpus and quantify tolerances.
+2. **Pending (harness added):** compare end-to-end Python/native retouch on an authorized varied real-image/crop corpus and quantify tolerances. Run `python scripts/compare_abpn_real_corpus.py <photo-directory> <native-library> <report.json>`; the report includes face counts, edge-clipped crops, max/mean/p95 pixel error, and PSNR. No personal-photo corpus is checked into the repository.
 3. **Pending:** measure end-to-end retouch parity on real portrait crops, including faces near image edges and multiple faces.
 4. **Partially done:** preview (`ABPNPreviewWorker`) and full-resolution export (`RecipeRenderer`) both resolve the selected backend through `get_abpn_engine()`. They intentionally operate at different image scales and use separate preview/full-resolution compositing paths, so exact pixel identity is not expected; representative end-to-end crop parity still needs measurement.
 5. **Partially done:** preview failures are shown in the status area and warning dialog; export failures are shown in the export status and warning dialog. Automated Qt-level coverage of these UI paths remains pending.
