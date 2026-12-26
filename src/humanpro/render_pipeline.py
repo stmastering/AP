@@ -12,7 +12,12 @@ from humanpro.image_ops import blend_masked_tiled
 from humanpro.lut_engine import apply_lut
 from humanpro.model_manager import download_asset
 from humanpro.portrait_ai import FaceMasker
-from humanpro.tone_engine import apply_face_white_balance, apply_white_balance
+from humanpro.tone_engine import (
+    apply_exposure,
+    apply_face_white_balance,
+    apply_tone_curves,
+    apply_white_balance,
+)
 
 ProgressCallback = Callable[[int, str], None]
 
@@ -98,12 +103,14 @@ class RecipeRenderer:
                 result, recipe.lut_id, recipe.lut_strength, recipe.lut_mode
             )
 
+        result = apply_exposure(result, recipe.exposure, recipe.tone_mapper)
         result = apply_white_balance(result, recipe.temperature, recipe.tint)
         if recipe.face_temperature and face_mask is not None:
             result = apply_face_white_balance(
                 result, recipe.face_temperature, face_mask, 100
             )
 
+        result = apply_tone_curves(result, recipe.curves)
         if recipe.noise_luminance or recipe.noise_color:
             self._report(progress, 92, "Шумоподавление")
             result = denoise_image(
