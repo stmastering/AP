@@ -22,6 +22,7 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
 def compare_image(
     path: Path,
+    display_path: str,
     image: np.ndarray,
     masker: FaceMasker,
     python_engine: ABPNRetouchEngine,
@@ -29,7 +30,7 @@ def compare_image(
 ) -> dict[str, object]:
     mask, boxes = masker.mask_and_boxes(image)
     if not boxes:
-        return {"file": path.name, "status": "no_faces", "face_count": 0}
+        return {"file": display_path, "status": "no_faces", "face_count": 0}
 
     python_result = python_engine.retouch(image, mask, boxes, strength=1.0)
     native_result = native_engine.retouch(image, mask, boxes, strength=1.0)
@@ -44,7 +45,7 @@ def compare_image(
             clipped_faces += 1
 
     return {
-        "file": path.name,
+        "file": display_path,
         "status": "compared",
         "image_size": [width, height],
         "face_count": len(boxes),
@@ -92,7 +93,8 @@ def main() -> int:
                 if image is None:
                     raise ValueError("unsupported or unreadable image")
                 result = compare_image(
-                    path, image, masker, python_engine, native_engine
+                    path, path.relative_to(corpus_dir).as_posix(), image,
+                    masker, python_engine, native_engine
                 )
                 results.append(result)
                 if result["status"] == "compared":
@@ -105,14 +107,14 @@ def main() -> int:
                         f"PSNR={result['psnr_db']:.2f} dB"
                     )
                 else:
-                    print(f"{path.name}: no faces detected")
+                    print(f"{path.relative_to(corpus_dir)}: no faces detected")
             except Exception as exc:  # noqa: BLE001 - retain per-file corpus diagnostics
                 results.append({
-                    "file": path.name,
+                    "file": path.relative_to(corpus_dir).as_posix(),
                     "status": "error",
                     "error": f"{type(exc).__name__}: {exc}",
                 })
-                print(f"{path.name}: ERROR: {type(exc).__name__}: {exc}")
+                print(f"{path.relative_to(corpus_dir)}: ERROR: {type(exc).__name__}: {exc}")
 
         compared = [item for item in results if item["status"] == "compared"]
         report = {
