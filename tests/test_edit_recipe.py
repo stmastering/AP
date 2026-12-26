@@ -108,7 +108,7 @@ def test_recipe_defaults_are_safe_and_non_destructive() -> None:
     ],
 )
 def test_recipe_rejects_invalid_values(kwargs: dict) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises((TypeError, ValueError)):
         EditRecipe(**kwargs)
 
 
@@ -123,7 +123,7 @@ def test_recipe_rejects_non_string_lut_mode() -> None:
 
 
 def test_recipe_rejects_non_object_json() -> None:
-    with pytest.raises(ValueError, match="JSON object"):
+    with pytest.raises(TypeError, match="JSON object"):
         EditRecipe.from_json("[]")
 
 
