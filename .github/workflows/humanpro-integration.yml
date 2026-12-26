@@ -116,50 +116,14 @@ jobs:
           cargo build --release --lib --manifest-path $manifest
           if ($LASTEXITCODE -eq 0) { exit 0 }
 
-          # google-ai-edge-litert 0.2.2 builds LiteRT SDK 2.5.0. Its Windows
-          # export definition omits three C API functions used by the Rust
-          # bindings, so the generated import library cannot satisfy the link.
-          # Add the real SDK implementations to the export list and rebuild
-          # the runtime; do not provide fake/stub symbols.
-          $exportDefinitions = Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -File -Filter "windows_exported_symbols.def" -ErrorAction SilentlyContinue
-          if (-not $exportDefinitions) {
-            throw "LiteRT build failed but its Windows export definition was not found."
-          }
-          foreach ($definition in $exportDefinitions) {
-            $exports = Get-Content $definition.FullName -Raw
-            $requiredExports = @(
-              "LiteRtGetNumAccelerators",
-              "LiteRtGetAccelerator",
-              "LiteRtGetAcceleratorHardwareSupport"
-            )
-            $missingExports = @($requiredExports | Where-Object { $exports -notmatch "(?m)^\\s+$([regex]::Escape($_))\\s*$" })
-            if ($missingExports.Count -gt 0) {
-              $append = ($missingExports | ForEach-Object { "  $_" }) -join "`n"
-              [System.IO.File]::AppendAllText(
-                $definition.FullName,
-                "`n$append`n",
-                [System.Text.UTF8Encoding]::new($false)
-              )
-              Write-Host "Added LiteRT Windows exports: $($missingExports -join ', ')"
-            }
-          }
-
-          $cmakeCaches = Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -File -Filter "CMakeCache.txt" -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match "litert_cc_sdk_build" }
-          if (-not $cmakeCaches) {
-            throw "LiteRT CMake build directory was not found; cannot rebuild the patched Windows export list."
-          }
-          foreach ($cache in $cmakeCaches) {
-            $cmakeBuildDir = $cache.DirectoryName
-            cmake --build $cmakeBuildDir --config Release --parallel 2
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
-          # The SDK emits libLiteRt.lib, while the Rust build script links
-          # LiteRt.lib. Preserve the DLL and supply the expected import name.
+          # google-ai-edge-litert 0.2.2 links "LiteRt.lib", while its
+          # Windows CMake SDK emits the import library as "libLiteRt.lib".
+          # The Rust cdylib supplies explicit Unsupported implementations for
+          # the optional accelerator-discovery APIs omitted by the prebuilt
+          # LiteRT Windows runtime; inference itself uses the real CPU runtime.
           $importLibraries = Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -File -Filter "libLiteRt.lib" -ErrorAction SilentlyContinue
           if (-not $importLibraries) {
-            throw "Patched LiteRT SDK rebuild did not produce libLiteRt.lib."
+            throw "LiteRT build failed and CMake did not produce libLiteRt.lib."
           }
           foreach ($library in $importLibraries) {
             $alias = Join-Path $library.DirectoryName "LiteRt.lib"
