@@ -4,10 +4,10 @@ permissions:
   contents: read
 
 on:
-  # Run on direct pushes only for the main branch. Feature branches are
-  # validated by their pull_request event, avoiding duplicate builds.
+  # Build the release branch on direct pushes too, so its installer includes
+  # the native runtime from the same commit as the application.
   push:
-    branches: [main]
+    branches: [main, work/humanpro-rapidraw-integration]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
