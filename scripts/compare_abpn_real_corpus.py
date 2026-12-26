@@ -4,7 +4,6 @@ import json
 import sys
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +20,6 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
 
 def compare_image(
-    path: Path,
     display_path: str,
     image: np.ndarray,
     masker: FaceMasker,
@@ -93,7 +91,7 @@ def main() -> int:
                 if image is None:
                     raise ValueError("unsupported or unreadable image")
                 result = compare_image(
-                    path, path.relative_to(corpus_dir).as_posix(), image,
+                    path.relative_to(corpus_dir).as_posix(), image,
                     masker, python_engine, native_engine
                 )
                 results.append(result)
@@ -104,7 +102,7 @@ def main() -> int:
                         f"max={result['max_abs_error']}; "
                         f"mean={result['mean_abs_error']:.6f}; "
                         f"p95={result['p95_abs_error']:.3f}; "
-                        f"PSNR={result['psnr_db']:.2f} dB"
+                        f"PSNR={result['psnr_db'] if result['psnr_db'] is not None else '∞'} dB"
                     )
                 else:
                     print(f"{path.relative_to(corpus_dir)}: no faces detected")
