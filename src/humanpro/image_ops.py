@@ -128,13 +128,9 @@ def blend_masked_preview(
         raise ValueError("original and smoothed must be matching uint8 BGR images")
     if mask.dtype != np.uint8 or mask.shape != original.shape[:2]:
         raise ValueError("mask must be a uint8 array matching the image")
-    amount = min(1.0, float(np.clip(strength, 0, 100)) / 100.0 * 1.08)
-    alpha = (mask.astype(np.float32) / 255.0 * amount)[..., None]
-    blended = (
-        original.astype(np.float32) * (1.0 - alpha)
-        + smoothed.astype(np.float32) * alpha
-    )
-    return np.clip(np.rint(blended), 0, 255).astype(np.uint8)
+    # Preview and export deliberately share one implementation so mask
+    # strength, rounding, validation, and edge handling cannot drift.
+    return blend_masked_tiled(original, smoothed, mask, strength)
 
 
 def blend_masked_tiled(
