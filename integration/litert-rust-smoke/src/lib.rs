@@ -325,7 +325,6 @@ mod windows_litert_accelerator_compat {
     use std::ffi::c_void;
 
     const LITERT_STATUS_UNSUPPORTED: u32 = 5;
-    const LITERT_STATUS_INVALID_ARGUMENT: u32 = 1;
 
     #[no_mangle]
     pub unsafe extern "C" fn LiteRtGetNumAccelerators(
@@ -371,7 +370,6 @@ mod windows_litert_accelerator_compat {
                 },
                 LITERT_STATUS_UNSUPPORTED
             );
-            assert_eq!(LITERT_STATUS_INVALID_ARGUMENT, 1);
         }
     }
 }
