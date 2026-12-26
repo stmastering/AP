@@ -71,13 +71,15 @@ class NativeABPNBackend:
                     f"{error.value.decode('utf-8', errors='replace')}"
                 )
         except BaseException:
-            destroy = getattr(self._library, "ap_abpn_destroy", None)
-            if self._handle and destroy is not None:
-                destroy(self._handle)
-                self._handle = ctypes.c_void_p()
-            if self._dll_directory is not None:
-                self._dll_directory.close()
-                self._dll_directory = None
+            try:
+                destroy = getattr(self._library, "ap_abpn_destroy", None)
+                if self._handle and destroy is not None:
+                    destroy(self._handle)
+                    self._handle = ctypes.c_void_p()
+            finally:
+                if self._dll_directory is not None:
+                    self._dll_directory.close()
+                    self._dll_directory = None
             raise
 
     def _configure_abi(self) -> None:
