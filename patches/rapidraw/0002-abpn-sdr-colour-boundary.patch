@@ -1,0 +1,24 @@
+diff --git a/src-tauri/src/render/color_space.rs b/src-tauri/src/render/color_space.rs
+--- a/src-tauri/src/render/color_space.rs
++++ b/src-tauri/src/render/color_space.rs
+@@ -431,5 +431,20 @@ pub fn srgb_encode(c: f32) -> f32 {
+     srgb_transfer().encode(c)
+ }
+ 
++pub fn abpn_working_to_srgb8(working: [f32; 3]) -> [u8; 3] {
++    let linear_working = Vec3::from_array(working.map(srgb_decode));
++    let encoded_srgb = (working_to_srgb() * linear_working)
++        .to_array()
++        .map(srgb_encode);
++    encoded_srgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
++}
++
++pub fn abpn_srgb8_to_working(srgb: [u8; 3]) -> [f32; 3] {
++    let linear_srgb = Vec3::from_array(srgb.map(|channel| channel as f32 / 255.0).map(srgb_decode));
++    (srgb_to_working() * linear_srgb)
++        .to_array()
++        .map(srgb_encode)
++}
++
+ #[derive(Clone, Copy, Debug)]
+ pub struct GamutCompression {

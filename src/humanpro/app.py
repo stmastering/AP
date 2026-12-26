@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QSettings, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -33,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from humanpro.abpn import get_abpn_engine
+from humanpro.abpn import close_abpn_engine, get_abpn_engine
 from humanpro.batch_grid import (
     CELL_SIZE,
     ACTIVE_PHOTO_ROLE,
@@ -43,6 +44,14 @@ from humanpro.batch_grid import (
     collect_image_paths,
     thumbnail_tile_size,
 )
+from humanpro.edit_document import EditDocument
+from humanpro.edit_history import EditHistory
+from humanpro.edit_recipe import EditRecipe
+from humanpro.render_pipeline import RecipeRenderer
+from humanpro.render_contract import RenderRequest
+from humanpro.render_coordinator import RenderCoordinator
+from humanpro.editor_session import EditorSession
+from humanpro.effects_engine import denoise_image, sharpen_image
 from humanpro.image_io import decode_image
 from humanpro.image_ops import blend_masked_preview
 from humanpro.lut_engine import apply_lut as apply_color_lut
@@ -54,7 +63,11 @@ from humanpro.portrait_ai import (
     FaceMasker,
     build_portrait_mask,
 )
+from humanpro.widgets.image_viewport import ZoomableImageLabel
+from humanpro.curve_widget import ToneCurveWidget
 from humanpro.tone_engine import (
+    apply_exposure,
+    apply_tone_curves,
     apply_white_balance,
     apply_face_white_balance,
 )
@@ -88,136 +101,53 @@ class ResettableSlider(QSlider):
         super().mouseDoubleClickEvent(event)
 
 
-class ZoomableImageLabel(QLabel):
-    """Photo viewport with smooth zoom and drag-to-pan navigation."""
+class AnimatedSection(QWidget):
+    """Expandable section whose content height animates without blocking layout."""
 
-    def __init__(self) -> None:
-        super().__init__("")
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumSize(240, 180)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMouseTracking(True)
-        self.setScaledContents(False)
-        self.setStyleSheet("QLabel { background: #171717; color: #eeeeee; border: 1px solid #414141; font-size: 25px; font-weight: 600; }")
-        self.source_pixmap: QPixmap | None = None
-        self.zoom = 1.0
-        self.offset = QPointF(0.0, 0.0)
-        self.dragging = False
-        self.last_mouse = QPointF()
-        self.scaled_pixmap: QPixmap | None = None
-        self.processed_border = False
-        self._smooth_timer = QTimer(self)
-        self._smooth_timer.setSingleShot(True)
-        self._smooth_timer.timeout.connect(self._refresh_scaled_pixmap)
-
-    def set_image(self, pixmap: QPixmap) -> None:
-        if pixmap.isNull():
-            self.source_pixmap = None
-            self.scaled_pixmap = None
-            self.update()
-            return
-        self.source_pixmap = pixmap
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._refresh_scaled_pixmap()
-        QTimer.singleShot(0, self._refresh_scaled_pixmap)
-
-    def _image_rect(self) -> QRectF | None:
-        pixmap = self.scaled_pixmap
-        if pixmap is None or pixmap.isNull():
-            return None
-        left = (self.width() - pixmap.width()) / 2.0 + self.offset.x()
-        top = (self.height() - pixmap.height()) / 2.0 + self.offset.y()
-        return QRectF(left, top, pixmap.width(), pixmap.height())
-
-    def resizeEvent(self, event: object) -> None:
-        super().resizeEvent(event)
-        self._refresh_scaled_pixmap()
-
-    def _refresh_scaled_pixmap(self, smooth: bool = True) -> None:
-        source = self.source_pixmap
-        if source is None or source.isNull() or self.width() <= 0 or self.height() <= 0:
-            self.scaled_pixmap = None
-            self.update()
-            return
-        fit = min(self.width() / source.width(), self.height() / source.height())
-        scale = max(0.01, fit * self.zoom)
-        target = source.size()
-        target.setWidth(max(1, round(source.width() * scale)))
-        target.setHeight(max(1, round(source.height() * scale)))
-        transformation = (
-            Qt.TransformationMode.SmoothTransformation
-            if smooth else Qt.TransformationMode.FastTransformation
+    def __init__(self, title: str, content: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.content = content
+        self.expanded = True
+        self.header = QPushButton(f"▾  {title}")
+        self.header.setCheckable(True)
+        self.header.setChecked(True)
+        self.header.setStyleSheet(
+            "QPushButton { text-align:left; font-weight:700; padding:9px 11px; "
+            "background:#252A30; border:1px solid #3B424B; border-radius:8px; }"
+            "QPushButton:hover { background:#303740; }"
         )
-        self.scaled_pixmap = source.scaled(
-            target, Qt.AspectRatioMode.KeepAspectRatio, transformation,
-        )
-        self.update()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        layout.addWidget(self.header)
+        layout.addWidget(self.content)
+        self.content.setMaximumHeight(16777215)
+        self.animation = QPropertyAnimation(self.content, b"maximumHeight", self)
+        self.animation.setDuration(210)
+        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.finished.connect(self._finish_animation)
+        self.header.toggled.connect(self._set_expanded)
 
-    def paintEvent(self, event: object) -> None:
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), self.palette().window())
-        image_rect = self._image_rect()
-        if image_rect is None:
-            super().paintEvent(event)
-            return
-        painter.drawPixmap(image_rect.topLeft(), self.scaled_pixmap)
-        if self.processed_border:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor("#39c96b"), 3))
-            painter.drawRoundedRect(image_rect.adjusted(1.5, 1.5, -1.5, -1.5), 3, 3)
+    def _set_expanded(self, expanded: bool) -> None:
+        self.animation.stop()
+        self.expanded = expanded
+        self.header.setText(("▾  " if expanded else "▸  ") + self.header.text()[3:])
+        if expanded:
+            self.content.show()
+            self.content.setMaximumHeight(0)
+            target = max(1, self.content.sizeHint().height())
+            self.animation.setStartValue(0)
+            self.animation.setEndValue(target)
+        else:
+            self.animation.setStartValue(self.content.height())
+            self.animation.setEndValue(0)
+        self.animation.start()
 
-    def wheelEvent(self, event: object) -> None:
-        if self.source_pixmap is None:
-            return
-        old_zoom = self.zoom
-        factor = 1.15 if event.angleDelta().y() > 0 else 1.0 / 1.15
-        new_zoom = min(8.0, max(0.1, old_zoom * factor))
-        if new_zoom == old_zoom:
-            return
-        fit = min(self.width() / self.source_pixmap.width(), self.height() / self.source_pixmap.height())
-        old_scale, new_scale = fit * old_zoom, fit * new_zoom
-        center = QPointF(self.width() / 2.0, self.height() / 2.0)
-        cursor = QPointF(event.position())
-        image_point = (cursor - center - self.offset) / old_scale
-        self.offset = cursor - center - image_point * new_scale
-        self.zoom = new_zoom
-        # Keep wheel interaction responsive; refine interpolation after the
-        # user pauses zooming.
-        self._refresh_scaled_pixmap(smooth=False)
-        self._smooth_timer.start(140)
-        event.accept()
-
-    def mousePressEvent(self, event: object) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.source_pixmap is not None:
-            self.dragging = True
-            self.last_mouse = QPointF(event.position())
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: object) -> None:
-        if self.dragging:
-            current = QPointF(event.position())
-            self.offset += current - self.last_mouse
-            self.last_mouse = current
-            self.update()
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event: object) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.dragging:
-            self.dragging = False
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
-    def leaveEvent(self, event: object) -> None:
-        if not self.dragging:
-            self.unsetCursor()
-        super().leaveEvent(event)
+    def _finish_animation(self) -> None:
+        if self.expanded:
+            self.content.setMaximumHeight(16777215)
+        else:
+            self.content.hide()
 
 
 class ImageLoadWorker(QThread):
@@ -311,29 +241,47 @@ class PreviewWorker(QThread):
             if masker is not None:
                 masker.close()
 
+class DetailPreviewWorker(QThread):
+    completed = Signal(int, object, object)
+    failed = Signal(int, str)
+
+    def __init__(
+        self, image: np.ndarray, luminance: int, color: int,
+        sharpen: int, generation: int,
+    ) -> None:
+        super().__init__()
+        self.image = image
+        self.luminance = luminance
+        self.color = color
+        self.sharpen = sharpen
+        self.generation = generation
+
+    def run(self) -> None:
+        try:
+            result = self.image
+            if self.luminance or self.color:
+                result = denoise_image(result, self.luminance, self.color)
+            if self.sharpen:
+                result = sharpen_image(result, self.sharpen)
+            self.completed.emit(self.generation, result, None)
+        except (ValueError, RuntimeError, cv2.error) as exc:
+            self.failed.emit(self.generation, str(exc))
+
+
 class BatchWorker(QThread):
     progress = Signal(int, int, str)
     photo_progress = Signal(str, int, str)
     finished_ok = Signal(int, int, str)
 
     def __init__(
-        self, files: list[Path], output_dir: Path, strengths: dict[str, int],
-        ai_enabled_paths: set[str], preset_id: str | None = None,
-        lut_strength: int = 100,
-        lut_mode: str = "normal",
-        photo_lut_settings: dict[str, tuple[str | None, int, str]] | None = None,
-        photo_tone_settings: dict[str, tuple[int, int]] | None = None,
+        self, files: list[Path], output_dir: Path,
+        photo_recipes: dict[str, EditRecipe],
     ) -> None:
         super().__init__()
-        self.files = files
+        self.files = list(files)
         self.output_dir = output_dir
-        self.strengths = strengths
-        self.ai_enabled_paths = ai_enabled_paths
-        self.preset_id = preset_id
-        self.lut_strength = lut_strength
-        self.lut_mode = lut_mode
-        self.photo_lut_settings = photo_lut_settings or {}
-        self.photo_tone_settings = photo_tone_settings or {}
+        # The GUI captures these immutable values before the worker starts.
+        self.photo_recipes = dict(photo_recipes)
         self._cancel_requested = False
 
     def cancel(self) -> None:
@@ -341,8 +289,7 @@ class BatchWorker(QThread):
 
     def run(self) -> None:
         succeeded = failed = 0
-        masker = None
-        engine = None
+        renderer = RecipeRenderer()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         total = len(self.files)
         try:
@@ -355,42 +302,15 @@ class BatchWorker(QThread):
                     image = decode_image(source_path)
                     if image is None:
                         raise ValueError("Unsupported or unreadable image")
-                    result = image
-                    if str(source_path.resolve()) in self.ai_enabled_paths:
-                        self.photo_progress.emit(str(source_path), 8, "Поиск лиц")
-                        try:
-                            if masker is None:
-                                masker = FaceMasker(
-                                    download_asset("face_landmarker"),
-                                    download_asset("face_parsing"),
-                                )
-                            mask, boxes = masker.mask_and_boxes(image)
-                            if boxes:
-                                if engine is None:
-                                    engine = get_abpn_engine()
-                                self.photo_progress.emit(str(source_path), 28, "AI-ретушь")
-                                result = engine.retouch(
-                                    image, mask, boxes,
-                                    strength=self.strengths.get(str(source_path.resolve()), 50) / 100.0,
-                                    progress=lambda done, count, source_path=source_path: self.photo_progress.emit(
-                                        str(source_path), 30 + round(60 * done / count),
-                                        f"AI-ретушь {done}/{count}",
-                                    ),
-                                )
-                            else:
-                                self.photo_progress.emit(str(source_path), 20, "Лицо не найдено • LUT продолжает работу")
-                        except (RuntimeError, OSError, ValueError, cv2.error) as exc:
-                            self.photo_progress.emit(str(source_path), 20, f"AI пропущен • {exc}")
-                    lut_id, lut_amount, photo_mode = self.photo_lut_settings.get(
-                        str(source_path.resolve()), (self.preset_id, self.lut_strength, self.lut_mode)
+                    photo_key = str(source_path.resolve())
+                    recipe = self.photo_recipes[photo_key]
+                    result = renderer.render(
+                        image,
+                        recipe,
+                        progress=lambda value, message, path=source_path: (
+                            self.photo_progress.emit(str(path), value, message)
+                        ),
                     )
-                    if lut_id:
-                        self.photo_progress.emit(str(source_path), 92, "Применение LUT")
-                        result = apply_color_lut(result, lut_id, lut_amount, photo_mode)
-                    temperature, tint = self.photo_tone_settings.get(
-                        str(source_path.resolve()), (0, 0)
-                    )
-                    result = apply_white_balance(result, temperature, tint)
                     destination = self.output_dir / f"{source_path.stem}_AP.jpg"
                     success, encoded_output = cv2.imencode(
                         ".jpg", result, [cv2.IMWRITE_JPEG_QUALITY, 95]
@@ -405,8 +325,7 @@ class BatchWorker(QThread):
                     self.photo_progress.emit(str(source_path), -1, str(exc))
                 self.progress.emit(index, total, source_path.name)
         finally:
-            if masker is not None:
-                masker.close()
+            renderer.close()
         state = "cancelled" if self._cancel_requested else "completed"
         self.finished_ok.emit(succeeded, failed, state)
 
@@ -437,6 +356,7 @@ class ABPNPreviewWorker(QThread):
                 progress=lambda done, count: self.progress.emit(
                     self.generation, 25 + round(70 * done / count), 100
                 ),
+                apply_mask=False,
             )
             self.progress.emit(self.generation, 100, 100)
             self.completed.emit(self.generation, result)
@@ -462,45 +382,48 @@ class ExportWorker(QThread):
         tone_settings: int = 0,
         lut_mode: str = "normal",
         tint_settings: int = 0,
+        noise_luminance: int = 0,
+        noise_color: int = 0,
+        sharpen_amount: int = 0,
+        face_temperature: int = 0,
+        recipe: EditRecipe | None = None,
     ) -> None:
         super().__init__()
         self.image = image
         self.destination = destination
-        self.strength = strength
-        self.preset_id = preset_id
-        self.retouch_enabled = retouch_enabled
-        self.lut_strength = lut_strength
-        self.tone_settings = tone_settings
-        self.tint_settings = tint_settings
-        self.lut_mode = lut_mode
+        self.recipe = recipe or EditRecipe(
+            retouch_enabled=retouch_enabled,
+            retouch_strength=strength,
+            lut_id=preset_id,
+            lut_strength=lut_strength,
+            lut_mode=lut_mode,
+            temperature=tone_settings,
+            tint=tint_settings,
+            face_temperature=face_temperature,
+            noise_luminance=noise_luminance,
+            noise_color=noise_color,
+            sharpen_amount=sharpen_amount,
+        )
+        self.strength = self.recipe.retouch_strength
+        self.preset_id = self.recipe.lut_id
+        self.retouch_enabled = self.recipe.retouch_enabled
+        self.lut_strength = self.recipe.lut_strength
+        self.tone_settings = self.recipe.temperature
+        self.tint_settings = self.recipe.tint
+        self.noise_luminance = self.recipe.noise_luminance
+        self.noise_color = self.recipe.noise_color
+        self.sharpen_amount = self.recipe.sharpen_amount
+        self.face_temperature = self.recipe.face_temperature
+        self.lut_mode = self.recipe.lut_mode
 
     def run(self) -> None:
-        masker = None
+        renderer = RecipeRenderer()
         try:
-            result = self.image.copy()
-            if self.retouch_enabled:
-                self.progress.emit(5, "Поиск лиц")
-                try:
-                    masker = FaceMasker(
-                        download_asset("face_landmarker"), download_asset("face_parsing")
-                    )
-                    face_mask, boxes = masker.mask_and_boxes(self.image)
-                    if boxes:
-                        self.progress.emit(30, "AI-ретушь")
-                        result = get_abpn_engine().retouch(
-                            self.image, face_mask, boxes, strength=self.strength / 100.0,
-                            progress=lambda done, count: self.progress.emit(
-                                30 + round(55 * done / count), f"Ретушь лица {done}/{count}"
-                            ),
-                        )
-                    else:
-                        self.progress.emit(30, "Лицо не найдено • ретушь пропущена")
-                except (OSError, ValueError, RuntimeError, cv2.error) as exc:
-                    self.progress.emit(30, f"AI пропущен • {exc}")
-            if self.preset_id:
-                self.progress.emit(90, "Применение LUT")
-                result = apply_color_lut(result, self.preset_id, self.lut_strength, self.lut_mode)
-            result = apply_white_balance(result, self.tone_settings, self.tint_settings)
+            result = renderer.render(
+                self.image,
+                self.recipe,
+                progress=lambda value, message: self.progress.emit(value, message),
+            )
             self.progress.emit(95, "Сохранение файла")
             extension = self.destination.suffix.lower() or ".jpg"
             params = [cv2.IMWRITE_JPEG_QUALITY, 95] if extension in (".jpg", ".jpeg") else []
@@ -513,8 +436,7 @@ class ExportWorker(QThread):
         except (OSError, ValueError, RuntimeError, cv2.error) as exc:
             self.failed.emit(str(exc))
         finally:
-            if masker is not None:
-                masker.close()
+            renderer.close()
 
 
 def _application_icon() -> QIcon:
@@ -542,8 +464,17 @@ class ClickableLabel(QLabel):
 
 
 class HumanProWindow(QMainWindow):
+    @property
+    def preview_generation(self) -> int:
+        """Compatibility view of the active document session generation."""
+        return self.document_session.generation
+
     def __init__(self) -> None:
         super().__init__()
+        self.document_session = EditorSession()
+        self.render_coordinator = RenderCoordinator(max_cache_bytes=PREVIEW_CACHE_MAX_BYTES)
+        self.detail_render_request: RenderRequest | None = None
+        self.edit_document = EditDocument()
         self.setWindowTitle("Auto-Portraits")
         self.session_cache = SessionPreviewCache()
         self.setWindowIcon(_application_icon())
@@ -563,6 +494,13 @@ class HumanProWindow(QMainWindow):
         self._render_wb_cache_key: tuple[object, ...] | None = None
         self._render_face_wb_cache: np.ndarray | None = None
         self._render_face_wb_cache_key: tuple[object, ...] | None = None
+        self._render_detail_cache: np.ndarray | None = None
+        self._render_detail_cache_key: tuple[object, ...] | None = None
+        self.detail_worker: DetailPreviewWorker | None = None
+        self.detail_worker_key: tuple[object, ...] | None = None
+        self.detail_generation = 0
+        self.pending_detail_request: tuple[np.ndarray, int, int, int, tuple[object, ...]] | None = None
+        self._current_detail_key: tuple[object, ...] | None = None
         self._displayed_image: np.ndarray | None = None
         self._displayed_pixmap: QPixmap | None = None
         self.preview_mask: np.ndarray | None = None
@@ -577,7 +515,7 @@ class HumanProWindow(QMainWindow):
         self.preview_cache_limit = 3
         self.current_preview_cache_key: str | None = None
         self.image_path: Path | None = None
-        self._undo_stack: list[tuple[str, list[tuple[Path, dict[str, object]]]]] = []
+        self._edit_history: EditHistory[tuple[Path, dict[str, object]]] = EditHistory(limit=50)
         self._last_saved_settings: dict[str, object] | None = None
         self._restoring_undo = False
         self._copied_settings: dict[str, object] | None = None
@@ -588,7 +526,6 @@ class HumanProWindow(QMainWindow):
         self.worker: BatchWorker | None = None
         self.preview_workers: list[PreviewWorker] = []
         self.pending_preview: tuple[np.ndarray, int] | None = None
-        self.preview_generation = 0
         self.export_worker: ExportWorker | None = None
         self.thumbnail_workers: list[ThumbnailWorker] = []
         self.image_load_workers: list[ImageLoadWorker] = []
@@ -634,7 +571,7 @@ class HumanProWindow(QMainWindow):
         self.copy_settings_button.clicked.connect(self._copy_settings)
         self.paste_settings_button.clicked.connect(self._paste_settings)
         self.paste_settings_button.setEnabled(False)
-        for shortcut, callback in (("Ctrl+C", self._copy_settings), ("Ctrl+V", self._paste_settings), ("Ctrl+Z", self._undo_last_action)):
+        for shortcut, callback in (("Ctrl+C", self._copy_settings), ("Ctrl+V", self._paste_settings), ("Ctrl+Z", self._undo_last_action), ("Ctrl+Y", self._redo_last_action), ("Ctrl+Shift+Z", self._redo_last_action)):
             action = QAction(self)
             action.setShortcut(shortcut)
             action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
@@ -681,6 +618,23 @@ class HumanProWindow(QMainWindow):
         self.face_wb_temperature.valueChanged.connect(self._face_white_balance_changed)
         self.face_wb_temperature.valueChanged.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
         self.face_wb_temperature.sliderMoved.connect(lambda value: self.face_wb_percent.setText(f"{value:+d}"))
+        self.noise_luminance = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.noise_luminance.setRange(0, 100)
+        self.noise_color = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.noise_color.setRange(0, 100)
+        self.sharpen_amount = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.sharpen_amount.setRange(0, 100)
+        self.noise_luminance_percent = QLabel("0%")
+        self.noise_color_percent = QLabel("0%")
+        self.sharpen_percent = QLabel("0%")
+        for control in (self.noise_luminance, self.noise_color, self.sharpen_amount):
+            control.setTracking(True)
+            control.valueChanged.connect(self._detail_changed)
+            control.sliderMoved.connect(self._schedule_render)
+            control.sliderReleased.connect(self._save_current_photo_settings)
+        self.noise_luminance.valueChanged.connect(lambda value: self.noise_luminance_percent.setText(f"{value}%"))
+        self.noise_color.valueChanged.connect(lambda value: self.noise_color_percent.setText(f"{value}%"))
+        self.sharpen_amount.valueChanged.connect(lambda value: self.sharpen_percent.setText(f"{value}%"))
         self.strength = ResettableSlider(Qt.Orientation.Horizontal, reset_value=65)
         self.strength.setRange(0, 100)
         self.strength.setValue(65)
@@ -747,6 +701,37 @@ class HumanProWindow(QMainWindow):
         self.tint_slider.valueChanged.connect(self._white_balance_changed)
         self.tint_slider.valueChanged.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
         self.tint_slider.sliderMoved.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
+        self.exposure_slider = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.exposure_slider.setRange(-500, 500)
+        self.exposure_slider.setSingleStep(1)
+        self.exposure_slider.setPageStep(25)
+        self.exposure_slider.setTracking(True)
+        self.exposure_percent = QLabel("+0.00 EV")
+        self.exposure_percent.setMinimumWidth(58)
+        self.exposure_slider.valueChanged.connect(self._tone_controls_changed)
+        self.exposure_slider.valueChanged.connect(
+            lambda value: self.exposure_percent.setText(f"{value / 100:+.2f} EV")
+        )
+        self.exposure_slider.sliderMoved.connect(
+            lambda value: self.exposure_percent.setText(f"{value / 100:+.2f} EV")
+        )
+        self.exposure_slider.sliderReleased.connect(self._save_current_photo_settings)
+        self.tone_mapper_combo = QComboBox()
+        self.tone_mapper_combo.addItem("Basic", "basic")
+        self.tone_mapper_combo.addItem("AgX", "agx")
+        self.tone_mapper_combo.currentIndexChanged.connect(self._tone_controls_changed)
+        self.curves_widget = ToneCurveWidget()
+        self.curves_widget.changed.connect(self._schedule_render)
+        self.curves_widget.editingFinished.connect(self._save_current_photo_settings)
+        # Track the thumb continuously for responsive previews. Persist one edit
+        # snapshot on release so a drag does not flood history or disk writes.
+        for slider in (
+            self.strength, self.lut_strength, self.temperature_slider,
+            self.tint_slider, self.face_wb_temperature,
+        ):
+            slider.setTracking(True)
+            slider.sliderMoved.connect(self._schedule_render)
+            slider.sliderReleased.connect(self._save_current_photo_settings)
         self.save_look_button = QPushButton("Сохранить пресет")
         self.save_look_button.clicked.connect(self._save_global_preset)
         self.apply_look_button = QPushButton("Применить к отмеченным")
@@ -758,6 +743,8 @@ class HumanProWindow(QMainWindow):
 
         self.open_button = QPushButton("Открыть фото")
         self.open_button.clicked.connect(self.open_image)
+        self.panel_toggle_button = QPushButton("Скрыть панель")
+        self.panel_toggle_button.clicked.connect(self._toggle_edit_panel)
         self.compare_button = QPushButton("До")
         self.compare_button.clicked.connect(lambda: self._set_compare_view(not self.show_original))
         self.compare_button.setEnabled(False)
@@ -802,6 +789,7 @@ class HumanProWindow(QMainWindow):
         self.brand_label.clicked.connect(self.show_about)
         top.addWidget(self.brand_label)
         top.addWidget(self.open_button)
+        top.addWidget(self.panel_toggle_button)
         top.addStretch(1)
         top.addWidget(self.export_button)
         top.addWidget(self.run_button)
@@ -814,6 +802,30 @@ class HumanProWindow(QMainWindow):
         strength_row.addWidget(self.strength, 1)
         strength_row.addWidget(self.strength_percent)
         retouch_layout.addLayout(strength_row)
+        detail_group = QGroupBox("Детализация")
+        detail_layout = QVBoxLayout(detail_group)
+        for title, control, value_label in (
+            ("Шумоподавление • яркость", self.noise_luminance, self.noise_luminance_percent),
+            ("Шумоподавление • цвет", self.noise_color, self.noise_color_percent),
+            ("Резкость", self.sharpen_amount, self.sharpen_percent),
+        ):
+            detail_layout.addWidget(QLabel(title))
+            line = QHBoxLayout()
+            line.addWidget(control, 1)
+            line.addWidget(value_label)
+            detail_layout.addLayout(line)
+        exposure_group = QGroupBox("Экспозиция")
+        exposure_layout = QVBoxLayout(exposure_group)
+        exposure_layout.addWidget(QLabel("Тональная кривая вывода"))
+        exposure_layout.addWidget(self.tone_mapper_combo)
+        exposure_row = QHBoxLayout()
+        exposure_row.addWidget(self.exposure_slider, 1)
+        exposure_row.addWidget(self.exposure_percent)
+        exposure_layout.addLayout(exposure_row)
+        curves_group = QGroupBox("Кривые")
+        curves_layout = QVBoxLayout(curves_group)
+        curves_layout.addWidget(QLabel("Двойной щелчок по точке — удалить • щелчок по графику — добавить"))
+        curves_layout.addWidget(self.curves_widget)
         color_group = QGroupBox("Цвет")
         color_layout = QVBoxLayout(color_group)
         color_layout.addWidget(QLabel("Цветовой LUT"))
@@ -852,7 +864,7 @@ class HumanProWindow(QMainWindow):
         edit_layout = QVBoxLayout(self.edit_panel)
         edit_layout.setContentsMargins(8, 0, 0, 0)
         edit_layout.setSpacing(0)
-        edit_layout.addWidget(retouch_group)
+        edit_layout.addWidget(AnimatedSection("Ретушь", retouch_group))
         edit_layout.addSpacing(8)
         compare_row = QHBoxLayout()
         compare_row.setSpacing(5)
@@ -863,7 +875,10 @@ class HumanProWindow(QMainWindow):
             compare_row.addWidget(compare_control, 1)
         edit_layout.addLayout(compare_row)
         edit_layout.addSpacing(8)
-        edit_layout.addWidget(color_group)
+        edit_layout.addWidget(AnimatedSection("Экспозиция", exposure_group))
+        edit_layout.addWidget(AnimatedSection("Кривые", curves_group))
+        edit_layout.addWidget(AnimatedSection("Цвет и тон", color_group))
+        edit_layout.addWidget(AnimatedSection("Детализация", detail_group))
         edit_layout.addStretch(1)
 
         # The splitter gives the preview and editing controls independent,
@@ -875,6 +890,9 @@ class HumanProWindow(QMainWindow):
         self.edit_scroll.setMinimumWidth(190)
         self.edit_scroll.setMaximumWidth(360)
         self.edit_scroll.setWidget(self.edit_panel)
+        self.edit_panel_visible = True
+        self.edit_panel_width = 280
+        self._panel_animation: QPropertyAnimation | None = None
 
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.workspace_splitter.setChildrenCollapsible(False)
@@ -920,6 +938,40 @@ class HumanProWindow(QMainWindow):
         )
         root.setLayout(layout)
         self.setCentralWidget(root)
+
+    def _toggle_edit_panel(self) -> None:
+        if self._panel_animation is not None:
+            self._panel_animation.stop()
+        animation = QPropertyAnimation(self.edit_scroll, b"maximumWidth", self)
+        animation.setDuration(190)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if self.edit_panel_visible:
+            self.edit_panel_width = max(190, self.edit_scroll.width())
+            self.edit_panel_visible = False
+            self.panel_toggle_button.setText("Показать панель")
+            self.edit_scroll.setMinimumWidth(0)
+            animation.setStartValue(self.edit_scroll.width())
+            animation.setEndValue(0)
+            animation.finished.connect(self._finish_edit_panel_collapse)
+        else:
+            self.edit_panel_visible = True
+            self.panel_toggle_button.setText("Скрыть панель")
+            self.edit_scroll.setMinimumWidth(0)
+            self.edit_scroll.setMaximumWidth(0)
+            self.edit_scroll.show()
+            animation.setStartValue(0)
+            animation.setEndValue(self.edit_panel_width)
+            animation.finished.connect(self._finish_edit_panel_expand)
+        self._panel_animation = animation
+        animation.start()
+
+    def _finish_edit_panel_collapse(self) -> None:
+        self.edit_scroll.hide()
+        self.edit_scroll.setMaximumWidth(360)
+
+    def _finish_edit_panel_expand(self) -> None:
+        self.edit_scroll.setMinimumWidth(190)
+        self.edit_scroll.setMaximumWidth(360)
 
     def show_about(self) -> None:
         dialog = QMessageBox(self)
@@ -1029,7 +1081,8 @@ class HumanProWindow(QMainWindow):
         self._update_photo_count()
 
     def _clear_active_photo(self) -> None:
-        self.preview_generation += 1
+        self.document_session.clear_source()
+        self.edit_document.clear()
         for worker in self.preview_workers:
             worker.cancel()
         self.original = None
@@ -1128,12 +1181,19 @@ class HumanProWindow(QMainWindow):
             if worker.isRunning():
                 worker.prioritize(path)
 
+    def _tone_controls_changed(self, *_: object) -> None:
+        if not self.exposure_slider.isSliderDown():
+            self._save_current_photo_settings()
+        self._schedule_render()
+
     def _white_balance_changed(self, *_: object) -> None:
-        self._save_current_photo_settings()
+        if not (self.temperature_slider.isSliderDown() or self.tint_slider.isSliderDown()):
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _face_white_balance_changed(self, *_: object) -> None:
-        self._save_current_photo_settings()
+        if not self.face_wb_temperature.isSliderDown():
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _save_global_preset(self) -> None:
@@ -1256,8 +1316,7 @@ class HumanProWindow(QMainWindow):
             cached_preview = None
         if cached_preview is not None:
             self._show(cached_preview)
-        self.preview_generation += 1
-        generation = self.preview_generation
+        generation = self.document_session.activate_source(path)
         self.status.setText(f"Загрузка фото… {path.name}")
         self.pending_image_load = (path, generation)
         self._cleanup_image_load_workers()
@@ -1274,14 +1333,14 @@ class HumanProWindow(QMainWindow):
         self, generation: int, filename: str,
         image: np.ndarray, preview: np.ndarray,
     ) -> None:
-        if generation != self.preview_generation:
-            return
         path = Path(filename)
+        if not self.document_session.accepts(generation, path):
+            return
         self._load_image_array(path, image, preview)
         self._schedule_adjacent_previews(path)
 
     def _image_load_failed(self, generation: int, filename: str, message: str) -> None:
-        if generation == self.preview_generation:
+        if self.document_session.accepts(generation, filename):
             self.status.setText(f"Не удалось открыть {Path(filename).name}: {message}")
 
     def _cleanup_image_load_workers(self) -> None:
@@ -1291,7 +1350,7 @@ class HumanProWindow(QMainWindow):
         if not self.image_load_workers and self.pending_image_load is not None:
             path, generation = self.pending_image_load
             self.pending_image_load = None
-            if generation == self.preview_generation:
+            if self.document_session.accepts(generation, path):
                 self._start_image_load(path, generation)
 
     def _schedule_adjacent_previews(self, current_path: Path) -> None:
@@ -1385,6 +1444,11 @@ class HumanProWindow(QMainWindow):
     def _load_image_array(
         self, path: Path, image: np.ndarray, preview: np.ndarray | None = None,
     ) -> None:
+        # A previous photo's detail worker may still be finishing. Advance its
+        # token before changing the active image so it cannot publish into this view.
+        self.detail_generation += 1
+        self.pending_detail_request = None
+        self._current_detail_key = None
         if self.image_path is not None and self.image_path != path:
             self._save_current_photo_settings()
         self.preview.zoom = 1.0
@@ -1392,6 +1456,7 @@ class HumanProWindow(QMainWindow):
         self.preview.processed_border = False
         self.original = np.ascontiguousarray(image)
         self.image_path = path
+        self.edit_document.activate(path)
         self.show_original = False
         height, width = image.shape[:2]
         self.preview_original = preview if preview is not None else self.original
@@ -1407,16 +1472,22 @@ class HumanProWindow(QMainWindow):
         self._render_wb_cache_key = None
         self._render_face_wb_cache = None
         self._render_face_wb_cache_key = None
+        self._render_detail_cache = None
+        self._render_detail_cache_key = None
         self.preview_smooth = None
         self.preview_ai = None
         self.preview.processed_border = False
         self.preset_combo.setEnabled(True)
         self.lut_strength.setEnabled(True)
         self.lut_mode_combo.setEnabled(True)
-        self.render()
         self.current_preview_cache_key = self._preview_cache_key(path)
         self.queue.set_photo_progress(str(path), -1)
         photo_settings = self._get_photo_settings(path)
+        path_key = str(path.resolve())
+        if bool(photo_settings.get("retouch_enabled", False)):
+            self.ai_enabled_paths.add(path_key)
+        else:
+            self.ai_enabled_paths.discard(path_key)
         self.strength.blockSignals(True)
         self.strength.setValue(int(photo_settings.get("retouch_strength", 65)))
         self.strength.blockSignals(False)
@@ -1437,6 +1508,15 @@ class HumanProWindow(QMainWindow):
         self.tint_slider.blockSignals(True)
         self.tint_slider.setValue(int(photo_settings.get("tint", 0)))
         self.tint_slider.blockSignals(False)
+        self.exposure_slider.blockSignals(True)
+        self.exposure_slider.setValue(round(float(photo_settings.get("exposure", 0.0)) * 100))
+        self.exposure_slider.blockSignals(False)
+        tone_index = self.tone_mapper_combo.findData(photo_settings.get("tone_mapper", "agx"))
+        self.tone_mapper_combo.blockSignals(True)
+        self.tone_mapper_combo.setCurrentIndex(max(0, tone_index))
+        self.tone_mapper_combo.blockSignals(False)
+        self.curves_widget.set_curves(photo_settings.get("curves", {}))
+        self.exposure_percent.setText(f"{self.exposure_slider.value() / 100:+.2f} EV")
         self.strength_percent.setText(f"{self.strength.value()}%")
         self.lut_strength_percent.setText(f"{self.lut_strength.value()}%")
         self.temperature_percent.setText(f"{self.temperature_slider.value():+d}")
@@ -1444,8 +1524,19 @@ class HumanProWindow(QMainWindow):
         self.face_wb_temperature.blockSignals(True)
         self.face_wb_temperature.setValue(int(photo_settings.get("face_temperature", 0)))
         self.face_wb_temperature.blockSignals(False)
+        for control, key in (
+            (self.noise_luminance, "noise_luminance"),
+            (self.noise_color, "noise_color"),
+            (self.sharpen_amount, "sharpen_amount"),
+        ):
+            control.blockSignals(True)
+            control.setValue(int(photo_settings.get(key, 0)))
+            control.blockSignals(False)
         self.face_wb_temperature.setEnabled(True)
         self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
+        self.noise_luminance_percent.setText(f"{self.noise_luminance.value()}%")
+        self.noise_color_percent.setText(f"{self.noise_color.value()}%")
+        self.sharpen_percent.setText(f"{self.sharpen_amount.value()}%")
         self._last_saved_settings = self._settings_from_controls()
         self.ai_requested = False
         self.ai_toggle.setProperty("applied", False)
@@ -1461,8 +1552,7 @@ class HumanProWindow(QMainWindow):
         self.reset_button.setEnabled(False)
         for worker in self.preview_workers:
             worker.cancel()
-        self.preview_generation += 1
-        generation = self.preview_generation
+        generation = self.document_session.advance_generation()
 
         cached = self.preview_cache.get(self.current_preview_cache_key)
         if cached is not None:
@@ -1551,7 +1641,7 @@ class HumanProWindow(QMainWindow):
         self, generation: int, mask: np.ndarray,
         boxes: list[tuple[float, float, float, float]],
     ) -> None:
-        if generation != self.preview_generation:
+        if not self.document_session.accepts(generation):
             return
         self.preview_mask = mask
         self.preview_boxes = boxes
@@ -1573,7 +1663,7 @@ class HumanProWindow(QMainWindow):
             self.status.clear()
 
     def _preview_failed(self, generation: int, message: str) -> None:
-        if generation == self.preview_generation:
+        if self.document_session.accepts(generation):
             # Color grading is independent from face analysis and remains usable.
             self.render()
             self.ai_toggle.setEnabled(False)
@@ -1584,7 +1674,7 @@ class HumanProWindow(QMainWindow):
         if not self.preview_workers and self.pending_preview is not None:
             image, generation = self.pending_preview
             if (
-                generation == self.preview_generation
+                self.document_session.accepts(generation)
                 and self.worker is None
                 and self.export_worker is None
             ):
@@ -1648,27 +1738,13 @@ class HumanProWindow(QMainWindow):
         self._save_current_photo_settings()
         self._quiesce_preview_workers()
         self._set_busy(True)
-        photo_lut_settings = {}
-        photo_tone_settings = {}
-        batch_photo_strengths = dict(self.photo_strengths)
-        for path in selected_files:
-            saved = self._get_photo_settings(path)
-            photo_lut_settings[str(path.resolve())] = (
-                saved.get("lut_id"), int(saved.get("lut_strength", 0)),
-                str(saved.get("lut_mode", "normal")),
-            )
-            photo_tone_settings[str(path.resolve())] = (
-                int(saved.get("temperature", 0)), int(saved.get("tint", 0))
-            )
-            batch_photo_strengths.setdefault(
-                str(path.resolve()), int(saved.get("retouch_strength", 65))
-            )
-        self.worker = BatchWorker(
-            selected_files, self.output_dir, batch_photo_strengths,
-            set(self.ai_enabled_paths) | (ai_for_files or set()), self.preset_combo.currentData(),
-            self.lut_strength.value(), self.lut_mode_combo.currentData() or "normal",
-            photo_lut_settings, photo_tone_settings,
-        )
+        # Capture every selected photo's recipe in the GUI thread. The worker
+        # receives no QSettings or widget references and cannot observe later UI edits.
+        photo_recipes = {
+            str(path.resolve()): EditRecipe.from_settings(self._get_photo_settings(path))
+            for path in selected_files
+        }
+        self.worker = BatchWorker(selected_files, self.output_dir, photo_recipes)
         self.export_progress.setRange(0, 1000)
         self.export_progress.setValue(0)
         self.export_progress.setFormat("Экспорт всех фото • %v/%m")
@@ -1759,7 +1835,7 @@ class HumanProWindow(QMainWindow):
         super().keyPressEvent(event)
 
     def _run_ai_action(self) -> None:
-        # AI retouch is preview-only; exporting is handled by the explicit export buttons.
+        # Queue the same per-photo retouch recipe for both preview and full-resolution export.
         self._toggle_ai(True)
 
     def _toggle_ai(self, enabled: bool = True) -> None:
@@ -1810,7 +1886,7 @@ class HumanProWindow(QMainWindow):
             self._toggle_ai(True)
 
     def _ai_progress_update(self, generation: int, value: int, maximum: int) -> None:
-        if generation != self.preview_generation:
+        if not self.document_session.accepts(generation):
             return
         if self.image_path is not None:
             self.queue.set_photo_progress(
@@ -1819,7 +1895,7 @@ class HumanProWindow(QMainWindow):
             )
 
     def _ai_preview_ready(self, generation: int, result: np.ndarray) -> None:
-        if generation != self.preview_generation:
+        if not self.document_session.accepts(generation):
             return
         self.preview_ai = result
         self.ai_requested = True
@@ -1859,7 +1935,7 @@ class HumanProWindow(QMainWindow):
         )
 
     def _ai_preview_failed(self, generation: int, message: str) -> None:
-        if generation == self.preview_generation:
+        if self.document_session.accepts(generation):
             self.ai_requested = False
             self.ai_toggle.setEnabled(bool(self.preview_boxes))
             self.ai_toggle.setText("Повторить AI-ретушь")
@@ -1880,23 +1956,41 @@ class HumanProWindow(QMainWindow):
 
     def _get_photo_settings(self, path: Path) -> dict[str, object]:
         value = self.settings.value(self._photo_settings_key(path), {})
-        return dict(value) if isinstance(value, dict) else {}
+        saved = value if isinstance(value, dict) else {}
+        return EditRecipe.from_settings_sanitized(saved).to_dict()
+
+    def _capture_edit_recipe(self) -> EditRecipe:
+        """Capture the current UI intent as one immutable document snapshot."""
+        recipe = EditRecipe(
+            retouch_enabled=(
+                self.image_path is not None
+                and str(self.image_path.resolve()) in self.ai_enabled_paths
+            ),
+            retouch_strength=self.strength.value(),
+            lut_id=self.preset_combo.currentData(),
+            lut_strength=self.lut_strength.value(),
+            lut_mode=self.lut_mode_combo.currentData() or "normal",
+            temperature=self.temperature_slider.value(),
+            tint=self.tint_slider.value(),
+            exposure=self.exposure_slider.value() / 100.0,
+            tone_mapper=self.tone_mapper_combo.currentData() or "agx",
+            curves=self.curves_widget.get_curves(),
+            face_temperature=self.face_wb_temperature.value(),
+            noise_luminance=self.noise_luminance.value(),
+            noise_color=self.noise_color.value(),
+            sharpen_amount=self.sharpen_amount.value(),
+        )
+        if self.image_path is not None and self.edit_document.belongs_to(self.image_path):
+            self.edit_document.set_recipe(recipe)
+            return self.edit_document.recipe
+        return recipe
 
     def _settings_from_controls(self) -> dict[str, object]:
-        return {
-            "retouch_strength": self.strength.value(),
-            "lut_id": self.preset_combo.currentData(),
-            "lut_strength": self.lut_strength.value(),
-            "lut_mode": self.lut_mode_combo.currentData() or "normal",
-            "temperature": self.temperature_slider.value(),
-            "tint": self.tint_slider.value(),
-            "face_temperature": self.face_wb_temperature.value(),
-        }
+        return self._capture_edit_recipe().to_dict()
 
     def _push_undo(self, label: str, snapshots: list[tuple[Path, dict[str, object]]]) -> None:
         if snapshots and not self._restoring_undo:
-            self._undo_stack.append((label, snapshots))
-            del self._undo_stack[:-50]
+            self._edit_history.push(label, snapshots)
 
     def _save_current_photo_settings(self) -> None:
         if self.image_path is None:
@@ -1919,12 +2013,21 @@ class HumanProWindow(QMainWindow):
         self.paste_settings_button.setEnabled(True)
 
     def _apply_settings_to_controls(self, saved: dict[str, object]) -> None:
+        if self.image_path is not None:
+            current_path = str(self.image_path.resolve())
+            if bool(saved.get("retouch_enabled", False)):
+                self.ai_enabled_paths.add(current_path)
+            else:
+                self.ai_enabled_paths.discard(current_path)
         for widget, key, default in (
             (self.strength, "retouch_strength", 65),
             (self.lut_strength, "lut_strength", 0),
             (self.temperature_slider, "temperature", 0),
             (self.tint_slider, "tint", 0),
             (self.face_wb_temperature, "face_temperature", 0),
+            (self.noise_luminance, "noise_luminance", 0),
+            (self.noise_color, "noise_color", 0),
+            (self.sharpen_amount, "sharpen_amount", 0),
         ):
             widget.blockSignals(True)
             widget.setValue(int(saved.get(key, default)))
@@ -1940,6 +2043,10 @@ class HumanProWindow(QMainWindow):
         self.temperature_percent.setText(f"{self.temperature_slider.value():+d}")
         self.tint_percent.setText(f"{self.tint_slider.value():+d}")
         self.face_wb_percent.setText(f"{self.face_wb_temperature.value():+d}")
+        self.noise_luminance_percent.setText(f"{self.noise_luminance.value()}%")
+        self.noise_color_percent.setText(f"{self.noise_color.value()}%")
+        self.sharpen_percent.setText(f"{self.sharpen_amount.value()}%")
+        self._settings_from_controls()
 
     def _paste_settings(self) -> None:
         if self._copied_settings is None:
@@ -1959,17 +2066,18 @@ class HumanProWindow(QMainWindow):
             self._last_saved_settings = dict(self._copied_settings)
             self._schedule_render()
 
-    def _undo_last_action(self) -> None:
-        if not self._undo_stack:
-            return
-        _label, snapshots = self._undo_stack.pop()
+    def _restore_history_entry(self, entry) -> None:
+        snapshots = list(entry.snapshots)
         self._restoring_undo = True
         try:
             for path, saved in snapshots:
                 self.settings.setValue(self._photo_settings_key(path), saved)
             self.settings.sync()
             if self.image_path is not None:
-                current = next((saved for path, saved in snapshots if path.resolve() == self.image_path.resolve()), None)
+                current = next(
+                    (saved for path, saved in snapshots if path.resolve() == self.image_path.resolve()),
+                    None,
+                )
                 if current is not None:
                     self._apply_settings_to_controls(current)
                     self._last_saved_settings = dict(current)
@@ -1977,15 +2085,43 @@ class HumanProWindow(QMainWindow):
         finally:
             self._restoring_undo = False
 
+    def _history_current_snapshots(self, entry) -> list[tuple[Path, dict[str, object]]]:
+        return [(path, self._get_photo_settings(path)) for path, _ in entry.snapshots]
+
+    def _undo_last_action(self) -> None:
+        pending = self._edit_history.peek_undo()
+        if pending is None:
+            return
+        current = self._history_current_snapshots(pending)
+        entry = self._edit_history.pop_undo(current)
+        if entry is not None:
+            self._restore_history_entry(entry)
+
+    def _redo_last_action(self) -> None:
+        pending = self._edit_history.peek_redo()
+        if pending is None:
+            return
+        current = self._history_current_snapshots(pending)
+        entry = self._edit_history.pop_redo(current)
+        if entry is not None:
+            self._restore_history_entry(entry)
+
 
     def _strength_changed(self, value: int) -> None:
         if self.image_path is not None:
             self.photo_strengths[str(self.image_path.resolve())] = value
-        self._save_current_photo_settings()
+        if not self.strength.isSliderDown():
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _lut_strength_changed(self, value: int) -> None:
-        self._save_current_photo_settings()
+        if not self.lut_strength.isSliderDown():
+            self._save_current_photo_settings()
+        self._schedule_render()
+
+    def _detail_changed(self, *_: object) -> None:
+        if not any(control.isSliderDown() for control in (self.noise_luminance, self.noise_color, self.sharpen_amount)):
+            self._save_current_photo_settings()
         self._schedule_render()
 
     def _preset_changed(self, *_: object) -> None:
@@ -2028,16 +2164,17 @@ class HumanProWindow(QMainWindow):
     def render(self, *_: object) -> None:
         if self.preview_original is None:
             return
+        recipe = self._capture_edit_recipe()
         # Stage 1: expensive AI compositing. Color controls never invalidate it.
         base_key = (
             id(self.preview_original), id(self.preview_ai),
-            id(self.preview_mask), self.strength.value(),
+            id(self.preview_mask), recipe.retouch_strength,
         )
         if self._render_base_cache is None or self._render_base_cache_key != base_key:
             if self.preview_mask is not None and self.preview_ai is not None:
                 base = blend_masked_preview(
                     self.preview_original, self.preview_ai, self.preview_mask,
-                    self.strength.value(),
+                    recipe.retouch_strength,
                 )
             else:
                 base = self.preview_original
@@ -2048,15 +2185,18 @@ class HumanProWindow(QMainWindow):
             self._render_face_wb_cache_key = None
 
         # Stage 2: LUT. Temperature and face-temperature changes reuse this.
-        preset_id = self.preset_combo.currentData()
-        lut_mode = self.lut_mode_combo.currentData() or "normal"
-        lut_key = (base_key, preset_id, self.lut_strength.value(), lut_mode)
+        preset_id = recipe.lut_id
+        lut_mode = recipe.lut_mode
+        lut_key = (base_key, preset_id, recipe.lut_strength, lut_mode, recipe.exposure, recipe.tone_mapper)
         if self._render_lut_cache is None or self._render_lut_cache_key != lut_key:
             try:
-                self._render_lut_cache = (
+                lut_result = (
                     apply_color_lut(
-                        self._render_base_cache, preset_id, self.lut_strength.value(), lut_mode
+                        self._render_base_cache, preset_id, recipe.lut_strength, lut_mode
                     ) if preset_id else self._render_base_cache
+                )
+                self._render_lut_cache = apply_exposure(
+                    lut_result, recipe.exposure, recipe.tone_mapper
                 )
                 self._render_lut_cache_key = lut_key
                 self._render_wb_cache_key = None
@@ -2067,31 +2207,136 @@ class HumanProWindow(QMainWindow):
                 self._render_lut_cache_key = lut_key
 
         # Stage 3: global white balance. Face white balance is independent.
-        wb_key = (lut_key, self.temperature_slider.value(), self.tint_slider.value())
+        wb_key = (lut_key, recipe.temperature, recipe.tint)
         if self._render_wb_cache is None or self._render_wb_cache_key != wb_key:
             self._render_wb_cache = apply_white_balance(
-                self._render_lut_cache, self.temperature_slider.value(), self.tint_slider.value()
+                self._render_lut_cache, recipe.temperature, recipe.tint
             )
             self._render_wb_cache_key = wb_key
             self._render_face_wb_cache_key = None
 
         # Stage 4: optional face-only white balance.
-        face_key = (wb_key, id(self.preview_mask), self.face_wb_temperature.value())
+        face_key = (wb_key, id(self.preview_mask), recipe.face_temperature)
         if self._render_face_wb_cache is None or self._render_face_wb_cache_key != face_key:
             if self.preview_mask is not None and np.any(self.preview_mask):
                 self._render_face_wb_cache = apply_face_white_balance(
-                    self._render_wb_cache, self.face_wb_temperature.value(),
+                    self._render_wb_cache, recipe.face_temperature,
                     self.preview_mask, 100,
                 )
             else:
                 self._render_face_wb_cache = self._render_wb_cache
             self._render_face_wb_cache_key = face_key
 
-        self.preview_result = self._render_face_wb_cache
+        curve_signature = tuple(
+            (channel, tuple(tuple(point) for point in points))
+            for channel, points in sorted(recipe.curves.items())
+        )
+        tone_key = (face_key, recipe.exposure, recipe.tone_mapper, curve_signature)
+        tone_result = apply_tone_curves(self._render_face_wb_cache, recipe.curves)
+        detail_key = (
+            tone_key, recipe.noise_luminance, recipe.noise_color,
+            recipe.sharpen_amount,
+        )
+        self._current_detail_key = detail_key
+        if self._render_detail_cache is not None and self._render_detail_cache_key == detail_key:
+            self.preview_result = self._render_detail_cache
+        elif not (recipe.noise_luminance or recipe.noise_color or recipe.sharpen_amount):
+            self.detail_generation += 1
+            self.pending_detail_request = None
+            self.preview_result = tone_result
+            self._render_detail_cache = self.preview_result
+            self._render_detail_cache_key = detail_key
+        else:
+            request = (
+                tone_result.copy(), recipe.noise_luminance,
+                recipe.noise_color, recipe.sharpen_amount, detail_key,
+            )
+            if self.detail_worker is not None and self.detail_worker.isRunning():
+                if self.detail_worker_key != detail_key:
+                    self.pending_detail_request = request
+            else:
+                self._start_detail_preview(request)
+            # Keep interaction responsive with the last completed stage while
+            # the full detail pass runs off the GUI thread.
+            if not (self._render_detail_cache is not None
+                    and self._render_detail_cache_key == detail_key):
+                self.preview_result = tone_result
         self.preset_combo.setEnabled(True)
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
             self.status.setText("Лицо не обнаружено • LUT работает независимо от ретуши")
+
+    def _start_detail_preview(
+        self, request: tuple[np.ndarray, int, int, int, tuple[object, ...]]
+    ) -> bool:
+        image, luminance, color, sharpen, key = request
+        self.detail_generation += 1
+        generation = self.detail_generation
+        render_request = RenderRequest(
+            document_id=str(self.image_path.resolve()),
+            generation=generation,
+            source_key=self.current_preview_cache_key or str(self.image_path.resolve()),
+            recipe_json=self._capture_edit_recipe().to_json(),
+            output_size=(int(image.shape[1]), int(image.shape[0])),
+            purpose="preview",
+            quality="interactive",
+        )
+        if not self.render_coordinator.begin(render_request):
+            return False
+        cached = self.render_coordinator.cached(render_request)
+        if cached is not None:
+            self._render_detail_cache = cached
+            self._render_detail_cache_key = key
+            self.preview_result = cached
+            if not self.show_original:
+                self._show(cached)
+            return True
+
+        worker = DetailPreviewWorker(image, luminance, color, sharpen, generation)
+        self.detail_render_request = render_request
+        self.detail_worker = worker
+        self.detail_worker_key = key
+        worker.completed.connect(self._detail_preview_completed)
+        worker.failed.connect(self._detail_preview_failed)
+        worker.finished.connect(lambda worker=worker: self._detail_preview_finished(worker))
+        worker.start()
+        return False
+
+    def _detail_preview_completed(
+        self, generation: int, result: np.ndarray, _unused: object
+    ) -> None:
+        request = self.detail_render_request
+        if (
+            generation != self.detail_generation
+            or self.detail_worker_key != self._current_detail_key
+            or request is None
+            or request.generation != generation
+            or not self.render_coordinator.publish(request, result)
+        ):
+            return
+        self._render_detail_cache = result
+        self._render_detail_cache_key = self.detail_worker_key
+        self.preview_result = result
+        if not self.show_original:
+            self._show(result)
+
+    def _detail_preview_failed(self, generation: int, message: str) -> None:
+        if generation == self.detail_generation:
+            self.status.setText(f"Ошибка детализации: {message}")
+
+    def _detail_preview_finished(self, worker: DetailPreviewWorker) -> None:
+        is_current_worker = self.detail_worker is worker
+        if is_current_worker:
+            self.detail_worker = None
+            self.detail_worker_key = None
+            self.detail_render_request = None
+        worker.deleteLater()
+        if not is_current_worker:
+            return
+        pending = self.pending_detail_request
+        self.pending_detail_request = None
+        if pending is not None and pending[4] == self._current_detail_key:
+            self._start_detail_preview(pending)
 
     def _show(self, image: np.ndarray) -> None:
         if image is self._displayed_image and self._displayed_pixmap is not None:
@@ -2156,10 +2401,29 @@ class HumanProWindow(QMainWindow):
             self.tint_slider.blockSignals(True)
             self.tint_slider.setValue(0)
             self.tint_slider.blockSignals(False)
+            self.exposure_slider.blockSignals(True)
+            self.exposure_slider.setValue(0)
+            self.exposure_slider.blockSignals(False)
+            self.tone_mapper_combo.blockSignals(True)
+            self.tone_mapper_combo.setCurrentIndex(self.tone_mapper_combo.findData("agx"))
+            self.tone_mapper_combo.blockSignals(False)
+            self.curves_widget.set_curves({})
+            self.exposure_percent.setText("+0.00 EV")
+            self.face_wb_temperature.blockSignals(True)
+            self.face_wb_temperature.setValue(0)
+            self.face_wb_temperature.blockSignals(False)
+            for control in (self.noise_luminance, self.noise_color, self.sharpen_amount):
+                control.blockSignals(True)
+                control.setValue(0)
+                control.blockSignals(False)
             self.strength_percent.setText("65%")
+            self.noise_luminance_percent.setText("0%")
+            self.noise_color_percent.setText("0%")
+            self.sharpen_percent.setText("0%")
             self.lut_strength_percent.setText("0%")
             self.temperature_percent.setText("+0")
             self.tint_percent.setText("+0")
+            self.face_wb_percent.setText("+0")
             self.preset_combo.blockSignals(True)
             self.preset_combo.setCurrentIndex(0)
             self.preset_combo.blockSignals(False)
@@ -2199,6 +2463,7 @@ class HumanProWindow(QMainWindow):
         elif Path(filename).suffix.lower() not in {".jpg", ".jpeg", ".tif", ".tiff"}:
             filename = str(Path(filename).with_suffix(".jpg" if "JPEG" in selected_filter else ".tif"))
 
+        recipe = self._capture_edit_recipe()
         self._quiesce_preview_workers()
         self.open_button.setEnabled(False)
         self.queue.setEnabled(False)
@@ -2218,6 +2483,11 @@ class HumanProWindow(QMainWindow):
             self.temperature_slider.value(),
             self.lut_mode_combo.currentData() or "normal",
             self.tint_slider.value(),
+            self.noise_luminance.value(),
+            self.noise_color.value(),
+            self.sharpen_amount.value(),
+            self.face_wb_temperature.value(),
+            recipe=recipe,
         )
         self.export_progress.setValue(0)
         self.export_progress.setFormat("%p% • подготовка")
@@ -2307,6 +2577,7 @@ class HumanProWindow(QMainWindow):
         if model_worker is not None and model_worker.isRunning():
             model_worker.wait()
         self.session_cache.close()
+        close_abpn_engine()
         event.accept()
 
 
@@ -2355,9 +2626,11 @@ def _abpn_runtime_self_test() -> int:
     report = Path(
         os.environ.get(
             "HUMANPRO_ABPN_SELF_TEST_REPORT",
-            str(Path.cwd() / "humanpro-abpn-runtime-selftest.txt"),
+            str(Path.cwd() / "humanpro-abpn-runtime-selftest.json"),
         )
     )
+    report.parent.mkdir(parents=True, exist_ok=True)
+    engine = None
     try:
         engine = get_abpn_engine()
         probe = np.full((160, 160, 3), 112, dtype=np.uint8)
@@ -2367,16 +2640,32 @@ def _abpn_runtime_self_test() -> int:
             raise RuntimeError(f"Unexpected ABPN output: {output.shape}/{output.dtype}")
         if not np.isfinite(output).all():
             raise RuntimeError("ABPN output contains NaN/Inf")
+        payload = {
+            "status": "OK",
+            "output_shape": list(output.shape),
+            "output_dtype": str(output.dtype),
+            "models": engine.model_abi(),
+        }
         report.write_text(
-            f"OK\
-shape={output.shape}\
-models=ABPN smoothing + blemish detector",
+            json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         return 0
     except (RuntimeError, OSError, ValueError, ImportError, cv2.error) as exc:
-        report.write_text(f"FAILED\
-{type(exc).__name__}: {exc}", encoding="utf-8")
+        payload = {
+            "status": "FAILED",
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+        }
+        if engine is not None:
+            try:
+                payload["models"] = engine.model_abi()
+            except (RuntimeError, OSError, ValueError, TypeError):
+                payload["models"] = None
+        report.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
         return 22
 
 

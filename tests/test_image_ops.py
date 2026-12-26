@@ -64,6 +64,25 @@ def test_mask_shape_is_validated():
         soften_image(image, 40, mask=np.zeros((16, 16), dtype=np.uint8))
 
 
+def test_preview_and_export_masked_blending_are_pixel_identical():
+    from humanpro.image_ops import blend_masked_preview, blend_masked_tiled
+
+    original = np.random.default_rng(101).integers(
+        0, 256, (137, 151, 3), dtype=np.uint8
+    )
+    generated = np.random.default_rng(102).integers(
+        0, 256, original.shape, dtype=np.uint8
+    )
+    mask = np.random.default_rng(103).integers(
+        0, 256, original.shape[:2], dtype=np.uint8
+    )
+
+    preview = blend_masked_preview(original, generated, mask, 67)
+    export = blend_masked_tiled(original, generated, mask, 67, tile_size=64)
+
+    assert np.array_equal(preview, export)
+
+
 def test_blend_masked_preview_leaves_background_unchanged():
     import numpy as np
 

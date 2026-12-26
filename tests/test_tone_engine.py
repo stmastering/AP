@@ -90,3 +90,23 @@ def test_tint_adjustment_changes_green_channel_balance():
     green = apply_white_balance(image, 0, -100)
     assert np.all(magenta[..., 1] < image[..., 1])
     assert np.all(green[..., 1] > image[..., 1])
+
+
+def test_exposure_is_identity_at_zero_and_changes_image_in_ev_steps():
+    from humanpro.tone_engine import apply_exposure
+
+    image = np.full((8, 8, 3), 96, dtype=np.uint8)
+    np.testing.assert_array_equal(apply_exposure(image, 0), image)
+    brighter = apply_exposure(image, 1, "basic")
+    darker = apply_exposure(image, -1, "basic")
+    assert brighter.mean() > image.mean() > darker.mean()
+
+
+def test_agx_exposure_reduces_highlight_clipping_compared_with_basic():
+    from humanpro.tone_engine import apply_exposure
+
+    image = np.full((8, 8, 3), 220, dtype=np.uint8)
+    basic = apply_exposure(image, 2, "basic")
+    agx = apply_exposure(image, 2, "agx")
+    assert agx.mean() < basic.mean()
+    assert agx.dtype == np.uint8 and agx.shape == image.shape

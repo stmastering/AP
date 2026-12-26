@@ -1,0 +1,20 @@
+Нативный ABPN runtime для Auto-Portraits
+
+В установщике AP нативные библиотеки уже находятся в папке native-runtime.
+Обычный режим не меняется: по умолчанию используется Python LiteRT.
+
+Включить нативный движок:
+  1. Закройте Auto-Portraits.
+  2. Откройте PowerShell.
+  3. Выполните:
+     powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Auto-Portraits\Enable-Native-ABPN.ps1"
+  4. Запустите AP заново.
+
+Вернуться к стандартному Python LiteRT:
+  powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Auto-Portraits\Disable-Native-ABPN.ps1"
+
+Важно:
+- DLL входят в установленную папку приложения; отдельный ZIP с DLL больше не нужен.
+- Нативный режим включается явно, Python LiteRT остаётся режимом по умолчанию.
+- Если Windows сообщает об ошибке загрузки DLL, запустите Disable-Native-ABPN.ps1 и сообщите текст ошибки.
+- Успешная загрузка и тестовые вызовы обеих моделей в CI не заменяют оценку качества ретуши на реальных фотографиях.
