@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-import humanpro.abpn as abpn
+from humanpro import abpn
 
 
 def test_python_litert_is_default_without_backend_environment(monkeypatch):
