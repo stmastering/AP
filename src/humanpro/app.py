@@ -64,7 +64,10 @@ from humanpro.portrait_ai import (
     build_portrait_mask,
 )
 from humanpro.widgets.image_viewport import ZoomableImageLabel
+from humanpro.curve_widget import ToneCurveWidget
 from humanpro.tone_engine import (
+    apply_exposure,
+    apply_tone_curves,
     apply_white_balance,
     apply_face_white_balance,
 )
@@ -698,6 +701,28 @@ class HumanProWindow(QMainWindow):
         self.tint_slider.valueChanged.connect(self._white_balance_changed)
         self.tint_slider.valueChanged.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
         self.tint_slider.sliderMoved.connect(lambda value: self.tint_percent.setText(f"{value:+d}"))
+        self.exposure_slider = ResettableSlider(Qt.Orientation.Horizontal, reset_value=0)
+        self.exposure_slider.setRange(-500, 500)
+        self.exposure_slider.setSingleStep(1)
+        self.exposure_slider.setPageStep(25)
+        self.exposure_slider.setTracking(True)
+        self.exposure_percent = QLabel("+0.00 EV")
+        self.exposure_percent.setMinimumWidth(58)
+        self.exposure_slider.valueChanged.connect(self._tone_controls_changed)
+        self.exposure_slider.valueChanged.connect(
+            lambda value: self.exposure_percent.setText(f"{value / 100:+.2f} EV")
+        )
+        self.exposure_slider.sliderMoved.connect(
+            lambda value: self.exposure_percent.setText(f"{value / 100:+.2f} EV")
+        )
+        self.exposure_slider.sliderReleased.connect(self._save_current_photo_settings)
+        self.tone_mapper_combo = QComboBox()
+        self.tone_mapper_combo.addItem("Basic", "basic")
+        self.tone_mapper_combo.addItem("AgX", "agx")
+        self.tone_mapper_combo.currentIndexChanged.connect(self._tone_controls_changed)
+        self.curves_widget = ToneCurveWidget()
+        self.curves_widget.changed.connect(self._schedule_render)
+        self.curves_widget.editingFinished.connect(self._save_current_photo_settings)
         # Track the thumb continuously for responsive previews. Persist one edit
         # snapshot on release so a drag does not flood history or disk writes.
         for slider in (
@@ -789,6 +814,18 @@ class HumanProWindow(QMainWindow):
             line.addWidget(control, 1)
             line.addWidget(value_label)
             detail_layout.addLayout(line)
+        exposure_group = QGroupBox("Экспозиция")
+        exposure_layout = QVBoxLayout(exposure_group)
+        exposure_layout.addWidget(QLabel("Тональная кривая вывода"))
+        exposure_layout.addWidget(self.tone_mapper_combo)
+        exposure_row = QHBoxLayout()
+        exposure_row.addWidget(self.exposure_slider, 1)
+        exposure_row.addWidget(self.exposure_percent)
+        exposure_layout.addWidget(exposure_row)
+        curves_group = QGroupBox("Кривые")
+        curves_layout = QVBoxLayout(curves_group)
+        curves_layout.addWidget(QLabel("Двойной щелчок по точке — удалить • щелчок по графику — добавить"))
+        curves_layout.addWidget(self.curves_widget)
         color_group = QGroupBox("Цвет")
         color_layout = QVBoxLayout(color_group)
         color_layout.addWidget(QLabel("Цветовой LUT"))
@@ -838,6 +875,8 @@ class HumanProWindow(QMainWindow):
             compare_row.addWidget(compare_control, 1)
         edit_layout.addLayout(compare_row)
         edit_layout.addSpacing(8)
+        edit_layout.addWidget(AnimatedSection("Экспозиция", exposure_group))
+        edit_layout.addWidget(AnimatedSection("Кривые", curves_group))
         edit_layout.addWidget(AnimatedSection("Цвет и тон", color_group))
         edit_layout.addWidget(AnimatedSection("Детализация", detail_group))
         edit_layout.addStretch(1)
@@ -1141,6 +1180,11 @@ class HumanProWindow(QMainWindow):
         for worker in self.thumbnail_workers:
             if worker.isRunning():
                 worker.prioritize(path)
+
+    def _tone_controls_changed(self, *_: object) -> None:
+        if not self.exposure_slider.isSliderDown():
+            self._save_current_photo_settings()
+        self._schedule_render()
 
     def _white_balance_changed(self, *_: object) -> None:
         if not (self.temperature_slider.isSliderDown() or self.tint_slider.isSliderDown()):
@@ -1464,6 +1508,15 @@ class HumanProWindow(QMainWindow):
         self.tint_slider.blockSignals(True)
         self.tint_slider.setValue(int(photo_settings.get("tint", 0)))
         self.tint_slider.blockSignals(False)
+        self.exposure_slider.blockSignals(True)
+        self.exposure_slider.setValue(int(round(float(photo_settings.get("exposure", 0.0)) * 100)))
+        self.exposure_slider.blockSignals(False)
+        tone_index = self.tone_mapper_combo.findData(photo_settings.get("tone_mapper", "agx"))
+        self.tone_mapper_combo.blockSignals(True)
+        self.tone_mapper_combo.setCurrentIndex(max(0, tone_index))
+        self.tone_mapper_combo.blockSignals(False)
+        self.curves_widget.set_curves(photo_settings.get("curves", {}))
+        self.exposure_percent.setText(f"{self.exposure_slider.value() / 100:+.2f} EV")
         self.strength_percent.setText(f"{self.strength.value()}%")
         self.lut_strength_percent.setText(f"{self.lut_strength.value()}%")
         self.temperature_percent.setText(f"{self.temperature_slider.value():+d}")
@@ -1919,6 +1972,9 @@ class HumanProWindow(QMainWindow):
             lut_mode=self.lut_mode_combo.currentData() or "normal",
             temperature=self.temperature_slider.value(),
             tint=self.tint_slider.value(),
+            exposure=self.exposure_slider.value() / 100.0,
+            tone_mapper=self.tone_mapper_combo.currentData() or "agx",
+            curves=self.curves_widget.get_curves(),
             face_temperature=self.face_wb_temperature.value(),
             noise_luminance=self.noise_luminance.value(),
             noise_color=self.noise_color.value(),
@@ -2168,8 +2224,17 @@ class HumanProWindow(QMainWindow):
                 self._render_face_wb_cache = self._render_wb_cache
             self._render_face_wb_cache_key = face_key
 
+        curve_signature = tuple(
+            (channel, tuple(tuple(point) for point in points))
+            for channel, points in sorted(recipe.curves.items())
+        )
+        tone_key = (face_key, recipe.exposure, recipe.tone_mapper, curve_signature)
+        tone_result = apply_tone_curves(
+            apply_exposure(self._render_face_wb_cache, recipe.exposure, recipe.tone_mapper),
+            recipe.curves,
+        )
         detail_key = (
-            face_key, recipe.noise_luminance, recipe.noise_color,
+            tone_key, recipe.noise_luminance, recipe.noise_color,
             recipe.sharpen_amount,
         )
         self._current_detail_key = detail_key
@@ -2178,12 +2243,12 @@ class HumanProWindow(QMainWindow):
         elif not (recipe.noise_luminance or recipe.noise_color or recipe.sharpen_amount):
             self.detail_generation += 1
             self.pending_detail_request = None
-            self.preview_result = self._render_face_wb_cache
+            self.preview_result = tone_result
             self._render_detail_cache = self.preview_result
             self._render_detail_cache_key = detail_key
         else:
             request = (
-                self._render_face_wb_cache.copy(), recipe.noise_luminance,
+                tone_result.copy(), recipe.noise_luminance,
                 recipe.noise_color, recipe.sharpen_amount, detail_key,
             )
             if self.detail_worker is not None and self.detail_worker.isRunning():
@@ -2195,7 +2260,7 @@ class HumanProWindow(QMainWindow):
             # the full detail pass runs off the GUI thread.
             if not (self._render_detail_cache is not None
                     and self._render_detail_cache_key == detail_key):
-                self.preview_result = self._render_face_wb_cache
+                self.preview_result = tone_result
         self.preset_combo.setEnabled(True)
         self._show(self.preview_original if self.show_original else self.preview_result)
         if self.preview_mask is not None and not np.any(self.preview_mask):
@@ -2336,6 +2401,14 @@ class HumanProWindow(QMainWindow):
             self.tint_slider.blockSignals(True)
             self.tint_slider.setValue(0)
             self.tint_slider.blockSignals(False)
+            self.exposure_slider.blockSignals(True)
+            self.exposure_slider.setValue(0)
+            self.exposure_slider.blockSignals(False)
+            self.tone_mapper_combo.blockSignals(True)
+            self.tone_mapper_combo.setCurrentIndex(self.tone_mapper_combo.findData("agx"))
+            self.tone_mapper_combo.blockSignals(False)
+            self.curves_widget.set_curves({})
+            self.exposure_percent.setText("+0.00 EV")
             self.face_wb_temperature.blockSignals(True)
             self.face_wb_temperature.setValue(0)
             self.face_wb_temperature.blockSignals(False)
