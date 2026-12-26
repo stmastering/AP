@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from itertools import pairwise
+
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
@@ -24,7 +26,7 @@ def _smooth_path(points: list[tuple[float, float]], rect) -> QPainterPath:
         return path
     slopes = []
     deltas = []
-    for left, right in zip(points, points[1:]):
+    for left, right in pairwise(points):
         dx = max(1e-6, right[0] - left[0])
         deltas.append((right[1] - left[1]) / dx)
     slopes.append(deltas[0])
