@@ -313,3 +313,65 @@ pub unsafe extern "C" fn ap_abpn_destroy(handle: *mut ApAbpnHandle) {
         unsafe { drop(Box::from_raw(handle)) };
     }
 }
+
+
+// LiteRT 2.5.0's prebuilt Windows runtime omits accelerator-enumeration
+// exports used by the Rust wrapper's optional Environment::get_available_accelerators
+// method. AP explicitly requests CPU execution and does not use that discovery
+// method. Keep the missing ABI symbols linkable while reporting the capability
+// as unsupported (never fabricate an accelerator list).
+#[cfg(target_os = "windows")]
+mod windows_litert_accelerator_compat {
+    use std::ffi::c_void;
+
+    const LITERT_STATUS_UNSUPPORTED: u32 = 5;
+    const LITERT_STATUS_INVALID_ARGUMENT: u32 = 1;
+
+    #[no_mangle]
+    pub unsafe extern "C" fn LiteRtGetNumAccelerators(
+        _environment: *mut c_void,
+        _num_accelerators: *mut usize,
+    ) -> u32 {
+        LITERT_STATUS_UNSUPPORTED
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn LiteRtGetAccelerator(
+        _environment: *mut c_void,
+        _index: usize,
+        _accelerator: *mut *mut c_void,
+    ) -> u32 {
+        LITERT_STATUS_UNSUPPORTED
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn LiteRtGetAcceleratorHardwareSupport(
+        _accelerator: *const c_void,
+        _supported_hardware: *mut i32,
+    ) -> u32 {
+        LITERT_STATUS_UNSUPPORTED
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn missing_windows_accelerator_discovery_is_explicitly_unsupported() {
+            assert_eq!(
+                unsafe { LiteRtGetNumAccelerators(std::ptr::null_mut(), std::ptr::null_mut()) },
+                LITERT_STATUS_UNSUPPORTED
+            );
+            assert_eq!(
+                unsafe {
+                    LiteRtGetAcceleratorHardwareSupport(
+                        std::ptr::null(),
+                        std::ptr::null_mut()
+                    )
+                },
+                LITERT_STATUS_UNSUPPORTED
+            );
+            assert_eq!(LITERT_STATUS_INVALID_ARGUMENT, 1);
+        }
+    }
+}
