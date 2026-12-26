@@ -110,7 +110,30 @@ jobs:
           clang --version
           cmake --version
       - name: Build AP native ABPN library
-        run: cargo build --release --lib --manifest-path integration/litert-rust-smoke/Cargo.toml
+        shell: pwsh
+        run: |
+          $manifest = "integration/litert-rust-smoke/Cargo.toml"
+          cargo build --release --lib --manifest-path $manifest
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+
+          # google-ai-edge-litert 0.2.2 links "LiteRt.lib", while its
+          # Windows CMake SDK emits the import library as "libLiteRt.lib".
+          # Keep the DLL's embedded import name unchanged; provide the linker
+          # the filename expected by the Rust build script.
+          $importLibraries = Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -File -Filter "libLiteRt.lib" -ErrorAction SilentlyContinue
+          if (-not $importLibraries) {
+            throw "LiteRT build failed and CMake did not produce libLiteRt.lib; cannot apply the Windows linker-name compatibility fix."
+          }
+          foreach ($library in $importLibraries) {
+            $alias = Join-Path $library.DirectoryName "LiteRt.lib"
+            if (-not (Test-Path $alias)) {
+              Copy-Item $library.FullName $alias
+            }
+            Write-Host "Created Rust linker alias: $alias"
+          }
+
+          cargo build --release --lib --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage native library and LiteRT runtime
         shell: pwsh
         run: |
