@@ -95,7 +95,7 @@ def apply_exposure(image: np.ndarray, exposure: float = 0.0, tone_mapper: str = 
         over = np.maximum(exposed - shoulder_start, 0.0)
         exposed = np.where(
             exposed > shoulder_start,
-            shoulder_start + over / (1.0 + 1.35 * over),
+            shoulder_start + (1.0 - shoulder_start) * (1.0 - np.exp(-over / 1.1)),
             exposed,
         )
     exposed = np.clip(exposed, 0.0, 1.0)
