@@ -821,7 +821,7 @@ class HumanProWindow(QMainWindow):
         exposure_row = QHBoxLayout()
         exposure_row.addWidget(self.exposure_slider, 1)
         exposure_row.addWidget(self.exposure_percent)
-        exposure_layout.addWidget(exposure_row)
+        exposure_layout.addLayout(exposure_row)
         curves_group = QGroupBox("Кривые")
         curves_layout = QVBoxLayout(curves_group)
         curves_layout.addWidget(QLabel("Двойной щелчок по точке — удалить • щелчок по графику — добавить"))
