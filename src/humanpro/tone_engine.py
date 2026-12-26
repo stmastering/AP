@@ -75,6 +75,38 @@ def apply_tone_curves(image: np.ndarray, curves: dict | None = None) -> np.ndarr
     return result
 
 
+def apply_exposure(image: np.ndarray, exposure: float = 0.0, tone_mapper: str = "agx") -> np.ndarray:
+    """Apply exposure in linear light; positive EV is highlight-compressed in AgX mode."""
+    if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError("Exposure expects an 8-bit, three-channel BGR image")
+    if isinstance(exposure, bool) or not np.isfinite(exposure) or not -5.0 <= float(exposure) <= 5.0:
+        raise ValueError("Exposure must be between -5 and 5 EV")
+    if tone_mapper not in {"basic", "agx"}:
+        raise ValueError(f"Unsupported tone mapper: {tone_mapper}")
+    if float(exposure) == 0.0:
+        return image
+    srgb = image.astype(np.float32) / 255.0
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    exposed = linear * (2.0 ** float(exposure))
+    if tone_mapper == "agx":
+        # A restrained filmic shoulder inspired by AgX; preserve the toe and
+        # compress only values driven above the diffuse-white region.
+        shoulder_start = 0.72
+        over = np.maximum(exposed - shoulder_start, 0.0)
+        exposed = np.where(
+            exposed > shoulder_start,
+            shoulder_start + over / (1.0 + 1.35 * over),
+            exposed,
+        )
+    exposed = np.clip(exposed, 0.0, 1.0)
+    encoded = np.where(
+        exposed <= 0.0031308,
+        exposed * 12.92,
+        1.055 * np.power(exposed, 1.0 / 2.4) - 0.055,
+    )
+    return np.rint(np.clip(encoded, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
 def estimate_auto_temperature(image: np.ndarray) -> int:
     """Estimate a restrained neutralising temperature correction from midtones."""
     if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
