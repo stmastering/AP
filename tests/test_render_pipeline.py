@@ -228,3 +228,27 @@ def test_renderer_propagates_abpn_inference_failure_without_blending(monkeypatch
     with pytest.raises(RuntimeError, match="native ABPN inference failed"):
         RecipeRenderer().render(image, EditRecipe(retouch_enabled=True))
 
+
+
+
+def test_renderer_applies_exposure_and_curves_after_white_balance(monkeypatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        render_pipeline, "apply_exposure",
+        lambda image, exposure, mapper: calls.append(f"exposure:{exposure}:{mapper}") or image + 1,
+    )
+    monkeypatch.setattr(
+        render_pipeline, "apply_white_balance",
+        lambda image, temperature, tint: calls.append("white-balance") or image + 2,
+    )
+    monkeypatch.setattr(
+        render_pipeline, "apply_tone_curves",
+        lambda image, curves: calls.append("curves") or image + 4,
+    )
+    image = np.zeros((4, 4, 3), dtype=np.uint8)
+    recipe = EditRecipe(exposure=1.25, tone_mapper="basic")
+
+    result = RecipeRenderer().render(image, recipe)
+
+    assert np.all(result == 7)
+    assert calls == ["exposure:1.25:basic", "white-balance", "curves"]
