@@ -55,23 +55,30 @@ class NativeABPNBackend:
                 self._dll_directory = None
             raise
         self._handle = ctypes.c_void_p()
-        self._configure_abi()
-        error = ctypes.create_string_buffer(2048)
-        status = self._library.ap_abpn_create(
-            str(Path(smoothing_model).resolve()).encode("utf-8"),
-            str(Path(blemish_model).resolve()).encode("utf-8"),
-            ctypes.byref(self._handle),
-            error,
-            len(error),
-        )
-        if status != 0:
+        try:
+            self._configure_abi()
+            error = ctypes.create_string_buffer(2048)
+            status = self._library.ap_abpn_create(
+                str(Path(smoothing_model).resolve()).encode("utf-8"),
+                str(Path(blemish_model).resolve()).encode("utf-8"),
+                ctypes.byref(self._handle),
+                error,
+                len(error),
+            )
+            if status != 0:
+                raise RuntimeError(
+                    f"AP native ABPN initialization failed ({status}): "
+                    f"{error.value.decode('utf-8', errors='replace')}"
+                )
+        except BaseException:
+            destroy = getattr(self._library, "ap_abpn_destroy", None)
+            if self._handle and destroy is not None:
+                destroy(self._handle)
+                self._handle = ctypes.c_void_p()
             if self._dll_directory is not None:
                 self._dll_directory.close()
                 self._dll_directory = None
-            raise RuntimeError(
-                f"AP native ABPN initialization failed ({status}): "
-                f"{error.value.decode('utf-8', errors='replace')}"
-            )
+            raise
 
     def _configure_abi(self) -> None:
         lib = self._library
