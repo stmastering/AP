@@ -36,7 +36,7 @@ The Rust `AbpnRuntime` now has a C ABI in `integration/litert-rust-smoke/src/lib
 - error codes plus retrievable diagnostic text;
 - backend/model ABI information for runtime diagnostics. The AP render contract already supports explicit model fingerprints when model-aware caching is introduced.
 
-CI now builds the Rust cdylib on both Linux and Windows. The Windows job stages the produced AP DLL beside LiteRT.dll and exercises both model calls through the same Python ctypes adapter; the adapter explicitly adds the native library directory to Windows DLL dependency lookup. Linux CI additionally compares both model outputs with Python LiteRT. A complete end-user installer containing the native DLL pair and selecting the native backend by default is still not part of the standard package.
+CI builds the Rust cdylib on both Linux and Windows. The Windows job stages the produced AP DLL beside the pinned LiteRT runtime DLL, exercises both model calls through the Python ctypes adapter, and uploads the native DLL pair as the `ap-native-abpn-windows` artifact. The adapter explicitly adds the native library directory to Windows DLL dependency lookup. Linux CI additionally compares both model outputs with Python LiteRT using a deterministic fixture and fixed tolerances. Windows CI currently verifies native loading, both inference calls, output shape/dtype, and buffer lifecycle; numerical Python-vs-native parity on Windows is not yet a gate. A complete end-user installer containing the native DLL pair and selecting the native backend by default is still not part of the standard package.
 
 ## Acceptance gates before use by AP users
 
@@ -45,7 +45,7 @@ CI now builds the Rust cdylib on both Linux and Windows. The Windows job stages 
 3. **Pending:** measure end-to-end retouch parity on real portrait crops, including faces near image edges and multiple faces.
 4. **Pending:** prove preview and export use the same selected backend and pixel semantics.
 5. **Pending:** validate explicit, visible failure behavior in the application.
-6. **In progress:** Windows CI now builds, stages, and loads the native adapter with LiteRT.dll; a complete packaged installer and first-run deployment path remain to be integrated.
+6. **Partially done:** Windows CI builds and stages the native adapter/runtime pair, loads it, and exercises both model calls through `ctypes`; the artifact is published as `ap-native-abpn-windows`. The standard installer and first-run deployment path remain to be integrated and tested.
 7. Python LiteRT remains the default installation setting; native selection is an explicit deployment opt-in until installer integration and real-photo quality are confirmed.
 
 RapidRAW remains a selective reference only. This backend boundary does not import its UI, document model, or rendering pipeline.
