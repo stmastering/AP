@@ -143,12 +143,19 @@ jobs:
             throw "AP native ABPN DLL was not produced: $adapter"
           }
           Copy-Item $adapter $stage
-          $runtime = Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -Filter "LiteRt.dll" -ErrorAction SilentlyContinue |
+          # The pinned google-ai-edge-litert SDK downloads the Windows
+          # runtime as libLiteRt.dll (not LiteRt.dll). Match the actual
+          # filename and preserve it so the adapter's import resolves.
+          $runtime = Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -File -Filter "*LiteRt.dll" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne "ap_litert_smoke.dll" } |
             Select-Object -First 1
           if ($null -eq $runtime) {
-            throw "LiteRT runtime DLL was not found in Cargo build output"
+            Get-ChildItem $env:CARGO_TARGET_DIR -Recurse -File -Filter "*.dll" -ErrorAction SilentlyContinue |
+              Select-Object FullName,Length | Format-Table -AutoSize
+            throw "LiteRT runtime DLL (*LiteRt.dll) was not found in Cargo build output"
           }
           Copy-Item $runtime.FullName $stage
+          Write-Host "Staged LiteRT runtime: $($runtime.Name)"
           Get-ChildItem $stage | Select-Object Name,Length
       - name: Exercise AP ctypes adapter against native Windows runtime
         shell: pwsh
