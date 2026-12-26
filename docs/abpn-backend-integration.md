@@ -40,12 +40,12 @@ CI builds the Rust cdylib on both Linux and Windows. The Windows job stages the 
 
 ## Acceptance gates before use by AP users
 
-1. **Done (Linux CI):** native adapter builds and loads; both model calls work through Rust and Python `ctypes`; outputs are compared with the pinned Python LiteRT reference across five deterministic synthetic fixtures and fixed tolerances. This broadens tensor coverage but is not a real portrait corpus.
-2. **Pending:** compare both model outputs across an authorized varied real-image/crop corpus and quantify tolerances; the five synthetic fixtures are only a deterministic regression set.
+1. **Done (CI):** native adapter builds and loads on Linux and Windows; both model calls work through Rust and Python `ctypes`. Linux compares Rust and ctypes outputs with pinned Python LiteRT across five deterministic synthetic fixtures per model at fixed tolerances. This is not a real portrait corpus.
+2. **Pending:** compare both model outputs across an authorized varied real-image/crop corpus and quantify tolerances.
 3. **Pending:** measure end-to-end retouch parity on real portrait crops, including faces near image edges and multiple faces.
-4. **Pending:** prove preview and export use the same selected backend and pixel semantics.
-5. **Pending:** validate explicit, visible failure behavior in the application.
-4. **Partially done:** preview (`ABPNPreviewWorker`) and full-resolution export (`RecipeRenderer`) both resolve the selected backend through `get_abpn_engine()`. They intentionally operate at different image scales and use preview/full-resolution compositing paths, so exact pixel identity is not expected; representative end-to-end crop parity still needs measurement.\n5. **Partially done:** preview failures are shown in the status area and warning dialog; export failures are shown in the export status and warning dialog. Automated Qt-level coverage of these UI paths remains pending.\n6. **Partially done:** Windows CI builds and stages the native adapter/runtime pair, loads it, and exercises both model calls through `ctypes`; the artifact is published as `ap-native-abpn-windows`. The standard installer and first-run deployment path remain to be integrated and tested.
+4. **Partially done:** preview (`ABPNPreviewWorker`) and full-resolution export (`RecipeRenderer`) both resolve the selected backend through `get_abpn_engine()`. They intentionally operate at different image scales and use separate preview/full-resolution compositing paths, so exact pixel identity is not expected; representative end-to-end crop parity still needs measurement.
+5. **Partially done:** preview failures are shown in the status area and warning dialog; export failures are shown in the export status and warning dialog. Automated Qt-level coverage of these UI paths remains pending.
+6. **Partially done:** Windows CI builds and stages the native adapter/runtime pair, loads it, and exercises both model calls through `ctypes`; the artifact is published as `ap-native-abpn-windows`. The standard installer and first-run deployment path remain to be integrated and tested.
 7. Python LiteRT remains the default installation setting; native selection is an explicit deployment opt-in until installer integration and real-photo quality are confirmed.
 
 RapidRAW remains a selective reference only. This backend boundary does not import its UI, document model, or rendering pipeline.
