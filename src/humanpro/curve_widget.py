@@ -34,7 +34,7 @@ def _smooth_path(points: list[tuple[float, float]], rect) -> QPainterPath:
         a, b = deltas[i - 1], deltas[i]
         slopes.append(0.0 if a * b <= 0 else (a + b) / 2)
     slopes.append(deltas[-1])
-    for i, (p0, p1) in enumerate(zip(points, points[1:])):
+    for i, (p0, p1) in enumerate(pairwise(points)):
         dx = p1[0] - p0[0]
         c1 = (p0[0] + dx / 3, p0[1] + slopes[i] * dx / 3)
         c2 = (p1[0] - dx / 3, p1[1] - slopes[i + 1] * dx / 3)
