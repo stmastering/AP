@@ -124,7 +124,7 @@ class EditRecipe:
         except (TypeError, json.JSONDecodeError) as exc:
             raise ValueError("Invalid edit recipe JSON") from exc
         if not isinstance(data, dict):
-            raise TypeError("Edit recipe must be a JSON object")
+            raise ValueError("Edit recipe must be a JSON object")
         expected = {
             "version", "retouch_enabled", "retouch_strength", "lut_id",
             "lut_strength", "lut_mode", "temperature", "tint", "face_temperature",
@@ -173,6 +173,6 @@ def _normalise_curves(value: object) -> dict[str, tuple[tuple[float, float], ...
 
 def _bounded_int(name: str, value: int, minimum: int, maximum: int) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an integer")
+        raise ValueError(f"{name} must be an integer")
     if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
