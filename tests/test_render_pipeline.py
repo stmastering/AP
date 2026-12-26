@@ -203,3 +203,28 @@ def test_renderer_propagates_abpn_backend_failure_without_fallback(monkeypatch) 
     with pytest.raises(RuntimeError, match="native ABPN runtime unavailable"):
         RecipeRenderer().render(image, EditRecipe(retouch_enabled=True))
 
+
+def test_renderer_propagates_abpn_inference_failure_without_blending(monkeypatch) -> None:
+    class FakeMasker:
+        def mask_and_boxes(self, image):
+            return np.full(image.shape[:2], 255, dtype=np.uint8), [(1, 1, 6, 6)]
+
+        def close(self):
+            pass
+
+    class BrokenEngine:
+        def retouch(self, *args, **kwargs):
+            raise RuntimeError("native ABPN inference failed")
+
+    monkeypatch.setattr(render_pipeline, "FaceMasker", lambda *args: FakeMasker())
+    monkeypatch.setattr(render_pipeline, "download_asset", lambda name: name)
+    monkeypatch.setattr(render_pipeline, "get_abpn_engine", lambda: BrokenEngine())
+    monkeypatch.setattr(
+        render_pipeline, "blend_masked_tiled",
+        lambda *args, **kwargs: pytest.fail("failed inference must not be blended"),
+    )
+
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+    with pytest.raises(RuntimeError, match="native ABPN inference failed"):
+        RecipeRenderer().render(image, EditRecipe(retouch_enabled=True))
+
