@@ -2187,13 +2187,16 @@ class HumanProWindow(QMainWindow):
         # Stage 2: LUT. Temperature and face-temperature changes reuse this.
         preset_id = recipe.lut_id
         lut_mode = recipe.lut_mode
-        lut_key = (base_key, preset_id, recipe.lut_strength, lut_mode)
+        lut_key = (base_key, preset_id, recipe.lut_strength, lut_mode, recipe.exposure, recipe.tone_mapper)
         if self._render_lut_cache is None or self._render_lut_cache_key != lut_key:
             try:
-                self._render_lut_cache = (
+                lut_result = (
                     apply_color_lut(
                         self._render_base_cache, preset_id, recipe.lut_strength, lut_mode
                     ) if preset_id else self._render_base_cache
+                )
+                self._render_lut_cache = apply_exposure(
+                    lut_result, recipe.exposure, recipe.tone_mapper
                 )
                 self._render_lut_cache_key = lut_key
                 self._render_wb_cache_key = None
@@ -2229,10 +2232,7 @@ class HumanProWindow(QMainWindow):
             for channel, points in sorted(recipe.curves.items())
         )
         tone_key = (face_key, recipe.exposure, recipe.tone_mapper, curve_signature)
-        tone_result = apply_tone_curves(
-            apply_exposure(self._render_face_wb_cache, recipe.exposure, recipe.tone_mapper),
-            recipe.curves,
-        )
+        tone_result = apply_tone_curves(self._render_face_wb_cache, recipe.curves)
         detail_key = (
             tone_key, recipe.noise_luminance, recipe.noise_color,
             recipe.sharpen_amount,
