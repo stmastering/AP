@@ -151,3 +151,33 @@ def test_sanitized_settings_preserve_legacy_defaults() -> None:
         retouch_strength=65,
         lut_strength=0,
     )
+
+
+def test_curve_recipe_round_trip_and_validation():
+    curves = {
+        "master": [[0, 0], [0.25, 0.35], [1, 1]],
+        "red": [[0, 0], [1, 1]],
+        "green": [[0, 0], [0.7, 0.8], [1, 1]],
+        "blue": [[0, 0], [1, 1]],
+    }
+    recipe = EditRecipe(exposure=1.25, tone_mapper="basic", curves=curves)
+    restored = EditRecipe.from_json(recipe.to_json())
+    assert restored == recipe
+    assert restored.exposure == 1.25
+    assert restored.curves["master"][1] == (0.25, 0.35)
+
+
+def test_recipe_rejects_invalid_exposure_and_curve_points():
+    with pytest.raises(ValueError, match="exposure"):
+        EditRecipe(exposure=5.1)
+    with pytest.raises(ValueError, match="increase"):
+        EditRecipe(curves={"master": [[0, 0], [0.7, 0.5], [0.6, 0.8], [1, 1]]})
+
+
+def test_sanitized_settings_recover_invalid_curve_without_losing_exposure():
+    recipe = EditRecipe.from_settings_sanitized({
+        "exposure": 1.5,
+        "curves": {"master": [[0, 0], [0.8, 0.4], [0.2, 0.9], [1, 1]]},
+    })
+    assert recipe.exposure == 1.5
+    assert recipe.curves["master"] == ((0.0, 0.0), (1.0, 1.0))
