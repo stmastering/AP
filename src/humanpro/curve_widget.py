@@ -42,6 +42,7 @@ def _smooth_path(points: list[tuple[float, float]], rect) -> QPainterPath:
 
 class CurveCanvas(QWidget):
     changed = Signal(object)
+    editingFinished = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -112,7 +113,10 @@ class CurveCanvas(QWidget):
             self._move_point(event.position())
 
     def mouseReleaseEvent(self, event):
+        was_dragging = self.drag_index >= 0
         self.drag_index = -1
+        if was_dragging:
+            self.editingFinished.emit()
 
     def mouseDoubleClickEvent(self, event):
         pos = event.position()
@@ -123,6 +127,7 @@ class CurveCanvas(QWidget):
         if distances[index] <= 18 and index not in (0, len(self.points) - 1):
             self.points.pop(index)
             self.changed.emit(self.get_points())
+            self.editingFinished.emit()
             self.update()
 
     def _move_point(self, pos):
@@ -145,6 +150,7 @@ class ToneCurveWidget(QWidget):
     """Four-channel, non-destructive point-curve editor inspired by RapidRAW."""
 
     changed = Signal(object)
+    editingFinished = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -154,6 +160,7 @@ class ToneCurveWidget(QWidget):
             self.channel.addItem(label, key)
         self.canvas = CurveCanvas()
         self.canvas.changed.connect(self._curve_changed)
+        self.canvas.editingFinished.connect(self.editingFinished.emit)
         self.channel.currentIndexChanged.connect(self._channel_changed)
         self.reset_button = QPushButton("Сбросить канал")
         self.reset_button.clicked.connect(self.reset_channel)
@@ -179,12 +186,14 @@ class ToneCurveWidget(QWidget):
         self.curves[self.channel.currentData()] = [tuple(p) for p in DEFAULT_POINTS]
         self._channel_changed()
         self.changed.emit(self.get_curves())
+        self.editingFinished.emit()
 
     def reset_all(self):
         for key, _label, _color in CHANNELS:
             self.curves[key] = [tuple(p) for p in DEFAULT_POINTS]
         self._channel_changed()
         self.changed.emit(self.get_curves())
+        self.editingFinished.emit()
 
     def set_curves(self, curves):
         for key, _label, _color in CHANNELS:
