@@ -1509,7 +1509,7 @@ class HumanProWindow(QMainWindow):
         self.tint_slider.setValue(int(photo_settings.get("tint", 0)))
         self.tint_slider.blockSignals(False)
         self.exposure_slider.blockSignals(True)
-        self.exposure_slider.setValue(int(round(float(photo_settings.get("exposure", 0.0)) * 100)))
+        self.exposure_slider.setValue(round(float(photo_settings.get("exposure", 0.0)) * 100))
         self.exposure_slider.blockSignals(False)
         tone_index = self.tone_mapper_combo.findData(photo_settings.get("tone_mapper", "agx"))
         self.tone_mapper_combo.blockSignals(True)
