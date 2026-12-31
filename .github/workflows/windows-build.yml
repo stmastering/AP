@@ -70,6 +70,39 @@ jobs:
           Copy-Item LICENSE-RAWPY-MIT.txt dist/AP/LICENSES/rawpy-MIT.txt
           Copy-Item LICENSE-LIBRAW-LGPL-2.1.txt dist/AP/LICENSES/LibRaw-LGPL-2.1.txt
           Copy-Item THIRD_PARTY_NOTICES.md dist/AP/THIRD_PARTY_NOTICES.md
+      - name: Download and verify offline model bundle
+        shell: pwsh
+        run: |
+          $modelDir = Join-Path (Resolve-Path "dist/AP") "models"
+          New-Item -ItemType Directory -Force $modelDir | Out-Null
+          function Get-VerifiedModel([string]$url, [string]$file, [string]$sha256, [bool]$gzip = $false) {
+            $destination = Join-Path $modelDir $file
+            $download = "$destination.download"
+            Invoke-WebRequest -Uri $url -OutFile $download
+            if ($gzip) {
+              $input = [System.IO.File]::OpenRead($download)
+              try {
+                $gzipStream = [System.IO.Compression.GzipStream]::new($input, [System.IO.Compression.CompressionMode]::Decompress)
+                try {
+                  $output = [System.IO.File]::Create($destination)
+                  try { $gzipStream.CopyTo($output) } finally { $output.Dispose() }
+                } finally { $gzipStream.Dispose() }
+              } finally { $input.Dispose() }
+              Remove-Item $download -Force
+            } else {
+              Move-Item $download $destination -Force
+            }
+            $actual = (Get-FileHash -Algorithm SHA256 $destination).Hash.ToLowerInvariant()
+            if ($actual -ne $sha256) { throw "SHA-256 mismatch for $file - $actual" }
+            Write-Host "Verified bundled model $file ($((Get-Item $destination).Length) bytes)"
+          }
+          Get-VerifiedModel "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" "face_landmarker.task" "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+          Get-VerifiedModel "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18_v2.onnx" "resnet18_v2.onnx" "e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16"
+          Get-VerifiedModel "https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-smooth-512-gpu.tflite.gz" "skin-smooth-512-gpu.tflite" "c50b14b594f5136bccbf35ff11ea20c075f681ad4d088ecbc24466cdab52b043" $true
+          Get-VerifiedModel "https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/skin-blemish-768-gpu.tflite.gz" "skin-blemish-768-gpu.tflite" "8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5" $true
+          $models = Get-ChildItem $modelDir -File
+          if ($models.Count -ne 4) { throw "Expected exactly four runtime model files; found $($models.Count)" }
+          Get-ChildItem $modelDir -File | Select-Object Name,Length
       - name: Build Windows installer
         shell: pwsh
         run: |

@@ -1,12 +1,16 @@
 schema_version: 4
 distribution_policy:
   build_type: personal_research
-  installer_contains_model_weights: false
-  included_model_weights: []
+  installer_contains_model_weights: true
+  included_model_weights:
+    - face_landmarker.task
+    - resnet18_v2.onnx
+    - skin-smooth-512-gpu.tflite
+    - skin-blemish-768-gpu.tflite
   install_location: "{app}/models beside AP.exe; per-user install under LocalAppData\\Programs\\Auto-Portraits"
   fallback_cache: null
-  download_policy: "Download all four runtime assets on first launch over HTTPS; verify decompressed file bytes against pinned SHA-256 before atomic install"
-  offline_policy: "After first successful download, all four models are used locally and remain available offline"
+  download_policy: "No first-launch download in the offline installer; the build downloads and verifies all four pinned runtime assets before packaging"
+  offline_policy: "All four runtime models are installed beside AP.exe and verified against pinned SHA-256; first launch and normal operation require no network"
   runtime_pruning:
     excluded_optional_packages: [sounddevice]
     rationale: "Pillow and Matplotlib are required by the MediaPipe runtime in this packaged application; sounddevice is not imported by AP runtime entry points."
@@ -20,8 +24,8 @@ runtime_assets:
     license: Apache-2.0
     sha256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
     max_bytes: 31457280
-    bundled: false
-    download_on_first_launch: true
+    bundled: true
+    download_on_first_launch: false
 
   - id: face_parsing
     file: resnet18_v2.onnx
@@ -31,8 +35,8 @@ runtime_assets:
     license: MIT code; non-commercial research weights (CelebAMask-HQ)
     sha256: e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16
     max_bytes: 62914560
-    bundled: false
-    download_on_first_launch: true
+    bundled: true
+    download_on_first_launch: false
     classes:
       skin: 1
       nose: 10
@@ -49,8 +53,8 @@ runtime_assets:
     license: Apache-2.0
     sha256: c50b14b594f5136bccbf35ff11ea20c075f681ad4d088ecbc24466cdab52b043
     max_bytes: 60000000
-    bundled: false
-    download_on_first_launch: true
+    bundled: true
+    download_on_first_launch: false
 
   - id: abpn_blemish
     file: skin-blemish-768-gpu.tflite
@@ -60,8 +64,8 @@ runtime_assets:
     license: Apache-2.0
     sha256: 8dce541ec9c75fec40e85433832b4c781b9b7d7f23dfcbc93635bd222fdccfc5
     max_bytes: 80000000
-    bundled: false
-    download_on_first_launch: true
+    bundled: true
+    download_on_first_launch: false
 
   - id: blazeface
     file: blazeface.tfl
